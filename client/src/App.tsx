@@ -7,11 +7,13 @@ import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/Dashboard";
 import Categories from "@/pages/Categories";
 import Rules from "@/pages/Rules";
+import Analytics from "@/pages/Analytics";
 
 function Router() {
   return (
     <Switch>
       <Route path="/" component={Dashboard} />
+      <Route path="/analytics" component={Analytics} />
       <Route path="/categories" component={Categories} />
       <Route path="/rules" component={Rules} />
       <Route component={NotFound} />

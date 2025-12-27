@@ -1,0 +1,200 @@
+import { useMemo } from "react";
+import { format, startOfWeek, endOfWeek, eachDayOfInterval } from "date-fns";
+import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { Sidebar } from "@/components/Sidebar";
+import { useTransactions } from "@/hooks/use-transactions";
+import { useCategories } from "@/hooks/use-categories";
+import { Loader2, AlertCircle } from "lucide-react";
+import { Card } from "@/components/ui/card";
+
+export default function Analytics() {
+  const { data: transactions, isLoading, error } = useTransactions();
+  const { data: categories } = useCategories();
+
+  const weeklyData = useMemo(() => {
+    if (!transactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0 };
+
+    // Group by week
+    const weekMap = new Map<string, { outflow: number; count: number; date: Date }>();
+
+    transactions.forEach((t) => {
+      const weekStart = startOfWeek(new Date(t.date));
+      const weekLabel = format(weekStart, "MMM dd");
+      
+      if (!weekMap.has(weekLabel)) {
+        weekMap.set(weekLabel, { outflow: 0, count: 0, date: weekStart });
+      }
+      
+      const week = weekMap.get(weekLabel)!;
+      week.outflow += Number(t.amount);
+      week.count += 1;
+    });
+
+    const weekly = Array.from(weekMap.values())
+      .sort((a, b) => a.date.getTime() - b.date.getTime())
+      .map(w => ({
+        week: format(w.date, "MMM dd"),
+        outflow: parseFloat(w.outflow.toFixed(2)),
+        count: w.count,
+      }));
+
+    // Category breakdown
+    const categoryMap = new Map<string, number>();
+    transactions.forEach((t) => {
+      const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
+      categoryMap.set(category, (categoryMap.get(category) || 0) + Number(t.amount));
+    });
+
+    const categoryBreakdown = Array.from(categoryMap.entries())
+      .map(([name, value]) => ({
+        name,
+        value: parseFloat(value.toFixed(2)),
+      }))
+      .sort((a, b) => b.value - a.value);
+
+    const totalOutflow = transactions.reduce((sum, t) => sum + Number(t.amount), 0);
+
+    return { weekly, categoryBreakdown, totalOutflow: parseFloat(totalOutflow.toFixed(2)) };
+  }, [transactions, categories]);
+
+  const colors = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316"];
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-background">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen gap-4">
+        <AlertCircle className="w-12 h-12 text-destructive" />
+        <h2 className="text-xl font-semibold">Failed to load analytics</h2>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen bg-background font-sans">
+      <Sidebar />
+      
+      <main className="flex-1 ml-64 p-8">
+        <header className="mb-8">
+          <h2 className="text-3xl font-bold tracking-tight text-foreground">Analytics</h2>
+          <p className="text-muted-foreground mt-1">Monitor your weekly spending patterns and category breakdown.</p>
+        </header>
+
+        <div className="grid gap-6 mb-8">
+          <Card className="p-6">
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Outflows</h3>
+              <p className="text-sm text-muted-foreground">Total spending by week</p>
+            </div>
+            <ResponsiveContainer width="100%" height={300}>
+              <BarChart data={weeklyData.weekly}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                <XAxis dataKey="week" stroke="hsl(var(--muted-foreground))" />
+                <YAxis stroke="hsl(var(--muted-foreground))" />
+                <Tooltip 
+                  contentStyle={{
+                    backgroundColor: "hsl(var(--card))",
+                    border: "1px solid hsl(var(--border))",
+                    borderRadius: "8px",
+                  }}
+                  formatter={(value) => `$${Number(value).toFixed(2)}`}
+                />
+                <Legend />
+                <Bar dataKey="outflow" fill="hsl(var(--destructive))" name="Outflow ($)" />
+              </BarChart>
+            </ResponsiveContainer>
+          </Card>
+
+          <Card className="p-6">
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Transaction Count</h3>
+              <p className="text-sm text-muted-foreground">Number of transactions per week</p>
+            </div>
+            <ResponsiveContainer width="100%" height={300}>
+              <LineChart data={weeklyData.weekly}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                <XAxis dataKey="week" stroke="hsl(var(--muted-foreground))" />
+                <YAxis stroke="hsl(var(--muted-foreground))" />
+                <Tooltip 
+                  contentStyle={{
+                    backgroundColor: "hsl(var(--card))",
+                    border: "1px solid hsl(var(--border))",
+                    borderRadius: "8px",
+                  }}
+                />
+                <Legend />
+                <Line 
+                  type="monotone" 
+                  dataKey="count" 
+                  stroke="hsl(var(--primary))" 
+                  strokeWidth={2}
+                  dot={{ fill: "hsl(var(--primary))", r: 4 }}
+                  name="Transactions"
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </Card>
+
+          <div className="grid gap-6 md:grid-cols-2">
+            <Card className="p-6">
+              <div className="mb-6">
+                <h3 className="text-lg font-semibold text-foreground mb-2">Spending by Category</h3>
+                <p className="text-sm text-muted-foreground">Distribution of expenses</p>
+              </div>
+              <ResponsiveContainer width="100%" height={300}>
+                <PieChart>
+                  <Pie
+                    data={weeklyData.categoryBreakdown}
+                    cx="50%"
+                    cy="50%"
+                    labelLine={false}
+                    label={({ name, value }) => `${name}: $${value.toFixed(2)}`}
+                    outerRadius={80}
+                    fill="#8884d8"
+                    dataKey="value"
+                  >
+                    {weeklyData.categoryBreakdown.map((_, index) => (
+                      <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(value) => `$${Number(value).toFixed(2)}`} />
+                </PieChart>
+              </ResponsiveContainer>
+            </Card>
+
+            <Card className="p-6">
+              <div className="mb-6">
+                <h3 className="text-lg font-semibold text-foreground mb-2">Summary</h3>
+              </div>
+              <div className="space-y-4">
+                <div className="p-4 bg-secondary/30 rounded-lg">
+                  <p className="text-sm text-muted-foreground">Total Outflow</p>
+                  <p className="text-2xl font-bold text-foreground mt-1">${weeklyData.totalOutflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                </div>
+                <div className="p-4 bg-secondary/30 rounded-lg">
+                  <p className="text-sm text-muted-foreground">Total Transactions</p>
+                  <p className="text-2xl font-bold text-foreground mt-1">{transactions?.length || 0}</p>
+                </div>
+                <div className="p-4 bg-secondary/30 rounded-lg">
+                  <p className="text-sm text-muted-foreground">Average Per Transaction</p>
+                  <p className="text-2xl font-bold text-foreground mt-1">
+                    ${transactions && transactions.length > 0 
+                      ? (weeklyData.totalOutflow / transactions.length).toFixed(2)
+                      : "0.00"
+                    }
+                  </p>
+                </div>
+              </div>
+            </Card>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

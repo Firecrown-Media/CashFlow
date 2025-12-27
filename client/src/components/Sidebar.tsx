@@ -1,11 +1,12 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Tags, GitBranch, Wallet } from "lucide-react";
+import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3 } from "lucide-react";
 
 export function Sidebar() {
   const [location] = useLocation();
 
   const links = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
+    { href: "/analytics", label: "Analytics", icon: BarChart3 },
     { href: "/categories", label: "Categories", icon: Tags },
     { href: "/rules", label: "Rules engine", icon: GitBranch },
   ];
