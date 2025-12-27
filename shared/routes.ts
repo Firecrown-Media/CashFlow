@@ -41,6 +41,14 @@ export const api = {
         404: errorSchemas.notFound,
       },
     },
+    uploadCsv: {
+      method: "POST" as const,
+      path: "/api/transactions/upload-csv",
+      responses: {
+        200: z.object({ message: z.string(), importedCount: z.number(), skippedCount: z.number() }),
+        400: errorSchemas.validation,
+      },
+    },
     autoCode: {
       method: "POST" as const,
       path: "/api/transactions/auto-code",

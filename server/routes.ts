@@ -4,6 +4,8 @@ import { storage } from "./storage";
 import { api } from "@shared/routes";
 import { z } from "zod";
 import OpenAI from "openai";
+import multer from "multer";
+import Papa from "papaparse";
 
 // Initialize OpenAI client - replit ai integration provides the key implicitly if set up, 
 // but usually we need to pass the key or use the proxy. 
@@ -15,6 +17,8 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  // Set up multer for file uploads
+  const upload = multer({ storage: multer.memoryStorage() });
 
   // Transactions
   app.get(api.transactions.list.path, async (req, res) => {
@@ -52,6 +56,59 @@ export async function registerRoutes(
     // or we could add a "create rule" toggle in the frontend.
     
     res.json(updated);
+  });
+
+  // CSV Upload
+  app.post(api.transactions.uploadCsv.path, upload.single("file"), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No file provided" });
+      }
+
+      const csvContent = req.file.buffer.toString("utf-8");
+      const parsed = Papa.parse(csvContent, { header: true, skipEmptyLines: true });
+
+      if (!parsed.data || parsed.data.length === 0) {
+        return res.status(400).json({ message: "CSV file is empty or invalid" });
+      }
+
+      let importedCount = 0;
+      let skippedCount = 0;
+
+      for (const row of parsed.data as Record<string, string>[]) {
+        try {
+          // Parse CSV columns: date, amount, description
+          const date = new Date(row.date || row.Date || "");
+          const amount = row.amount || row.Amount || "0";
+          const description = row.description || row.Description || "";
+
+          if (!description || !amount || isNaN(date.getTime())) {
+            skippedCount++;
+            continue;
+          }
+
+          await storage.createTransaction({
+            date,
+            amount,
+            description,
+          });
+          importedCount++;
+        } catch (err) {
+          skippedCount++;
+        }
+      }
+
+      res.json({
+        message: "CSV import complete",
+        importedCount,
+        skippedCount,
+      });
+    } catch (err) {
+      console.error("CSV upload error:", err);
+      res.status(400).json({
+        message: "Failed to parse CSV file",
+      });
+    }
   });
 
   // Auto Code Logic
