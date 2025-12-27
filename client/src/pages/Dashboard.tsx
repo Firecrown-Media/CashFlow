@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { format } from "date-fns";
 import { 
   Plus, 
   Search, 
   Wand2, 
   Loader2, 
-  AlertCircle 
+  AlertCircle,
+  Upload
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { StatsCard } from "@/components/StatsCard";
@@ -35,11 +36,38 @@ import { Badge } from "@/components/ui/badge";
 export default function Dashboard() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   
-  const { data: transactions, isLoading, error } = useTransactions();
+  const { data: transactions, isLoading, error, refetch } = useTransactions();
   const { data: categories } = useCategories();
   const { mutate: updateTransaction } = useUpdateTransaction();
   const { mutate: autoCode, isPending: isAutoCoding } = useAutoCodeTransactions();
+
+  const handleCsvUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setIsUploading(true);
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      const response = await fetch("/api/transactions/upload-csv", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (response.ok) {
+        await refetch();
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
+    } catch (error) {
+      console.error("Upload failed:", error);
+    } finally {
+      setIsUploading(false);
+    }
+  };
 
   const filteredTransactions = transactions?.filter(t => 
     t.description.toLowerCase().includes(searchTerm.toLowerCase())
@@ -77,6 +105,23 @@ export default function Dashboard() {
           </div>
           
           <div className="flex items-center gap-3">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv"
+              onChange={handleCsvUpload}
+              className="hidden"
+            />
+            <Button
+              variant="secondary"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploading}
+              className="gap-2"
+            >
+              {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+              Upload CSV
+            </Button>
+            
             <Button 
               variant="secondary" 
               onClick={() => autoCode()} 
