@@ -1,18 +1,57 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, integer, boolean, timestamp, numeric } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import { relations } from "drizzle-orm";
 
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+export const categories = pgTable("categories", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+export const transactions = pgTable("transactions", {
+  id: serial("id").primaryKey(),
+  date: timestamp("date").notNull(),
+  amount: numeric("amount").notNull(), // using numeric for money
+  description: text("description").notNull(),
+  categoryId: integer("category_id").references(() => categories.id),
+  status: text("status").default("uncategorized").notNull(), // uncategorized, categorized
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+export const rules = pgTable("rules", {
+  id: serial("id").primaryKey(),
+  keyword: text("keyword").notNull(), // pattern to match in description
+  categoryId: integer("category_id").references(() => categories.id).notNull(),
+});
+
+// Relations
+export const transactionsRelations = relations(transactions, ({ one }) => ({
+  category: one(categories, {
+    fields: [transactions.categoryId],
+    references: [categories.id],
+  }),
+}));
+
+export const rulesRelations = relations(rules, ({ one }) => ({
+  category: one(categories, {
+    fields: [rules.categoryId],
+    references: [categories.id],
+  }),
+}));
+
+// Schemas
+export const insertCategorySchema = createInsertSchema(categories).omit({ id: true });
+export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true, status: true }).extend({
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+  date: z.string().or(z.date()).transform(val => new Date(val)),
+});
+export const insertRuleSchema = createInsertSchema(rules).omit({ id: true });
+
+// Types
+export type Category = typeof categories.$inferSelect;
+export type InsertCategory = z.infer<typeof insertCategorySchema>;
+
+export type Transaction = typeof transactions.$inferSelect;
+export type InsertTransaction = z.infer<typeof insertTransactionSchema>;
+
+export type Rule = typeof rules.$inferSelect;
+export type InsertRule = z.infer<typeof insertRuleSchema>;

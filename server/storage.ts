@@ -1,38 +1,78 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+import { db } from "./db";
+import {
+  transactions,
+  categories,
+  rules,
+  type Transaction,
+  type InsertTransaction,
+  type Category,
+  type InsertCategory,
+  type Rule,
+  type InsertRule
+} from "@shared/schema";
+import { eq, isNull } from "drizzle-orm";
 
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  getTransactions(): Promise<Transaction[]>;
+  createTransaction(transaction: InsertTransaction): Promise<Transaction>;
+  updateTransactionCategory(id: number, categoryId: number): Promise<Transaction | undefined>;
+  
+  getCategories(): Promise<Category[]>;
+  createCategory(category: InsertCategory): Promise<Category>;
+  
+  getRules(): Promise<Rule[]>;
+  createRule(rule: InsertRule): Promise<Rule>;
+  
+  // Helper for auto-coding
+  getUncategorizedTransactions(): Promise<Transaction[]>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
+export class DatabaseStorage implements IStorage {
+  async getTransactions(): Promise<Transaction[]> {
+    return await db.select().from(transactions).orderBy(transactions.date);
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async createTransaction(insertTransaction: InsertTransaction): Promise<Transaction> {
+    const [transaction] = await db
+      .insert(transactions)
+      .values({ ...insertTransaction, status: "uncategorized" })
+      .returning();
+    return transaction;
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async updateTransactionCategory(id: number, categoryId: number): Promise<Transaction | undefined> {
+    const [updated] = await db
+      .update(transactions)
+      .set({ categoryId, status: "categorized" })
+      .where(eq(transactions.id, id))
+      .returning();
+    return updated;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+  async getCategories(): Promise<Category[]> {
+    return await db.select().from(categories);
+  }
+
+  async createCategory(insertCategory: InsertCategory): Promise<Category> {
+    const [category] = await db.insert(categories).values(insertCategory).returning();
+    return category;
+  }
+
+  async getRules(): Promise<Rule[]> {
+    return await db.select().from(rules);
+  }
+
+  async createRule(insertRule: InsertRule): Promise<Rule> {
+    const [rule] = await db.insert(rules).values(insertRule).returning();
+    return rule;
+  }
+
+  async getUncategorizedTransactions(): Promise<Transaction[]> {
+    return await db
+      .select()
+      .from(transactions)
+      .where(isNull(transactions.categoryId));
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();

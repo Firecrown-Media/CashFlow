@@ -1,16 +1,164 @@
 import type { Express } from "express";
-import { createServer, type Server } from "http";
+import type { Server } from "http";
 import { storage } from "./storage";
+import { api } from "@shared/routes";
+import { z } from "zod";
+import OpenAI from "openai";
+
+// Initialize OpenAI client - replit ai integration provides the key implicitly if set up, 
+// but usually we need to pass the key or use the proxy. 
+// With 'javascript_openai_ai_integrations' blueprint, standard OpenAI SDK works if env var is set.
+// However, since we are in a blueprint environment, let's just assume we can use it if the user enabled it.
+// We'll wrap it in try-catch to be safe.
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+  // Transactions
+  app.get(api.transactions.list.path, async (req, res) => {
+    const items = await storage.getTransactions();
+    res.json(items);
+  });
+
+  app.post(api.transactions.create.path, async (req, res) => {
+    try {
+      const input = api.transactions.create.input.parse(req.body);
+      const item = await storage.createTransaction(input);
+      res.status(201).json(item);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json({
+          message: err.errors[0].message,
+          field: err.errors[0].path.join('.'),
+        });
+      } else {
+        res.status(500).json({ message: "Internal server error" });
+      }
+    }
+  });
+
+  app.patch(api.transactions.update.path, async (req, res) => {
+    const id = parseInt(req.params.id);
+    const { categoryId } = req.body;
+    const updated = await storage.updateTransactionCategory(id, categoryId);
+    if (!updated) {
+      return res.status(404).json({ message: "Transaction not found" });
+    }
+    
+    // Auto-create a rule? "Memorize how transactions should be coded"
+    // For now, let's keep it manual rule creation to avoid noise, 
+    // or we could add a "create rule" toggle in the frontend.
+    
+    res.json(updated);
+  });
+
+  // Auto Code Logic
+  app.post(api.transactions.autoCode.path, async (req, res) => {
+    const uncategorized = await storage.getUncategorizedTransactions();
+    const rules = await storage.getRules();
+    let processedCount = 0;
+
+    for (const transaction of uncategorized) {
+      // 1. Try exact keyword matching from rules
+      const matchedRule = rules.find(r => 
+        transaction.description.toLowerCase().includes(r.keyword.toLowerCase())
+      );
+
+      if (matchedRule) {
+        await storage.updateTransactionCategory(transaction.id, matchedRule.categoryId);
+        processedCount++;
+      } else if (process.env.OPENAI_API_KEY) {
+        // 2. Try AI if API key is present
+        try {
+          const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+          const categories = await storage.getCategories();
+          if (categories.length > 0) {
+            const prompt = `
+              Categorize this transaction: "${transaction.description}" amount ${transaction.amount}.
+              Available categories: ${categories.map(c => c.name).join(", ")}.
+              Return only the exact category name from the list, or "Unknown" if unsure.
+            `;
+            
+            const completion = await openai.chat.completions.create({
+              messages: [{ role: "user", content: prompt }],
+              model: "gpt-4o",
+            });
+
+            const suggestedCategoryName = completion.choices[0].message.content?.trim();
+            const category = categories.find(c => c.name === suggestedCategoryName);
+
+            if (category) {
+              await storage.updateTransactionCategory(transaction.id, category.id);
+              processedCount++;
+            }
+          }
+        } catch (error) {
+          console.error("AI Auto-coding error:", error);
+        }
+      }
+    }
+
+    res.json({ message: "Auto-coding complete", processedCount });
+  });
+
+  // Categories
+  app.get(api.categories.list.path, async (req, res) => {
+    const items = await storage.getCategories();
+    res.json(items);
+  });
+
+  app.post(api.categories.create.path, async (req, res) => {
+    const item = await storage.createCategory(req.body);
+    res.status(201).json(item);
+  });
+
+  // Rules
+  app.get(api.rules.list.path, async (req, res) => {
+    const items = await storage.getRules();
+    res.json(items);
+  });
+
+  app.post(api.rules.create.path, async (req, res) => {
+    const item = await storage.createRule(req.body);
+    res.status(201).json(item);
+  });
+
+  // Seed Data
+  await seedDatabase();
 
   return httpServer;
+}
+
+async function seedDatabase() {
+  const categories = await storage.getCategories();
+  if (categories.length === 0) {
+    const groceries = await storage.createCategory({ name: "Groceries" });
+    const rent = await storage.createCategory({ name: "Rent" });
+    const utilities = await storage.createCategory({ name: "Utilities" });
+    const entertainment = await storage.createCategory({ name: "Entertainment" });
+    
+    // Seed Rules
+    await storage.createRule({ keyword: "Whole Foods", categoryId: groceries.id });
+    await storage.createRule({ keyword: "Netflix", categoryId: entertainment.id });
+
+    // Seed Transactions
+    await storage.createTransaction({ 
+      date: new Date(), 
+      amount: "120.50", 
+      description: "Whole Foods Market", 
+      categoryId: groceries.id 
+    });
+    await storage.createTransaction({ 
+      date: new Date(), 
+      amount: "15.99", 
+      description: "Netflix Subscription" 
+    }); // Uncategorized, but rule exists
+    await storage.createTransaction({ 
+      date: new Date(), 
+      amount: "45.00", 
+      description: "Unknown Vendor" 
+    });
+  }
 }
