@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useState, useMemo } from "react";
 import { format, startOfWeek, endOfWeek, eachDayOfInterval } from "date-fns";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
@@ -6,18 +6,33 @@ import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
 import { Loader2, AlertCircle } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 
 export default function Analytics() {
   const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
+  const [startDate, setStartDate] = useState<string>("");
+  const [endDate, setEndDate] = useState<string>("");
+
+  const filteredTransactions = useMemo(() => {
+    if (!transactions) return [];
+    
+    return transactions.filter((t) => {
+      const tDate = new Date(t.date);
+      if (startDate && tDate < new Date(startDate)) return false;
+      if (endDate && tDate > new Date(endDate)) return false;
+      return true;
+    });
+  }, [transactions, startDate, endDate]);
 
   const weeklyData = useMemo(() => {
-    if (!transactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0 };
+    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0, transactionCount: 0 };
 
     // Group by week
     const weekMap = new Map<string, { outflow: number; count: number; date: Date }>();
 
-    transactions.forEach((t) => {
+    filteredTransactions.forEach((t) => {
       const weekStart = startOfWeek(new Date(t.date));
       const weekLabel = format(weekStart, "MMM dd");
       
@@ -40,7 +55,7 @@ export default function Analytics() {
 
     // Category breakdown
     const categoryMap = new Map<string, number>();
-    transactions.forEach((t) => {
+    filteredTransactions.forEach((t) => {
       const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
       categoryMap.set(category, (categoryMap.get(category) || 0) + Number(t.amount));
     });
@@ -52,10 +67,20 @@ export default function Analytics() {
       }))
       .sort((a, b) => b.value - a.value);
 
-    const totalOutflow = transactions.reduce((sum, t) => sum + Number(t.amount), 0);
+    const totalOutflow = filteredTransactions.reduce((sum, t) => sum + Number(t.amount), 0);
 
-    return { weekly, categoryBreakdown, totalOutflow: parseFloat(totalOutflow.toFixed(2)) };
-  }, [transactions, categories]);
+    return { 
+      weekly, 
+      categoryBreakdown, 
+      totalOutflow: parseFloat(totalOutflow.toFixed(2)),
+      transactionCount: filteredTransactions.length
+    };
+  }, [filteredTransactions, categories]);
+
+  const handleReset = () => {
+    setStartDate("");
+    setEndDate("");
+  };
 
   const colors = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316"];
 
@@ -84,6 +109,36 @@ export default function Analytics() {
         <header className="mb-8">
           <h2 className="text-3xl font-bold tracking-tight text-foreground">Analytics</h2>
           <p className="text-muted-foreground mt-1">Monitor your weekly spending patterns and category breakdown.</p>
+          
+          <div className="mt-6 flex flex-col sm:flex-row gap-4 items-start sm:items-end">
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-foreground">Start Date</label>
+              <Input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-40"
+                data-testid="input-start-date"
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-foreground">End Date</label>
+              <Input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-40"
+                data-testid="input-end-date"
+              />
+            </div>
+            <Button
+              variant="secondary"
+              onClick={handleReset}
+              data-testid="button-reset-filter"
+            >
+              Reset
+            </Button>
+          </div>
         </header>
 
         <div className="grid gap-6 mb-8">
@@ -179,13 +234,13 @@ export default function Analytics() {
                 </div>
                 <div className="p-4 bg-secondary/30 rounded-lg">
                   <p className="text-sm text-muted-foreground">Total Transactions</p>
-                  <p className="text-2xl font-bold text-foreground mt-1">{transactions?.length || 0}</p>
+                  <p className="text-2xl font-bold text-foreground mt-1">{weeklyData.transactionCount}</p>
                 </div>
                 <div className="p-4 bg-secondary/30 rounded-lg">
                   <p className="text-sm text-muted-foreground">Average Per Transaction</p>
                   <p className="text-2xl font-bold text-foreground mt-1">
-                    ${transactions && transactions.length > 0 
-                      ? (weeklyData.totalOutflow / transactions.length).toFixed(2)
+                    ${weeklyData.transactionCount > 0 
+                      ? (weeklyData.totalOutflow / weeklyData.transactionCount).toFixed(2)
                       : "0.00"
                     }
                   </p>
