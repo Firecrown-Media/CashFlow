@@ -73,40 +73,75 @@ export async function registerRoutes(
       }
 
       let importedCount = 0;
-      let skippedCount = 0;
+      const errors: Array<{ row: number; description: string; reason: string }> = [];
 
-      for (const row of parsed.data as Record<string, string>[]) {
+      for (let rowIndex = 0; rowIndex < (parsed.data as Record<string, string>[]).length; rowIndex++) {
+        const row = (parsed.data as Record<string, string>[])[rowIndex];
+        
         try {
           // Parse CSV columns: date, amount, description
-          const date = new Date(row.date || row.Date || "");
-          const amount = row.amount || row.Amount || "0";
+          const dateStr = row.date || row.Date || "";
+          const amountStr = row.amount || row.Amount || "";
           const description = row.description || row.Description || "";
 
-          if (!description || !amount || isNaN(date.getTime())) {
-            skippedCount++;
+          // Validate fields
+          const validationErrors: string[] = [];
+          
+          if (!description || description.trim() === "") {
+            validationErrors.push("missing description");
+          }
+          
+          if (!amountStr || amountStr.trim() === "") {
+            validationErrors.push("missing amount");
+          } else if (isNaN(Number(amountStr))) {
+            validationErrors.push(`invalid amount "${amountStr}" (must be a number)`);
+          }
+          
+          if (!dateStr || dateStr.trim() === "") {
+            validationErrors.push("missing date");
+          } else {
+            const date = new Date(dateStr);
+            if (isNaN(date.getTime())) {
+              validationErrors.push(`invalid date "${dateStr}" (expected YYYY-MM-DD or ISO format)`);
+            }
+          }
+
+          if (validationErrors.length > 0) {
+            errors.push({
+              row: rowIndex + 2, // +2 because row 1 is header, array is 0-indexed
+              description: description || "(empty)",
+              reason: validationErrors.join("; "),
+            });
             continue;
           }
 
+          const date = new Date(dateStr);
           await storage.createTransaction({
             date,
-            amount,
+            amount: amountStr,
             description,
           });
           importedCount++;
         } catch (err) {
-          skippedCount++;
+          errors.push({
+            row: rowIndex + 2,
+            description: (row.description || row.Description || "(empty)").substring(0, 50),
+            reason: err instanceof Error ? err.message : "Unknown error occurred",
+          });
         }
       }
 
       res.json({
         message: "CSV import complete",
         importedCount,
-        skippedCount,
+        skippedCount: errors.length,
+        errors: errors.length > 0 ? errors : undefined,
       });
     } catch (err) {
       console.error("CSV upload error:", err);
       res.status(400).json({
         message: "Failed to parse CSV file",
+        error: err instanceof Error ? err.message : "Unknown error",
       });
     }
   });

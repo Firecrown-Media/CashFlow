@@ -35,11 +35,21 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 
 export default function Dashboard() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadErrors, setUploadErrors] = useState<Array<{ row: number; description: string; reason: string }> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   
@@ -67,10 +77,19 @@ export default function Dashboard() {
       if (response.ok) {
         queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
         if (fileInputRef.current) fileInputRef.current.value = "";
-        toast({
-          title: "CSV Import Success",
-          description: `Imported ${data.importedCount} transactions${data.skippedCount > 0 ? `, ${data.skippedCount} skipped` : ""}`,
-        });
+        
+        if (data.errors && data.errors.length > 0) {
+          setUploadErrors(data.errors);
+          toast({
+            title: "CSV Import Partial",
+            description: `Imported ${data.importedCount} transactions, ${data.skippedCount} failed`,
+          });
+        } else {
+          toast({
+            title: "CSV Import Success",
+            description: `Imported ${data.importedCount} transactions`,
+          });
+        }
       } else {
         toast({
           variant: "destructive",
@@ -260,6 +279,37 @@ export default function Dashboard() {
           </Table>
         </div>
       </main>
+
+      {uploadErrors && (
+        <AlertDialog open={!!uploadErrors} onOpenChange={() => setUploadErrors(null)}>
+          <AlertDialogContent className="max-w-2xl">
+            <AlertDialogHeader>
+              <AlertDialogTitle>CSV Import Failed Rows</AlertDialogTitle>
+              <AlertDialogDescription>
+                {uploadErrors.length} row{uploadErrors.length !== 1 ? 's' : ''} could not be imported. Review the errors below:
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <ScrollArea className="max-h-96 rounded-lg border border-border">
+              <div className="p-4 space-y-3">
+                {uploadErrors.map((error, idx) => (
+                  <div key={idx} className="p-3 bg-destructive/5 rounded-lg border border-destructive/20">
+                    <div className="flex items-start gap-3">
+                      <div className="flex-1">
+                        <p className="text-sm font-semibold text-foreground">Row {error.row}</p>
+                        <p className="text-xs text-muted-foreground mt-1">Description: {error.description}</p>
+                        <p className="text-xs text-destructive mt-2 font-mono">{error.reason}</p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </ScrollArea>
+            <AlertDialogAction onClick={() => setUploadErrors(null)}>
+              Close
+            </AlertDialogAction>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   );
 }

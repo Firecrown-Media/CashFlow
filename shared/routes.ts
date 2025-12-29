@@ -45,8 +45,17 @@ export const api = {
       method: "POST" as const,
       path: "/api/transactions/upload-csv",
       responses: {
-        200: z.object({ message: z.string(), importedCount: z.number(), skippedCount: z.number() }),
-        400: errorSchemas.validation,
+        200: z.object({ 
+          message: z.string(), 
+          importedCount: z.number(), 
+          skippedCount: z.number(),
+          errors: z.array(z.object({
+            row: z.number(),
+            description: z.string(),
+            reason: z.string(),
+          })).optional(),
+        }),
+        400: z.object({ message: z.string(), error: z.string().optional() }),
       },
     },
     autoCode: {
