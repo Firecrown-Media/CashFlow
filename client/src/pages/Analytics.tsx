@@ -41,7 +41,7 @@ export default function Analytics() {
       }
       
       const week = weekMap.get(weekLabel)!;
-      const amount = Number(t.amount);
+      const amount = Math.abs(Number(t.amount));
       const type = (t.type || "outflow") as "inflow" | "outflow";
       
       if (type === "inflow") {
@@ -67,7 +67,7 @@ export default function Analytics() {
       const type = (t.type || "outflow") as "inflow" | "outflow";
       if (type === "outflow") {
         const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
-        categoryMap.set(category, (categoryMap.get(category) || 0) + Number(t.amount));
+        categoryMap.set(category, (categoryMap.get(category) || 0) + Math.abs(Number(t.amount)));
       }
     });
 
@@ -78,8 +78,8 @@ export default function Analytics() {
       }))
       .sort((a, b) => b.value - a.value);
 
-    const totalOutflow = filteredTransactions.filter(t => (t.type || "outflow") === "outflow").reduce((sum, t) => sum + Number(t.amount), 0);
-    const totalInflow = filteredTransactions.filter(t => t.type === "inflow").reduce((sum, t) => sum + Number(t.amount), 0);
+    const totalOutflow = filteredTransactions.filter(t => (t.type || "outflow") === "outflow").reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+    const totalInflow = filteredTransactions.filter(t => t.type === "inflow").reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
     const netFlow = totalInflow - totalOutflow;
 
     return { 
