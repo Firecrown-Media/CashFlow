@@ -13,9 +13,12 @@ import { StatsCard } from "@/components/StatsCard";
 import { TransactionForm } from "@/components/TransactionForm";
 import { useTransactions, useUpdateTransaction, useAutoCodeTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
+import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
+import { queryClient } from "@/lib/queryClient";
+import { api } from "@shared/routes";
 import {
   Table,
   TableBody,
@@ -38,8 +41,9 @@ export default function Dashboard() {
   const [searchTerm, setSearchTerm] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { toast } = useToast();
   
-  const { data: transactions, isLoading, error, refetch } = useTransactions();
+  const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
   const { mutate: updateTransaction } = useUpdateTransaction();
   const { mutate: autoCode, isPending: isAutoCoding } = useAutoCodeTransactions();
@@ -58,12 +62,29 @@ export default function Dashboard() {
         body: formData,
       });
 
+      const data = await response.json();
+
       if (response.ok) {
-        await refetch();
+        queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
         if (fileInputRef.current) fileInputRef.current.value = "";
+        toast({
+          title: "CSV Import Success",
+          description: `Imported ${data.importedCount} transactions${data.skippedCount > 0 ? `, ${data.skippedCount} skipped` : ""}`,
+        });
+      } else {
+        toast({
+          variant: "destructive",
+          title: "Import Failed",
+          description: data.message || "Failed to import CSV",
+        });
       }
     } catch (error) {
       console.error("Upload failed:", error);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to upload CSV file",
+      });
     } finally {
       setIsUploading(false);
     }
