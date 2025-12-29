@@ -58,6 +58,28 @@ export async function registerRoutes(
     res.json(updated);
   });
 
+  // Helper function to parse dates in MM/DD/YYYY format
+  function parseDate(dateStr: string): Date | null {
+    // Try MM/DD/YYYY format first
+    const mmddyyyyRegex = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+    const mmddyyyyMatch = dateStr.match(mmddyyyyRegex);
+    if (mmddyyyyMatch) {
+      const [, month, day, year] = mmddyyyyMatch;
+      const date = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
+      if (!isNaN(date.getTime())) {
+        return date;
+      }
+    }
+
+    // Fall back to standard Date parsing (ISO, YYYY-MM-DD, etc.)
+    const date = new Date(dateStr);
+    if (!isNaN(date.getTime())) {
+      return date;
+    }
+
+    return null;
+  }
+
   // CSV Upload
   app.post(api.transactions.uploadCsv.path, upload.single("file"), async (req, res) => {
     try {
@@ -100,9 +122,9 @@ export async function registerRoutes(
           if (!dateStr || dateStr.trim() === "") {
             validationErrors.push("missing date");
           } else {
-            const date = new Date(dateStr);
-            if (isNaN(date.getTime())) {
-              validationErrors.push(`invalid date "${dateStr}" (expected YYYY-MM-DD or ISO format)`);
+            const date = parseDate(dateStr);
+            if (!date) {
+              validationErrors.push(`invalid date "${dateStr}" (expected MM/DD/YYYY format)`);
             }
           }
 
@@ -115,7 +137,7 @@ export async function registerRoutes(
             continue;
           }
 
-          const date = new Date(dateStr);
+          const date = parseDate(dateStr)!;
           await storage.createTransaction({
             date,
             amount: amountStr,
