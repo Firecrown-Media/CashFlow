@@ -61,13 +61,15 @@ export default function Analytics() {
         count: w.count,
       }));
 
-    // Category breakdown (only outflows)
+    // Category breakdown (only outflows - exclude positive/inflow amounts)
     const categoryMap = new Map<string, number>();
     filteredTransactions.forEach((t) => {
       const type = (t.type || "outflow") as "inflow" | "outflow";
-      if (type === "outflow") {
+      const amount = Number(t.amount);
+      // Only include outflows: type is "outflow" AND amount is negative (or zero)
+      if (type === "outflow" && amount <= 0) {
         const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
-        categoryMap.set(category, (categoryMap.get(category) || 0) + Math.abs(Number(t.amount)));
+        categoryMap.set(category, (categoryMap.get(category) || 0) + Math.abs(amount));
       }
     });
 
