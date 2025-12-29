@@ -14,6 +14,7 @@ export const transactions = pgTable("transactions", {
   amount: numeric("amount").notNull(), // using numeric for money
   description: text("description").notNull(),
   categoryId: integer("category_id").references(() => categories.id),
+  type: text("type").default("outflow").notNull(), // inflow or outflow
   status: text("status").default("uncategorized").notNull(), // uncategorized, categorized
 });
 
@@ -43,6 +44,7 @@ export const insertCategorySchema = createInsertSchema(categories).omit({ id: tr
 export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true, status: true }).extend({
   amount: z.string().or(z.number()).transform(val => val.toString()),
   date: z.string().or(z.date()).transform(val => new Date(val)),
+  type: z.enum(["inflow", "outflow"]).default("outflow").optional(),
 });
 export const insertRuleSchema = createInsertSchema(rules).omit({ id: true });
 

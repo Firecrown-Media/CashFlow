@@ -27,21 +27,28 @@ export default function Analytics() {
   }, [transactions, startDate, endDate]);
 
   const weeklyData = useMemo(() => {
-    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0, transactionCount: 0 };
+    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0 };
 
-    // Group by week
-    const weekMap = new Map<string, { outflow: number; count: number; date: Date }>();
+    // Group by week - separating inflows and outflows
+    const weekMap = new Map<string, { inflow: number; outflow: number; count: number; date: Date }>();
 
     filteredTransactions.forEach((t) => {
       const weekStart = startOfWeek(new Date(t.date));
       const weekLabel = format(weekStart, "MMM dd");
       
       if (!weekMap.has(weekLabel)) {
-        weekMap.set(weekLabel, { outflow: 0, count: 0, date: weekStart });
+        weekMap.set(weekLabel, { inflow: 0, outflow: 0, count: 0, date: weekStart });
       }
       
       const week = weekMap.get(weekLabel)!;
-      week.outflow += Number(t.amount);
+      const amount = Number(t.amount);
+      const type = (t.type || "outflow") as "inflow" | "outflow";
+      
+      if (type === "inflow") {
+        week.inflow += amount;
+      } else {
+        week.outflow += amount;
+      }
       week.count += 1;
     });
 
@@ -49,15 +56,19 @@ export default function Analytics() {
       .sort((a, b) => a.date.getTime() - b.date.getTime())
       .map(w => ({
         week: format(w.date, "MMM dd"),
+        inflow: parseFloat(w.inflow.toFixed(2)),
         outflow: parseFloat(w.outflow.toFixed(2)),
         count: w.count,
       }));
 
-    // Category breakdown
+    // Category breakdown (only outflows)
     const categoryMap = new Map<string, number>();
     filteredTransactions.forEach((t) => {
-      const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
-      categoryMap.set(category, (categoryMap.get(category) || 0) + Number(t.amount));
+      const type = (t.type || "outflow") as "inflow" | "outflow";
+      if (type === "outflow") {
+        const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
+        categoryMap.set(category, (categoryMap.get(category) || 0) + Number(t.amount));
+      }
     });
 
     const categoryBreakdown = Array.from(categoryMap.entries())
@@ -67,12 +78,16 @@ export default function Analytics() {
       }))
       .sort((a, b) => b.value - a.value);
 
-    const totalOutflow = filteredTransactions.reduce((sum, t) => sum + Number(t.amount), 0);
+    const totalOutflow = filteredTransactions.filter(t => (t.type || "outflow") === "outflow").reduce((sum, t) => sum + Number(t.amount), 0);
+    const totalInflow = filteredTransactions.filter(t => t.type === "inflow").reduce((sum, t) => sum + Number(t.amount), 0);
+    const netFlow = totalInflow - totalOutflow;
 
     return { 
       weekly, 
       categoryBreakdown, 
       totalOutflow: parseFloat(totalOutflow.toFixed(2)),
+      totalInflow: parseFloat(totalInflow.toFixed(2)),
+      netFlow: parseFloat(netFlow.toFixed(2)),
       transactionCount: filteredTransactions.length
     };
   }, [filteredTransactions, categories]);
@@ -144,8 +159,8 @@ export default function Analytics() {
         <div className="grid gap-6 mb-8">
           <Card className="p-6">
             <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Outflows</h3>
-              <p className="text-sm text-muted-foreground">Total spending by week</p>
+              <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Inflows & Outflows</h3>
+              <p className="text-sm text-muted-foreground">Income and spending by week</p>
             </div>
             <ResponsiveContainer width="100%" height={300}>
               <BarChart data={weeklyData.weekly}>
@@ -161,6 +176,7 @@ export default function Analytics() {
                   formatter={(value) => `$${Number(value).toFixed(2)}`}
                 />
                 <Legend />
+                <Bar dataKey="inflow" fill="hsl(var(--muted-foreground))" name="Inflow ($)" />
                 <Bar dataKey="outflow" fill="hsl(var(--destructive))" name="Outflow ($)" />
               </BarChart>
             </ResponsiveContainer>
@@ -229,21 +245,22 @@ export default function Analytics() {
               </div>
               <div className="space-y-4">
                 <div className="p-4 bg-secondary/30 rounded-lg">
+                  <p className="text-sm text-muted-foreground">Total Inflow</p>
+                  <p className="text-2xl font-bold text-foreground mt-1">${weeklyData.totalInflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                </div>
+                <div className="p-4 bg-secondary/30 rounded-lg">
                   <p className="text-sm text-muted-foreground">Total Outflow</p>
-                  <p className="text-2xl font-bold text-foreground mt-1">${weeklyData.totalOutflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                  <p className="text-2xl font-bold text-destructive mt-1">${weeklyData.totalOutflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+                </div>
+                <div className="p-4 bg-secondary/30 rounded-lg">
+                  <p className="text-sm text-muted-foreground">Net Flow</p>
+                  <p className={`text-2xl font-bold mt-1 ${weeklyData.netFlow >= 0 ? "text-foreground" : "text-destructive"}`}>
+                    ${weeklyData.netFlow.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </p>
                 </div>
                 <div className="p-4 bg-secondary/30 rounded-lg">
                   <p className="text-sm text-muted-foreground">Total Transactions</p>
                   <p className="text-2xl font-bold text-foreground mt-1">{weeklyData.transactionCount}</p>
-                </div>
-                <div className="p-4 bg-secondary/30 rounded-lg">
-                  <p className="text-sm text-muted-foreground">Average Per Transaction</p>
-                  <p className="text-2xl font-bold text-foreground mt-1">
-                    ${weeklyData.transactionCount > 0 
-                      ? (weeklyData.totalOutflow / weeklyData.transactionCount).toFixed(2)
-                      : "0.00"
-                    }
-                  </p>
                 </div>
               </div>
             </Card>
