@@ -113,7 +113,11 @@ export default function Dashboard() {
     t.description.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const totalSpent = transactions?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
+  // Only count outflows (negative amounts) for total expenses
+  const totalSpent = transactions?.reduce((sum, t) => {
+    const amount = Number(t.amount);
+    return amount < 0 ? sum + Math.abs(amount) : sum;
+  }, 0) || 0;
   const uncategorizedCount = transactions?.filter(t => t.status === "uncategorized").length || 0;
 
   if (isLoading) {

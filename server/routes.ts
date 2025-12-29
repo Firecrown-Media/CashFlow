@@ -138,10 +138,13 @@ export async function registerRoutes(
           }
 
           const date = parseDate(dateStr)!;
+          const amount = Number(amountStr);
+          const type = amount >= 0 ? "inflow" : "outflow";
           await storage.createTransaction({
             date,
             amount: amountStr,
             description,
+            type,
           });
           importedCount++;
         } catch (err) {
@@ -260,19 +263,22 @@ async function seedDatabase() {
     // Seed Transactions
     await storage.createTransaction({ 
       date: new Date(), 
-      amount: "120.50", 
+      amount: "-120.50", 
       description: "Whole Foods Market", 
-      categoryId: groceries.id 
+      categoryId: groceries.id,
+      type: "outflow"
     });
     await storage.createTransaction({ 
       date: new Date(), 
-      amount: "15.99", 
-      description: "Netflix Subscription" 
+      amount: "-15.99", 
+      description: "Netflix Subscription",
+      type: "outflow"
     }); // Uncategorized, but rule exists
     await storage.createTransaction({ 
       date: new Date(), 
-      amount: "45.00", 
-      description: "Unknown Vendor" 
+      amount: "-45.00", 
+      description: "Unknown Vendor",
+      type: "outflow"
     });
   }
 }

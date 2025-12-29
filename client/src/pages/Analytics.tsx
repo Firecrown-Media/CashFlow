@@ -41,13 +41,14 @@ export default function Analytics() {
       }
       
       const week = weekMap.get(weekLabel)!;
-      const amount = Math.abs(Number(t.amount));
-      const type = (t.type || "outflow") as "inflow" | "outflow";
+      const amount = Number(t.amount);
+      // Determine inflow/outflow based on amount sign: positive = inflow, negative = outflow
+      const isInflow = amount >= 0;
       
-      if (type === "inflow") {
-        week.inflow += amount;
+      if (isInflow) {
+        week.inflow += Math.abs(amount);
       } else {
-        week.outflow += amount;
+        week.outflow += Math.abs(amount);
       }
       week.count += 1;
     });
@@ -64,10 +65,9 @@ export default function Analytics() {
     // Category breakdown (only outflows - exclude positive/inflow amounts)
     const categoryMap = new Map<string, number>();
     filteredTransactions.forEach((t) => {
-      const type = (t.type || "outflow") as "inflow" | "outflow";
       const amount = Number(t.amount);
-      // Only include outflows: type is "outflow" AND amount is negative (or zero)
-      if (type === "outflow" && amount <= 0) {
+      // Only include outflows: amount is negative
+      if (amount < 0) {
         const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
         categoryMap.set(category, (categoryMap.get(category) || 0) + Math.abs(amount));
       }
