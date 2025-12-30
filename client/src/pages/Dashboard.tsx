@@ -6,7 +6,9 @@ import {
   Wand2, 
   Loader2, 
   AlertCircle,
-  Upload
+  Upload,
+  Trash2,
+  X
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { StatsCard } from "@/components/StatsCard";
@@ -44,12 +46,17 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useMutation } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
 
 export default function Dashboard() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [uploadErrors, setUploadErrors] = useState<Array<{ row: number; description: string; reason: string }> | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [batchCategoryId, setBatchCategoryId] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   
@@ -57,6 +64,51 @@ export default function Dashboard() {
   const { data: categories } = useCategories();
   const { mutate: updateTransaction } = useUpdateTransaction();
   const { mutate: autoCode, isPending: isAutoCoding } = useAutoCodeTransactions();
+
+  const batchUpdateMutation = useMutation({
+    mutationFn: (categoryId: number) =>
+      apiRequest("PATCH", "/api/transactions/batch/update", { ids: Array.from(selectedIds), categoryId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
+      setSelectedIds(new Set());
+      setBatchCategoryId("");
+      toast({ title: "Success", description: "Transactions updated" });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update transactions", variant: "destructive" });
+    },
+  });
+
+  const batchDeleteMutation = useMutation({
+    mutationFn: () =>
+      apiRequest("DELETE", "/api/transactions/batch/delete", { ids: Array.from(selectedIds) }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
+      setSelectedIds(new Set());
+      toast({ title: "Success", description: "Transactions deleted" });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to delete transactions", variant: "destructive" });
+    },
+  });
+
+  const toggleSelection = (id: number) => {
+    const newSelected = new Set(selectedIds);
+    if (newSelected.has(id)) {
+      newSelected.delete(id);
+    } else {
+      newSelected.add(id);
+    }
+    setSelectedIds(newSelected);
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === filteredTransactions?.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredTransactions?.map(t => t.id) || []));
+    }
+  };
 
   const handleCsvUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -111,7 +163,7 @@ export default function Dashboard() {
 
   const filteredTransactions = transactions?.filter(t => 
     t.description.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  ) || [];
 
   // Only count outflows (negative amounts) for total expenses
   const totalSpent = transactions?.reduce((sum, t) => {
@@ -209,8 +261,70 @@ export default function Dashboard() {
         </div>
 
         <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-border flex items-center justify-between">
-            <h3 className="font-semibold text-lg">Recent Transactions</h3>
+          <div className="p-4 border-b border-border flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-3">
+              <h3 className="font-semibold text-lg">Recent Transactions</h3>
+              {selectedIds.size > 0 && (
+                <span className="text-sm text-muted-foreground">({selectedIds.size} selected)</span>
+              )}
+            </div>
+            {selectedIds.size > 0 && (
+              <div className="flex items-center gap-2">
+                <Select value={batchCategoryId} onValueChange={setBatchCategoryId}>
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder="Select category..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categories?.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  size="sm"
+                  onClick={() => batchUpdateMutation.mutate(parseInt(batchCategoryId))}
+                  disabled={!batchCategoryId || batchUpdateMutation.isPending}
+                  data-testid="button-batch-update-category"
+                >
+                  Update
+                </Button>
+                <AlertDialog>
+                  <AlertDialogAction asChild>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      data-testid="button-batch-delete"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </Button>
+                  </AlertDialogAction>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Delete {selectedIds.size} transactions?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        This action cannot be undone.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <div className="flex gap-2">
+                      <AlertDialogAction onClick={() => batchDeleteMutation.mutate()}>
+                        Delete
+                      </AlertDialogAction>
+                      <Button variant="secondary">Cancel</Button>
+                    </div>
+                  </AlertDialogContent>
+                </AlertDialog>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelectedIds(new Set())}
+                  data-testid="button-clear-selection"
+                >
+                  <X className="w-4 h-4" />
+                </Button>
+              </div>
+            )}
             <div className="relative w-64">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
@@ -225,6 +339,13 @@ export default function Dashboard() {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
+                <TableHead className="w-[50px]">
+                  <Checkbox
+                    checked={selectedIds.size === filteredTransactions.length && filteredTransactions.length > 0}
+                    onCheckedChange={toggleSelectAll}
+                    data-testid="checkbox-select-all"
+                  />
+                </TableHead>
                 <TableHead className="w-[150px]">Date</TableHead>
                 <TableHead>Description</TableHead>
                 <TableHead className="w-[150px]">Amount</TableHead>
@@ -233,15 +354,22 @@ export default function Dashboard() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredTransactions?.length === 0 ? (
+              {filteredTransactions.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
+                  <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
                     No transactions found.
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredTransactions?.map((t) => (
+                filteredTransactions.map((t) => (
                   <TableRow key={t.id} className="group">
+                    <TableCell>
+                      <Checkbox
+                        checked={selectedIds.has(t.id)}
+                        onCheckedChange={() => toggleSelection(t.id)}
+                        data-testid={`checkbox-transaction-${t.id}`}
+                      />
+                    </TableCell>
                     <TableCell className="font-mono text-muted-foreground">
                       {format(new Date(t.date), "MMM d, yyyy")}
                     </TableCell>

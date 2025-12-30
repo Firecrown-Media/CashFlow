@@ -41,6 +41,22 @@ export const api = {
         404: errorSchemas.notFound,
       },
     },
+    batchUpdate: {
+      method: "PATCH" as const,
+      path: "/api/transactions/batch/update",
+      input: z.object({ ids: z.array(z.number()), categoryId: z.number() }),
+      responses: {
+        200: z.object({ message: z.string(), updatedCount: z.number() }),
+      },
+    },
+    batchDelete: {
+      method: "DELETE" as const,
+      path: "/api/transactions/batch/delete",
+      input: z.object({ ids: z.array(z.number()) }),
+      responses: {
+        200: z.object({ message: z.string(), deletedCount: z.number() }),
+      },
+    },
     uploadCsv: {
       method: "POST" as const,
       path: "/api/transactions/upload-csv",

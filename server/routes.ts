@@ -58,6 +58,36 @@ export async function registerRoutes(
     res.json(updated);
   });
 
+  // Batch update categories
+  app.patch(api.transactions.batchUpdate.path, async (req, res) => {
+    try {
+      const input = api.transactions.batchUpdate.input.parse(req.body);
+      const updatedCount = await storage.batchUpdateTransactionCategory(input.ids, input.categoryId);
+      res.json({ message: "Batch update complete", updatedCount });
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json({ message: err.errors[0].message });
+      } else {
+        res.status(500).json({ message: "Internal server error" });
+      }
+    }
+  });
+
+  // Batch delete transactions
+  app.delete(api.transactions.batchDelete.path, async (req, res) => {
+    try {
+      const input = api.transactions.batchDelete.input.parse(req.body);
+      const deletedCount = await storage.batchDeleteTransactions(input.ids);
+      res.json({ message: "Batch delete complete", deletedCount });
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json({ message: err.errors[0].message });
+      } else {
+        res.status(500).json({ message: "Internal server error" });
+      }
+    }
+  });
+
   // Helper function to parse dates in MM/DD/YYYY format
   function parseDate(dateStr: string): Date | null {
     // Try MM/DD/YYYY format first

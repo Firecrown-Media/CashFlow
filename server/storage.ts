@@ -10,12 +10,14 @@ import {
   type Rule,
   type InsertRule
 } from "@shared/schema";
-import { eq, isNull } from "drizzle-orm";
+import { eq, isNull, inArray } from "drizzle-orm";
 
 export interface IStorage {
   getTransactions(): Promise<Transaction[]>;
   createTransaction(transaction: InsertTransaction): Promise<Transaction>;
   updateTransactionCategory(id: number, categoryId: number): Promise<Transaction | undefined>;
+  batchUpdateTransactionCategory(ids: number[], categoryId: number): Promise<number>;
+  batchDeleteTransactions(ids: number[]): Promise<number>;
   
   getCategories(): Promise<Category[]>;
   createCategory(category: InsertCategory): Promise<Category>;
@@ -49,6 +51,19 @@ export class DatabaseStorage implements IStorage {
       .where(eq(transactions.id, id))
       .returning();
     return updated;
+  }
+
+  async batchUpdateTransactionCategory(ids: number[], categoryId: number): Promise<number> {
+    const result = await db
+      .update(transactions)
+      .set({ categoryId, status: "categorized" })
+      .where(inArray(transactions.id, ids));
+    return ids.length;
+  }
+
+  async batchDeleteTransactions(ids: number[]): Promise<number> {
+    await db.delete(transactions).where(inArray(transactions.id, ids));
+    return ids.length;
   }
 
   async getCategories(): Promise<Category[]> {
