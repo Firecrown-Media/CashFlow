@@ -94,6 +94,10 @@ export async function registerRoutes(
         return res.status(400).json({ message: "CSV file is empty or invalid" });
       }
 
+      // Get all categories for matching
+      const allCategories = await storage.getCategories();
+      const categoryMap = new Map(allCategories.map(c => [c.name.toLowerCase(), c.id]));
+
       let importedCount = 0;
       const errors: Array<{ row: number; description: string; reason: string }> = [];
 
@@ -101,10 +105,11 @@ export async function registerRoutes(
         const row = (parsed.data as Record<string, string>[])[rowIndex];
         
         try {
-          // Parse CSV columns: date, amount, description
+          // Parse CSV columns: date, amount, description, category (optional)
           const dateStr = row.date || row.Date || "";
           const amountStr = row.amount || row.Amount || "";
           const description = row.description || row.Description || "";
+          const categoryStr = row.category || row.Category || "";
 
           // Validate fields
           const validationErrors: string[] = [];
@@ -140,10 +145,18 @@ export async function registerRoutes(
           const date = parseDate(dateStr)!;
           const amount = Number(amountStr);
           const type = amount >= 0 ? "inflow" : "outflow";
+          
+          // Try to match category if provided
+          let categoryId: number | undefined = undefined;
+          if (categoryStr && categoryStr.trim() !== "") {
+            categoryId = categoryMap.get(categoryStr.toLowerCase());
+          }
+
           await storage.createTransaction({
             date,
             amount: amountStr,
             description,
+            categoryId,
             type,
           });
           importedCount++;
