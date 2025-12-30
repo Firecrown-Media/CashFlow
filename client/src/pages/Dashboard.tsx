@@ -70,8 +70,8 @@ export default function Dashboard() {
   const batchUpdateMutation = useMutation({
     mutationFn: (categoryId: number) =>
       apiRequest("PATCH", "/api/transactions/batch/update", { ids: Array.from(selectedIds), categoryId }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
+    onSuccess: () => {
+      queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
       setSelectedIds(new Set());
       setBatchCategoryId("");
       toast({ title: "Success", description: "Transactions updated" });
@@ -84,8 +84,8 @@ export default function Dashboard() {
   const batchDeleteMutation = useMutation({
     mutationFn: () =>
       apiRequest("DELETE", "/api/transactions/batch/delete", { ids: Array.from(selectedIds) }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
+    onSuccess: () => {
+      queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
       setSelectedIds(new Set());
       setIsDeleteDialogOpen(false);
       toast({ title: "Success", description: "Transactions deleted" });
