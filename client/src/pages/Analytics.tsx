@@ -80,8 +80,15 @@ export default function Analytics() {
       }))
       .sort((a, b) => b.value - a.value);
 
-    const totalOutflow = filteredTransactions.filter(t => (t.type || "outflow") === "outflow").reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
-    const totalInflow = filteredTransactions.filter(t => t.type === "inflow").reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+    // Calculate totals based on amount sign: positive = inflow, negative = outflow
+    const totalOutflow = filteredTransactions.reduce((sum, t) => {
+      const amount = Number(t.amount);
+      return amount < 0 ? sum + Math.abs(amount) : sum;
+    }, 0);
+    const totalInflow = filteredTransactions.reduce((sum, t) => {
+      const amount = Number(t.amount);
+      return amount >= 0 ? sum + Math.abs(amount) : sum;
+    }, 0);
     const netFlow = totalInflow - totalOutflow;
 
     return { 
