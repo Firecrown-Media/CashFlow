@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { format, startOfWeek, endOfWeek, eachDayOfInterval } from "date-fns";
+import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, isAfter } from "date-fns";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
@@ -27,7 +27,7 @@ export default function Analytics() {
   }, [transactions, startDate, endDate]);
 
   const weeklyData = useMemo(() => {
-    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0 };
+    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0 };
 
     // Group by week - separating inflows and outflows
     const weekMap = new Map<string, { inflow: number; outflow: number; count: number; date: Date }>();
@@ -91,15 +91,35 @@ export default function Analytics() {
     }, 0);
     const netFlow = totalInflow - totalOutflow;
 
+    // Calculate trailing 4 weeks (from all transactions, not just filtered)
+    const fourWeeksAgo = subWeeks(new Date(), 4);
+    const trailing4WeeksTransactions = (transactions || []).filter(t => {
+      const tDate = new Date(t.date);
+      return isAfter(tDate, fourWeeksAgo);
+    });
+    
+    const trailing4WeeksOutflow = trailing4WeeksTransactions.reduce((sum, t) => {
+      const amount = Number(t.amount);
+      return amount < 0 ? sum + Math.abs(amount) : sum;
+    }, 0);
+    const trailing4WeeksInflow = trailing4WeeksTransactions.reduce((sum, t) => {
+      const amount = Number(t.amount);
+      return amount >= 0 ? sum + Math.abs(amount) : sum;
+    }, 0);
+    const trailing4WeeksNet = trailing4WeeksInflow - trailing4WeeksOutflow;
+
     return { 
       weekly, 
       categoryBreakdown, 
       totalOutflow: parseFloat(totalOutflow.toFixed(2)),
       totalInflow: parseFloat(totalInflow.toFixed(2)),
       netFlow: parseFloat(netFlow.toFixed(2)),
-      transactionCount: filteredTransactions.length
+      transactionCount: filteredTransactions.length,
+      trailing4WeeksInflow: parseFloat(trailing4WeeksInflow.toFixed(2)),
+      trailing4WeeksOutflow: parseFloat(trailing4WeeksOutflow.toFixed(2)),
+      trailing4WeeksNet: parseFloat(trailing4WeeksNet.toFixed(2)),
     };
-  }, [filteredTransactions, categories]);
+  }, [filteredTransactions, categories, transactions]);
 
   const handleReset = () => {
     setStartDate("");
@@ -166,6 +186,29 @@ export default function Analytics() {
         </header>
 
         <div className="grid gap-6 mb-8">
+          <Card className="p-6">
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-foreground mb-2">Trailing 4 Weeks Report</h3>
+              <p className="text-sm text-muted-foreground">Inflows and outflows for the past 4 weeks</p>
+            </div>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="p-4 bg-secondary/30 rounded-lg">
+                <p className="text-sm text-muted-foreground">Total Inflow</p>
+                <p className="text-2xl font-bold text-foreground mt-1">${weeklyData.trailing4WeeksInflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+              </div>
+              <div className="p-4 bg-secondary/30 rounded-lg">
+                <p className="text-sm text-muted-foreground">Total Outflow</p>
+                <p className="text-2xl font-bold text-destructive mt-1">${weeklyData.trailing4WeeksOutflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+              </div>
+              <div className="p-4 bg-secondary/30 rounded-lg">
+                <p className="text-sm text-muted-foreground">Net Flow</p>
+                <p className={`text-2xl font-bold mt-1 ${weeklyData.trailing4WeeksNet >= 0 ? "text-foreground" : "text-destructive"}`}>
+                  ${weeklyData.trailing4WeeksNet.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </p>
+              </div>
+            </div>
+          </Card>
+
           <Card className="p-6">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Inflows & Outflows</h3>
