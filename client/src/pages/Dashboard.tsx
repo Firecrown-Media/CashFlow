@@ -52,6 +52,7 @@ import { apiRequest } from "@/lib/queryClient";
 
 export default function Dashboard() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [uploadErrors, setUploadErrors] = useState<Array<{ row: number; description: string; reason: string }> | null>(null);
@@ -85,6 +86,7 @@ export default function Dashboard() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
       setSelectedIds(new Set());
+      setIsDeleteDialogOpen(false);
       toast({ title: "Success", description: "Transactions deleted" });
     },
     onError: () => {
@@ -290,8 +292,8 @@ export default function Dashboard() {
                 >
                   Update
                 </Button>
-                <AlertDialog>
-                  <AlertDialogAction asChild>
+                <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
+                  <AlertDialogTrigger asChild>
                     <Button
                       size="sm"
                       variant="destructive"
@@ -299,7 +301,7 @@ export default function Dashboard() {
                     >
                       <Trash2 className="w-4 h-4" />
                     </Button>
-                  </AlertDialogAction>
+                  </AlertDialogTrigger>
                   <AlertDialogContent>
                     <AlertDialogHeader>
                       <AlertDialogTitle>Delete {selectedIds.size} transactions?</AlertDialogTitle>
@@ -307,11 +309,20 @@ export default function Dashboard() {
                         This action cannot be undone.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
-                    <div className="flex gap-2">
-                      <AlertDialogAction onClick={() => batchDeleteMutation.mutate()}>
+                    <div className="flex gap-2 justify-end">
+                      <Button 
+                        variant="secondary" 
+                        onClick={() => setIsDeleteDialogOpen(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button 
+                        variant="destructive"
+                        onClick={() => batchDeleteMutation.mutate()}
+                        disabled={batchDeleteMutation.isPending}
+                      >
                         Delete
-                      </AlertDialogAction>
-                      <Button variant="secondary">Cancel</Button>
+                      </Button>
                     </div>
                   </AlertDialogContent>
                 </AlertDialog>
