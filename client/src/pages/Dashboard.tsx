@@ -8,7 +8,9 @@ import {
   AlertCircle,
   Upload,
   Trash2,
-  X
+  X,
+  ArrowUp,
+  ArrowDown
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { StatsCard } from "@/components/StatsCard";
@@ -59,6 +61,8 @@ export default function Dashboard() {
   const [uploadErrors, setUploadErrors] = useState<Array<{ row: number; description: string; reason: string }> | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [batchCategoryId, setBatchCategoryId] = useState<string>("");
+  const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "status">("date");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   
@@ -164,9 +168,50 @@ export default function Dashboard() {
     }
   };
 
-  const filteredTransactions = transactions?.filter(t => 
+  const handleSort = (field: "date" | "description" | "amount" | "category" | "status") => {
+    if (sortField === field) {
+      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+    } else {
+      setSortField(field);
+      setSortDirection("desc");
+    }
+  };
+
+  const filteredTransactions = (transactions?.filter(t => 
     t.description.toLowerCase().includes(searchTerm.toLowerCase())
-  ) || [];
+  ) || []).sort((a, b) => {
+    let aVal: any;
+    let bVal: any;
+
+    switch (sortField) {
+      case "date":
+        aVal = new Date(a.date).getTime();
+        bVal = new Date(b.date).getTime();
+        break;
+      case "description":
+        aVal = a.description.toLowerCase();
+        bVal = b.description.toLowerCase();
+        break;
+      case "amount":
+        aVal = Number(a.amount);
+        bVal = Number(b.amount);
+        break;
+      case "category":
+        aVal = a.categoryId || 0;
+        bVal = b.categoryId || 0;
+        break;
+      case "status":
+        aVal = a.status;
+        bVal = b.status;
+        break;
+      default:
+        return 0;
+    }
+
+    if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
+    if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
+    return 0;
+  });
 
   // Only count outflows (negative amounts) for total expenses
   const totalSpent = transactions?.reduce((sum, t) => {
@@ -358,11 +403,66 @@ export default function Dashboard() {
                     data-testid="checkbox-select-all"
                   />
                 </TableHead>
-                <TableHead className="w-[150px]">Date</TableHead>
-                <TableHead>Description</TableHead>
-                <TableHead className="w-[150px]">Amount</TableHead>
-                <TableHead className="w-[200px]">Category</TableHead>
-                <TableHead className="w-[120px]">Status</TableHead>
+                <TableHead 
+                  className="w-[150px] cursor-pointer hover:bg-muted/50"
+                  onClick={() => handleSort("date")}
+                  data-testid="header-date"
+                >
+                  <div className="flex items-center gap-2">
+                    Date
+                    {sortField === "date" && (
+                      sortDirection === "asc" ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />
+                    )}
+                  </div>
+                </TableHead>
+                <TableHead 
+                  className="cursor-pointer hover:bg-muted/50"
+                  onClick={() => handleSort("description")}
+                  data-testid="header-description"
+                >
+                  <div className="flex items-center gap-2">
+                    Description
+                    {sortField === "description" && (
+                      sortDirection === "asc" ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />
+                    )}
+                  </div>
+                </TableHead>
+                <TableHead 
+                  className="w-[150px] cursor-pointer hover:bg-muted/50"
+                  onClick={() => handleSort("amount")}
+                  data-testid="header-amount"
+                >
+                  <div className="flex items-center gap-2">
+                    Amount
+                    {sortField === "amount" && (
+                      sortDirection === "asc" ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />
+                    )}
+                  </div>
+                </TableHead>
+                <TableHead 
+                  className="w-[200px] cursor-pointer hover:bg-muted/50"
+                  onClick={() => handleSort("category")}
+                  data-testid="header-category"
+                >
+                  <div className="flex items-center gap-2">
+                    Category
+                    {sortField === "category" && (
+                      sortDirection === "asc" ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />
+                    )}
+                  </div>
+                </TableHead>
+                <TableHead 
+                  className="w-[120px] cursor-pointer hover:bg-muted/50"
+                  onClick={() => handleSort("status")}
+                  data-testid="header-status"
+                >
+                  <div className="flex items-center gap-2">
+                    Status
+                    {sortField === "status" && (
+                      sortDirection === "asc" ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />
+                    )}
+                  </div>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
