@@ -188,6 +188,7 @@ export async function registerRoutes(
             description,
             categoryId,
             type,
+            status: categoryId ? "categorized" : "uncategorized",
           });
           importedCount++;
         } catch (err) {
