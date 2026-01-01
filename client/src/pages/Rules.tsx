@@ -26,6 +26,8 @@ export default function Rules() {
   const handleApplyRules = () => {
     autoCode(undefined, {
       onSuccess: (data) => {
+        // Force refetch of transactions to update the UI
+        queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
         toast({
           title: "Rules Applied",
           description: `Successfully categorized ${data.processedCount} transactions.`,

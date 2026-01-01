@@ -216,7 +216,9 @@ export async function registerRoutes(
 
   // Auto Code Logic
   app.post(api.transactions.autoCode.path, async (req, res) => {
-    const uncategorized = await storage.getUncategorizedTransactions();
+    // Get all transactions that are marked as uncategorized
+    const allTransactions = await storage.getTransactions();
+    const uncategorized = allTransactions.filter(t => t.status === "uncategorized");
     const rules = await storage.getRules();
     let processedCount = 0;
 
