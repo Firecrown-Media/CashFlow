@@ -229,10 +229,11 @@ export async function registerRoutes(
       if (matchedRule) {
         await storage.updateTransactionCategory(transaction.id, matchedRule.categoryId);
         processedCount++;
-      } else if (process.env.OPENAI_API_KEY) {
+      } else if (process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
         // 2. Try AI if API key is present
         try {
-          const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+          const apiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+          const openai = new OpenAI({ apiKey });
           const categories = await storage.getCategories();
           if (categories.length > 0) {
             const prompt = `

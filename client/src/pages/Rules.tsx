@@ -9,12 +9,37 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, GitBranch, ArrowRight } from "lucide-react";
+import { useTransactions, useAutoCodeTransactions } from "@/hooks/use-transactions";
+import { Loader2, GitBranch, ArrowRight, Wand2 } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
 
 export default function Rules() {
   const { data: rules, isLoading: rulesLoading } = useRules();
   const { data: categories } = useCategories();
+  const { data: transactions } = useTransactions();
   const { mutate, isPending } = useCreateRule();
+  const { mutate: autoCode, isPending: isAutoCoding } = useAutoCodeTransactions();
+  const { toast } = useToast();
+
+  const uncategorizedCount = transactions?.filter(t => t.status === "uncategorized").length || 0;
+
+  const handleApplyRules = () => {
+    autoCode(undefined, {
+      onSuccess: (data) => {
+        toast({
+          title: "Rules Applied",
+          description: `Successfully categorized ${data.processedCount} transactions.`,
+        });
+      },
+      onError: () => {
+        toast({
+          title: "Error",
+          description: "Failed to apply rules to transactions.",
+          variant: "destructive",
+        });
+      }
+    });
+  };
 
   const form = useForm<InsertRule>({
     resolver: zodResolver(insertRuleSchema),
@@ -34,9 +59,19 @@ export default function Rules() {
     <div className="flex min-h-screen bg-background font-sans">
       <Sidebar />
       <main className="flex-1 ml-64 p-8 max-w-5xl">
-        <div className="mb-8">
-          <h2 className="text-3xl font-bold tracking-tight">Rules Engine</h2>
-          <p className="text-muted-foreground mt-1">Teach the system how to automatically categorize your transactions.</p>
+        <div className="mb-8 flex justify-between items-end">
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight">Rules Engine</h2>
+            <p className="text-muted-foreground mt-1">Teach the system how to automatically categorize your transactions.</p>
+          </div>
+          <Button 
+            onClick={handleApplyRules} 
+            disabled={isAutoCoding || uncategorizedCount === 0}
+            className="gap-2"
+          >
+            {isAutoCoding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+            Apply Rules ({uncategorizedCount})
+          </Button>
         </div>
 
         <div className="grid gap-8 md:grid-cols-2">
