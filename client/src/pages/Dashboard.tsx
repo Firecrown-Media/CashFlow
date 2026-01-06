@@ -109,6 +109,16 @@ export default function Dashboard() {
     setSelectedIds(newSelected);
   };
 
+  const onCheckedChange = (id: number, checked: boolean) => {
+    const newSelected = new Set(selectedIds);
+    if (checked) {
+      newSelected.add(id);
+    } else {
+      newSelected.delete(id);
+    }
+    setSelectedIds(newSelected);
+  };
+
   const toggleSelectAll = () => {
     if (selectedIds.size === filteredTransactions?.length) {
       setSelectedIds(new Set());
@@ -474,11 +484,15 @@ export default function Dashboard() {
                 </TableRow>
               ) : (
                 filteredTransactions.map((t) => (
-                  <TableRow key={t.id} className="group">
-                    <TableCell>
+                  <TableRow 
+                    key={t.id} 
+                    className="group cursor-pointer"
+                    onClick={() => toggleSelection(t.id)}
+                  >
+                    <TableCell onClick={(e) => e.stopPropagation()}>
                       <Checkbox
                         checked={selectedIds.has(t.id)}
-                        onCheckedChange={() => toggleSelection(t.id)}
+                        onCheckedChange={(checked) => onCheckedChange(t.id, checked as boolean)}
                         data-testid={`checkbox-transaction-${t.id}`}
                       />
                     </TableCell>
@@ -491,7 +505,7 @@ export default function Dashboard() {
                     <TableCell className="font-mono font-medium">
                       ${Number(t.amount).toFixed(2)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell onClick={(e) => e.stopPropagation()}>
                       <Select
                         defaultValue={t.categoryId?.toString()}
                         onValueChange={(val) => updateTransaction({ id: t.id, categoryId: parseInt(val) })}
