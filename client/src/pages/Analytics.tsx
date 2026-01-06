@@ -22,9 +22,12 @@ export default function Analytics() {
       const tDate = new Date(t.date);
       if (startDate && tDate < new Date(startDate)) return false;
       if (endDate && tDate > new Date(endDate)) return false;
+      // Exclude transactions categorized as "internal"
+      const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
+      if (categoryName === "internal") return false;
       return true;
     });
-  }, [transactions, startDate, endDate]);
+  }, [transactions, startDate, endDate, categories]);
 
   const weeklyData = useMemo(() => {
     if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0 };
@@ -91,11 +94,15 @@ export default function Analytics() {
     }, 0);
     const netFlow = totalInflow - totalOutflow;
 
-    // Calculate trailing 4 weeks (from all transactions, not just filtered)
+    // Calculate trailing 4 weeks (from all transactions, not just filtered, but excluding internal)
     const fourWeeksAgo = subWeeks(new Date(), 4);
     const trailing4WeeksTransactions = (transactions || []).filter(t => {
       const tDate = new Date(t.date);
-      return isAfter(tDate, fourWeeksAgo);
+      if (!isAfter(tDate, fourWeeksAgo)) return false;
+      // Exclude transactions categorized as "internal"
+      const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
+      if (categoryName === "internal") return false;
+      return true;
     });
     
     const trailing4WeeksOutflow = trailing4WeeksTransactions.reduce((sum, t) => {
