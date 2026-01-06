@@ -240,23 +240,29 @@ export default function Analytics() {
                 <h3 className="text-lg font-semibold text-foreground mb-2">Spending by Category</h3>
                 <p className="text-sm text-muted-foreground">Distribution of expenses</p>
               </div>
-              <ResponsiveContainer width="100%" height={300}>
+              <ResponsiveContainer width="100%" height={350}>
                 <PieChart>
                   <Pie
                     data={weeklyData.categoryBreakdown}
                     cx="50%"
-                    cy="50%"
-                    labelLine={false}
-                    label={({ name, value }) => `${name}: $${value.toFixed(2)}`}
+                    cy="40%"
                     outerRadius={80}
                     fill="#8884d8"
                     dataKey="value"
+                    nameKey="name"
                   >
                     {weeklyData.categoryBreakdown.map((_, index) => (
                       <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
                     ))}
                   </Pie>
                   <Tooltip formatter={(value) => `$${Number(value).toFixed(2)}`} />
+                  <Legend 
+                    layout="horizontal"
+                    verticalAlign="bottom"
+                    align="center"
+                    wrapperStyle={{ paddingTop: "20px" }}
+                    formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
+                  />
                 </PieChart>
               </ResponsiveContainer>
             </Card>
