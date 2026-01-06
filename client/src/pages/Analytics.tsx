@@ -30,7 +30,7 @@ export default function Analytics() {
   }, [transactions, startDate, endDate, categories]);
 
   const weeklyData = useMemo(() => {
-    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0 };
+    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], incomeBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0 };
 
     // Group by week - separating inflows and outflows
     const weekMap = new Map<string, { inflow: number; outflow: number; count: number; date: Date }>();
@@ -83,6 +83,24 @@ export default function Analytics() {
       }))
       .sort((a, b) => b.value - a.value);
 
+    // Income category breakdown (only inflows - positive amounts)
+    const incomeCategoryMap = new Map<string, number>();
+    filteredTransactions.forEach((t) => {
+      const amount = Number(t.amount);
+      // Only include inflows: amount is positive
+      if (amount >= 0) {
+        const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
+        incomeCategoryMap.set(category, (incomeCategoryMap.get(category) || 0) + Math.abs(amount));
+      }
+    });
+
+    const incomeBreakdown = Array.from(incomeCategoryMap.entries())
+      .map(([name, value]) => ({
+        name,
+        value: parseFloat(value.toFixed(2)),
+      }))
+      .sort((a, b) => b.value - a.value);
+
     // Calculate totals based on amount sign: positive = inflow, negative = outflow
     const totalOutflow = filteredTransactions.reduce((sum, t) => {
       const amount = Number(t.amount);
@@ -117,7 +135,8 @@ export default function Analytics() {
 
     return { 
       weekly, 
-      categoryBreakdown, 
+      categoryBreakdown,
+      incomeBreakdown,
       totalOutflow: parseFloat(totalOutflow.toFixed(2)),
       totalInflow: parseFloat(totalInflow.toFixed(2)),
       netFlow: parseFloat(netFlow.toFixed(2)),
@@ -274,6 +293,40 @@ export default function Analytics() {
               </ResponsiveContainer>
             </Card>
 
+            <Card className="p-6">
+              <div className="mb-6">
+                <h3 className="text-lg font-semibold text-foreground mb-2">Income by Category</h3>
+                <p className="text-sm text-muted-foreground">Distribution of income</p>
+              </div>
+              <ResponsiveContainer width="100%" height={350}>
+                <PieChart>
+                  <Pie
+                    data={weeklyData.incomeBreakdown}
+                    cx="50%"
+                    cy="40%"
+                    outerRadius={80}
+                    fill="#8884d8"
+                    dataKey="value"
+                    nameKey="name"
+                  >
+                    {weeklyData.incomeBreakdown.map((_, index) => (
+                      <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(value) => `$${Number(value).toFixed(2)}`} />
+                  <Legend 
+                    layout="horizontal"
+                    verticalAlign="bottom"
+                    align="center"
+                    wrapperStyle={{ paddingTop: "20px" }}
+                    formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </Card>
+          </div>
+
+          <div className="grid gap-6 md:grid-cols-1 mt-6">
             <Card className="p-6">
               <div className="mb-6">
                 <h3 className="text-lg font-semibold text-foreground mb-2">Summary</h3>
