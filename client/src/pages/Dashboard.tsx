@@ -9,6 +9,7 @@ import {
   Upload,
   Trash2,
   X,
+  Check,
   ArrowUp,
   ArrowDown
 } from "lucide-react";
@@ -17,6 +18,7 @@ import { StatsCard } from "@/components/StatsCard";
 import { TransactionForm } from "@/components/TransactionForm";
 import { useTransactions, useUpdateTransaction, useAutoCodeTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
+import { useRules } from "@/hooks/use-rules";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -68,8 +70,60 @@ export default function Dashboard() {
   
   const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
+  const { data: rules } = useRules();
   const { mutate: updateTransaction } = useUpdateTransaction();
   const { mutate: autoCode, isPending: isAutoCoding } = useAutoCodeTransactions();
+
+    const getSuggestedCategory = (description: string) => {
+    if (!rules || !categories) return null;
+    const matchedRule = rules.find(r => 
+      description.toLowerCase().includes(r.keyword.toLowerCase())
+    );
+    return matchedRule ? categories.find(c => c.id === matchedRule.categoryId) : null;
+  };
+
+  const filteredTransactions = (transactions?.filter(t => 
+    t.description.toLowerCase().includes(searchTerm.toLowerCase())
+  ) || []).sort((a, b) => {
+    let aVal: any;
+    let bVal: any;
+
+    switch (sortField) {
+      case "date":
+        aVal = new Date(a.date).getTime();
+        bVal = new Date(b.date).getTime();
+        break;
+      case "description":
+        aVal = a.description.toLowerCase();
+        bVal = b.description.toLowerCase();
+        break;
+      case "amount":
+        aVal = Number(a.amount);
+        bVal = Number(b.amount);
+        break;
+      case "category":
+        aVal = a.categoryId || 0;
+        bVal = b.categoryId || 0;
+        break;
+      case "status":
+        aVal = a.status;
+        bVal = b.status;
+        break;
+      default:
+        return 0;
+    }
+
+    if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
+    if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
+    return 0;
+  });
+
+  // Only count outflows (negative amounts) for total expenses
+  const totalSpent = transactions?.reduce((sum, t) => {
+    const amount = Number(t.amount);
+    return amount < 0 ? sum + Math.abs(amount) : sum;
+  }, 0) || 0;
+  const uncategorizedCount = transactions?.filter(t => t.status === "uncategorized").length || 0;
 
   const batchUpdateMutation = useMutation({
     mutationFn: (categoryId: number) =>
@@ -186,49 +240,6 @@ export default function Dashboard() {
       setSortDirection("desc");
     }
   };
-
-  const filteredTransactions = (transactions?.filter(t => 
-    t.description.toLowerCase().includes(searchTerm.toLowerCase())
-  ) || []).sort((a, b) => {
-    let aVal: any;
-    let bVal: any;
-
-    switch (sortField) {
-      case "date":
-        aVal = new Date(a.date).getTime();
-        bVal = new Date(b.date).getTime();
-        break;
-      case "description":
-        aVal = a.description.toLowerCase();
-        bVal = b.description.toLowerCase();
-        break;
-      case "amount":
-        aVal = Number(a.amount);
-        bVal = Number(b.amount);
-        break;
-      case "category":
-        aVal = a.categoryId || 0;
-        bVal = b.categoryId || 0;
-        break;
-      case "status":
-        aVal = a.status;
-        bVal = b.status;
-        break;
-      default:
-        return 0;
-    }
-
-    if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
-    if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
-    return 0;
-  });
-
-  // Only count outflows (negative amounts) for total expenses
-  const totalSpent = transactions?.reduce((sum, t) => {
-    const amount = Number(t.amount);
-    return amount < 0 ? sum + Math.abs(amount) : sum;
-  }, 0) || 0;
-  const uncategorizedCount = transactions?.filter(t => t.status === "uncategorized").length || 0;
 
   if (isLoading) {
     return (
@@ -461,6 +472,7 @@ export default function Dashboard() {
                     )}
                   </div>
                 </TableHead>
+                <TableHead className="w-[200px]">Suggested</TableHead>
                 <TableHead 
                   className="w-[120px] cursor-pointer hover:bg-muted/50"
                   onClick={() => handleSort("status")}
@@ -521,6 +533,45 @@ export default function Dashboard() {
                           ))}
                         </SelectContent>
                       </Select>
+                    </TableCell>
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      {t.status === "uncategorized" && getSuggestedCategory(t.description) && (
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
+                            {getSuggestedCategory(t.description)?.name}
+                          </Badge>
+                          <div className="flex gap-1">
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-6 w-6 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                              onClick={() => {
+                                const suggested = getSuggestedCategory(t.description);
+                                if (suggested) {
+                                  updateTransaction({ id: t.id, categoryId: suggested.id });
+                                }
+                              }}
+                            >
+                              <Check className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-6 w-6 text-destructive hover:text-destructive hover:bg-destructive/5"
+                              onClick={() => {
+                                // For decline, we just keep it uncategorized
+                                // In a more complex app, we might mark it as "ignored" or "reviewed"
+                                toast({
+                                  title: "Suggestion Declined",
+                                  description: "The suggested category was not applied.",
+                                });
+                              }}
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge 
