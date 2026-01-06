@@ -287,7 +287,12 @@ export default function Analytics() {
                     verticalAlign="bottom"
                     align="center"
                     wrapperStyle={{ paddingTop: "20px" }}
-                    formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
+                    formatter={(value, entry) => {
+                      const total = weeklyData.categoryBreakdown.reduce((sum, item) => sum + item.value, 0);
+                      const item = weeklyData.categoryBreakdown.find(item => item.name === value);
+                      const percent = item && total > 0 ? ((item.value / total) * 100).toFixed(1) : 0;
+                      return <span style={{ color: "hsl(var(--foreground))" }}>{value} ({percent}%)</span>;
+                    }}
                   />
                 </PieChart>
               </ResponsiveContainer>
@@ -319,7 +324,12 @@ export default function Analytics() {
                     verticalAlign="bottom"
                     align="center"
                     wrapperStyle={{ paddingTop: "20px" }}
-                    formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
+                    formatter={(value, entry) => {
+                      const total = weeklyData.incomeBreakdown.reduce((sum, item) => sum + item.value, 0);
+                      const item = weeklyData.incomeBreakdown.find(item => item.name === value);
+                      const percent = item && total > 0 ? ((item.value / total) * 100).toFixed(1) : 0;
+                      return <span style={{ color: "hsl(var(--foreground))" }}>{value} ({percent}%)</span>;
+                    }}
                   />
                 </PieChart>
               </ResponsiveContainer>
