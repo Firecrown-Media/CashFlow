@@ -63,6 +63,7 @@ export default function Dashboard() {
   const [uploadErrors, setUploadErrors] = useState<Array<{ row: number; description: string; reason: string }> | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [batchCategoryId, setBatchCategoryId] = useState<string>("");
+  const [isApplyingSuggestions, setIsApplyingSuggestions] = useState(false);
   const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "status">("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -178,6 +179,57 @@ export default function Dashboard() {
       setSelectedIds(new Set());
     } else {
       setSelectedIds(new Set(filteredTransactions?.map(t => t.id) || []));
+    }
+  };
+
+  const handleApplySelectedSuggestions = async () => {
+    const suggestionsToApply: Array<{ id: number; categoryId: number }> = [];
+    
+    selectedIds.forEach(id => {
+      const transaction = transactions?.find(t => t.id === id);
+      if (transaction && transaction.status === "uncategorized") {
+        const suggested = getSuggestedCategory(transaction.description);
+        if (suggested) {
+          suggestionsToApply.push({ id: transaction.id, categoryId: suggested.id });
+        }
+      }
+    });
+
+    if (suggestionsToApply.length === 0) {
+      toast({
+        title: "No suggestions",
+        description: "None of the selected transactions have suggested categories.",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setIsApplyingSuggestions(true);
+    try {
+      // We can use a Promise.all or if the backend supports batch update of different categories
+      // Since our existing batch update only supports one category at a time, we'll do individual updates
+      // for now, or better, we could implement a more efficient batch route if needed.
+      // But let's stick to the current updateTransaction for simplicity if it's small, 
+      // or just call updateTransaction multiple times.
+      
+      await Promise.all(suggestionsToApply.map(item => 
+        apiRequest("PATCH", `/api/transactions/${item.id}`, { categoryId: item.categoryId })
+      ));
+
+      queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
+      setSelectedIds(new Set());
+      toast({
+        title: "Success",
+        description: `Applied suggestions to ${suggestionsToApply.length} transactions.`,
+      });
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to apply some suggestions.",
+        variant: "destructive"
+      });
+    } finally {
+      setIsApplyingSuggestions(false);
     }
   };
 
@@ -339,6 +391,18 @@ export default function Dashboard() {
             </div>
             {selectedIds.size > 0 && (
               <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleApplySelectedSuggestions}
+                  disabled={isApplyingSuggestions}
+                  className="gap-2 text-emerald-600 border-emerald-200 hover:bg-emerald-50"
+                  data-testid="button-apply-suggestions"
+                >
+                  {isApplyingSuggestions ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                  Accept Suggestions
+                </Button>
+                <div className="h-4 w-px bg-border mx-1" />
                 <Select value={batchCategoryId} onValueChange={setBatchCategoryId}>
                   <SelectTrigger className="w-40">
                     <SelectValue placeholder="Select category..." />
