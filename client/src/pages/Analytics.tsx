@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, isAfter } from "date-fns";
-import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
@@ -231,36 +231,6 @@ export default function Analytics() {
                 <Bar dataKey="inflow" fill="hsl(var(--muted-foreground))" name="Inflow ($)" />
                 <Bar dataKey="outflow" fill="hsl(var(--destructive))" name="Outflow ($)" />
               </BarChart>
-            </ResponsiveContainer>
-          </Card>
-
-          <Card className="p-6">
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Transaction Count</h3>
-              <p className="text-sm text-muted-foreground">Number of transactions per week</p>
-            </div>
-            <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={weeklyData.weekly}>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis dataKey="week" stroke="hsl(var(--muted-foreground))" />
-                <YAxis stroke="hsl(var(--muted-foreground))" />
-                <Tooltip 
-                  contentStyle={{
-                    backgroundColor: "hsl(var(--card))",
-                    border: "1px solid hsl(var(--border))",
-                    borderRadius: "8px",
-                  }}
-                />
-                <Legend />
-                <Line 
-                  type="monotone" 
-                  dataKey="count" 
-                  stroke="hsl(var(--primary))" 
-                  strokeWidth={2}
-                  dot={{ fill: "hsl(var(--primary))", r: 4 }}
-                  name="Transactions"
-                />
-              </LineChart>
             </ResponsiveContainer>
           </Card>
 
