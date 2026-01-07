@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, isAfter } from "date-fns";
+import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, isAfter, startOfMonth, endOfMonth } from "date-fns";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
@@ -8,12 +8,59 @@ import { Loader2, AlertCircle } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 export default function Analytics() {
   const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
+  const [datePreset, setDatePreset] = useState<string>("all");
+
+  const applyDatePreset = (preset: string) => {
+    setDatePreset(preset);
+    const now = new Date();
+    
+    switch (preset) {
+      case "this-week":
+        setStartDate(format(startOfWeek(now), "yyyy-MM-dd"));
+        setEndDate(format(now, "yyyy-MM-dd"));
+        break;
+      case "last-week":
+        const lastWeekStart = startOfWeek(subWeeks(now, 1));
+        const lastWeekEnd = endOfWeek(subWeeks(now, 1));
+        setStartDate(format(lastWeekStart, "yyyy-MM-dd"));
+        setEndDate(format(lastWeekEnd, "yyyy-MM-dd"));
+        break;
+      case "this-month":
+        setStartDate(format(startOfMonth(now), "yyyy-MM-dd"));
+        setEndDate(format(now, "yyyy-MM-dd"));
+        break;
+      case "last-month":
+        const lastMonthStart = startOfMonth(subMonths(now, 1));
+        const lastMonthEnd = endOfMonth(subMonths(now, 1));
+        setStartDate(format(lastMonthStart, "yyyy-MM-dd"));
+        setEndDate(format(lastMonthEnd, "yyyy-MM-dd"));
+        break;
+      case "last-30":
+        setStartDate(format(subDays(now, 30), "yyyy-MM-dd"));
+        setEndDate(format(now, "yyyy-MM-dd"));
+        break;
+      case "last-90":
+        setStartDate(format(subDays(now, 90), "yyyy-MM-dd"));
+        setEndDate(format(now, "yyyy-MM-dd"));
+        break;
+      case "last-year":
+        setStartDate(format(subMonths(now, 12), "yyyy-MM-dd"));
+        setEndDate(format(now, "yyyy-MM-dd"));
+        break;
+      case "all":
+      default:
+        setStartDate("");
+        setEndDate("");
+        break;
+    }
+  };
 
   const filteredTransactions = useMemo(() => {
     if (!transactions) return [];
@@ -159,6 +206,16 @@ export default function Analytics() {
   const handleReset = () => {
     setStartDate("");
     setEndDate("");
+    setDatePreset("all");
+  };
+
+  const handleCustomDateChange = (type: "start" | "end", value: string) => {
+    setDatePreset("custom");
+    if (type === "start") {
+      setStartDate(value);
+    } else {
+      setEndDate(value);
+    }
   };
 
   const colors = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316"];
@@ -189,13 +246,32 @@ export default function Analytics() {
           <h2 className="text-3xl font-bold tracking-tight text-foreground">Analytics</h2>
           <p className="text-muted-foreground mt-1">Monitor your weekly spending patterns and category breakdown.</p>
           
-          <div className="mt-6 flex flex-col sm:flex-row gap-4 items-start sm:items-end">
+          <div className="mt-6 flex flex-col sm:flex-row gap-4 items-start sm:items-end flex-wrap">
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-foreground">Quick Filter</label>
+              <Select value={datePreset} onValueChange={applyDatePreset}>
+                <SelectTrigger className="w-[160px]" data-testid="select-date-preset">
+                  <SelectValue placeholder="Select range..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Time</SelectItem>
+                  <SelectItem value="this-week">This Week</SelectItem>
+                  <SelectItem value="last-week">Last Week</SelectItem>
+                  <SelectItem value="this-month">This Month</SelectItem>
+                  <SelectItem value="last-month">Last Month</SelectItem>
+                  <SelectItem value="last-30">Last 30 Days</SelectItem>
+                  <SelectItem value="last-90">Last 90 Days</SelectItem>
+                  <SelectItem value="last-year">Last Year</SelectItem>
+                  <SelectItem value="custom">Custom Range</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             <div className="flex flex-col gap-2">
               <label className="text-sm font-medium text-foreground">Start Date</label>
               <Input
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => handleCustomDateChange("start", e.target.value)}
                 className="w-40"
                 data-testid="input-start-date"
               />
@@ -205,7 +281,7 @@ export default function Analytics() {
               <Input
                 type="date"
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(e) => handleCustomDateChange("end", e.target.value)}
                 className="w-40"
                 data-testid="input-end-date"
               />
