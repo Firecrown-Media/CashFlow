@@ -375,11 +375,10 @@ export default function Analytics() {
                     payload={(() => {
                       const total = weeklyData.categoryBreakdown.reduce((sum, item) => sum + item.value, 0);
                       return weeklyData.categoryBreakdown
-                        .filter(item => total > 0 && (item.value / total) * 100 >= 20)
                         .map((item, index) => ({
-                          value: `${item.name} (${((item.value / total) * 100).toFixed(1)}%)`,
+                          value: `${item.name} (${total > 0 ? ((item.value / total) * 100).toFixed(1) : 0}%)`,
                           type: "square" as const,
-                          color: colors[weeklyData.categoryBreakdown.findIndex(c => c.name === item.name) % colors.length],
+                          color: colors[index % colors.length],
                         }));
                     })()}
                     formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
@@ -417,11 +416,10 @@ export default function Analytics() {
                     payload={(() => {
                       const total = weeklyData.incomeBreakdown.reduce((sum, item) => sum + item.value, 0);
                       return weeklyData.incomeBreakdown
-                        .filter(item => total > 0 && (item.value / total) * 100 >= 20)
                         .map((item, index) => ({
-                          value: `${item.name} (${((item.value / total) * 100).toFixed(1)}%)`,
+                          value: `${item.name} (${total > 0 ? ((item.value / total) * 100).toFixed(1) : 0}%)`,
                           type: "square" as const,
-                          color: colors[weeklyData.incomeBreakdown.findIndex(c => c.name === item.name) % colors.length],
+                          color: colors[index % colors.length],
                         }));
                     })()}
                     formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
