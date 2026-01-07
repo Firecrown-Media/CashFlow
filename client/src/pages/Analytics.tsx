@@ -346,6 +346,74 @@ export default function Analytics() {
             </Card>
           </div>
 
+          <Card className="p-6">
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-foreground mb-2">Spending by Category</h3>
+              <p className="text-sm text-muted-foreground">Total expenses per category</p>
+            </div>
+            <ResponsiveContainer width="100%" height={400}>
+              <BarChart data={weeklyData.categoryBreakdown} layout="horizontal">
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                <XAxis 
+                  dataKey="name" 
+                  stroke="hsl(var(--muted-foreground))" 
+                  angle={-45}
+                  textAnchor="end"
+                  height={100}
+                  interval={0}
+                  tick={{ fontSize: 11 }}
+                />
+                <YAxis 
+                  stroke="hsl(var(--muted-foreground))" 
+                  tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                />
+                <Tooltip 
+                  contentStyle={{
+                    backgroundColor: "hsl(var(--card))",
+                    border: "1px solid hsl(var(--border))",
+                    borderRadius: "8px",
+                  }}
+                  formatter={(value) => [`$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, "Amount"]}
+                />
+                <Bar dataKey="value" fill="hsl(var(--destructive))" name="Spending ($)" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </Card>
+
+          <Card className="p-6">
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-foreground mb-2">Income by Category</h3>
+              <p className="text-sm text-muted-foreground">Total income per category</p>
+            </div>
+            <ResponsiveContainer width="100%" height={400}>
+              <BarChart data={weeklyData.incomeBreakdown} layout="horizontal">
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                <XAxis 
+                  dataKey="name" 
+                  stroke="hsl(var(--muted-foreground))" 
+                  angle={-45}
+                  textAnchor="end"
+                  height={100}
+                  interval={0}
+                  tick={{ fontSize: 11 }}
+                />
+                <YAxis 
+                  stroke="hsl(var(--muted-foreground))" 
+                  tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                />
+                <Tooltip 
+                  contentStyle={{
+                    backgroundColor: "hsl(var(--card))",
+                    border: "1px solid hsl(var(--border))",
+                    borderRadius: "8px",
+                  }}
+                  formatter={(value) => [`$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, "Amount"]}
+                />
+                <Bar dataKey="value" fill="hsl(var(--muted-foreground))" name="Income ($)" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </Card>
+
           <div className="grid gap-6 md:grid-cols-1 mt-6">
             <Card className="p-6">
               <div className="mb-6">
