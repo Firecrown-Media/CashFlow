@@ -21,6 +21,7 @@ export interface IStorage {
   
   getCategories(): Promise<Category[]>;
   createCategory(category: InsertCategory): Promise<Category>;
+  updateCategory(id: number, name: string): Promise<Category | undefined>;
   
   getRules(): Promise<Rule[]>;
   createRule(rule: InsertRule): Promise<Rule>;
@@ -73,6 +74,15 @@ export class DatabaseStorage implements IStorage {
   async createCategory(insertCategory: InsertCategory): Promise<Category> {
     const [category] = await db.insert(categories).values(insertCategory).returning();
     return category;
+  }
+
+  async updateCategory(id: number, name: string): Promise<Category | undefined> {
+    const [updated] = await db
+      .update(categories)
+      .set({ name })
+      .where(eq(categories.id, id))
+      .returning();
+    return updated;
   }
 
   async getRules(): Promise<Rule[]> {

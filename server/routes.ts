@@ -278,6 +278,16 @@ export async function registerRoutes(
     res.status(201).json(item);
   });
 
+  app.patch("/api/categories/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const { name } = api.categories.update.input.parse(req.body);
+    const updated = await storage.updateCategory(id, name);
+    if (!updated) {
+      return res.status(404).json({ message: "Category not found" });
+    }
+    res.json(updated);
+  });
+
   // Rules
   app.get(api.rules.list.path, async (req, res) => {
     const items = await storage.getRules();

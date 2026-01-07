@@ -2,17 +2,20 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertCategorySchema, type InsertCategory } from "@shared/schema";
-import { useCategories, useCreateCategory } from "@/hooks/use-categories";
+import { useCategories, useCreateCategory, useUpdateCategory } from "@/hooks/use-categories";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Loader2, Tags } from "lucide-react";
+import { Loader2, Tags, Pencil, Check, X } from "lucide-react";
 
 export default function Categories() {
   const { data: categories, isLoading } = useCategories();
   const { mutate, isPending } = useCreateCategory();
+  const { mutate: updateCategory, isPending: isUpdating } = useUpdateCategory();
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editName, setEditName] = useState("");
 
   const form = useForm<InsertCategory>({
     resolver: zodResolver(insertCategorySchema),
@@ -23,6 +26,27 @@ export default function Categories() {
     mutate(data, {
       onSuccess: () => form.reset(),
     });
+  }
+
+  function startEdit(id: number, name: string) {
+    setEditingId(id);
+    setEditName(name);
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditName("");
+  }
+
+  function saveEdit() {
+    if (editingId && editName.trim()) {
+      updateCategory({ id: editingId, name: editName.trim() }, {
+        onSuccess: () => {
+          setEditingId(null);
+          setEditName("");
+        }
+      });
+    }
   }
 
   return (
@@ -88,7 +112,50 @@ export default function Categories() {
                       <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary">
                         <Tags className="w-4 h-4" />
                       </div>
-                      <span className="font-medium">{cat.name}</span>
+                      {editingId === cat.id ? (
+                        <div className="flex items-center gap-2 flex-1">
+                          <Input
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="flex-1"
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") saveEdit();
+                              if (e.key === "Escape") cancelEdit();
+                            }}
+                            data-testid={`input-edit-category-${cat.id}`}
+                          />
+                          <Button 
+                            size="icon" 
+                            variant="ghost" 
+                            onClick={saveEdit}
+                            disabled={isUpdating}
+                            data-testid={`button-save-category-${cat.id}`}
+                          >
+                            <Check className="w-4 h-4" />
+                          </Button>
+                          <Button 
+                            size="icon" 
+                            variant="ghost" 
+                            onClick={cancelEdit}
+                            data-testid={`button-cancel-category-${cat.id}`}
+                          >
+                            <X className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="font-medium flex-1">{cat.name}</span>
+                          <Button 
+                            size="icon" 
+                            variant="ghost" 
+                            onClick={() => startEdit(cat.id, cat.name)}
+                            data-testid={`button-edit-category-${cat.id}`}
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </Button>
+                        </>
+                      )}
                     </div>
                   ))}
                   {categories?.length === 0 && (

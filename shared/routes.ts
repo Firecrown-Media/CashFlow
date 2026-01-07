@@ -99,6 +99,15 @@ export const api = {
         400: errorSchemas.validation,
       },
     },
+    update: {
+      method: "PATCH" as const,
+      path: "/api/categories/:id",
+      input: z.object({ name: z.string().min(1) }),
+      responses: {
+        200: z.custom<typeof categories.$inferSelect>(),
+        404: errorSchemas.notFound,
+      },
+    },
   },
   rules: {
     list: {
