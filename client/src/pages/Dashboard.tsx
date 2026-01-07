@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useCallback } from "react";
+import { useState, useRef, useMemo, useCallback, memo } from "react";
 import { format } from "date-fns";
 import { 
   Plus, 
@@ -54,6 +54,105 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import type { Transaction, Category } from "@shared/schema";
+
+interface TransactionRowProps {
+  transaction: Transaction;
+  isSelected: boolean;
+  categories: Category[] | undefined;
+  suggestedCategory: Category | null;
+  onToggle: (id: number) => void;
+  onCheckedChange: (id: number, checked: boolean) => void;
+  onUpdateCategory: (data: { id: number; categoryId: number }) => void;
+  onDeclineSuggestion: () => void;
+}
+
+const TransactionRow = memo(function TransactionRow({
+  transaction: t,
+  isSelected,
+  categories,
+  suggestedCategory,
+  onToggle,
+  onCheckedChange,
+  onUpdateCategory,
+  onDeclineSuggestion,
+}: TransactionRowProps) {
+  return (
+    <TableRow 
+      className="group cursor-pointer"
+      onClick={() => onToggle(t.id)}
+    >
+      <TableCell onClick={(e) => e.stopPropagation()}>
+        <Checkbox
+          checked={isSelected}
+          onCheckedChange={(checked) => onCheckedChange(t.id, checked as boolean)}
+          data-testid={`checkbox-transaction-${t.id}`}
+        />
+      </TableCell>
+      <TableCell className="font-mono text-muted-foreground">
+        {format(new Date(t.date), "MMM d, yyyy")}
+      </TableCell>
+      <TableCell className="font-medium text-foreground">
+        {t.description}
+      </TableCell>
+      <TableCell className="font-mono font-medium">
+        ${Number(t.amount).toFixed(2)}
+      </TableCell>
+      <TableCell onClick={(e) => e.stopPropagation()}>
+        <Select
+          defaultValue={t.categoryId?.toString()}
+          onValueChange={(val) => onUpdateCategory({ id: t.id, categoryId: parseInt(val) })}
+        >
+          <SelectTrigger className="h-8 w-full border-transparent bg-transparent hover:bg-muted/50 focus:ring-0 focus:ring-offset-0">
+            <SelectValue placeholder="Select..." />
+          </SelectTrigger>
+          <SelectContent>
+            {categories?.map((c) => (
+              <SelectItem key={c.id} value={String(c.id)}>
+                {c.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </TableCell>
+      <TableCell onClick={(e) => e.stopPropagation()}>
+        {t.status === "uncategorized" && suggestedCategory && (
+          <div className="flex items-center gap-2">
+            <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
+              {suggestedCategory.name}
+            </Badge>
+            <div className="flex gap-1">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                onClick={() => onUpdateCategory({ id: t.id, categoryId: suggestedCategory.id })}
+              >
+                <Check className="h-4 w-4" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6 text-destructive hover:text-destructive hover:bg-destructive/5"
+                onClick={onDeclineSuggestion}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
+      </TableCell>
+      <TableCell>
+        <Badge 
+          variant={t.status === "categorized" ? "default" : "secondary"}
+          className={t.status === "uncategorized" ? "bg-amber-100 text-amber-700 hover:bg-amber-100 border-amber-200" : "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 border-emerald-200 shadow-none"}
+        >
+          {t.status}
+        </Badge>
+      </TableCell>
+    </TableRow>
+  );
+});
 
 export default function Dashboard() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -193,33 +292,47 @@ export default function Dashboard() {
     },
   });
 
-  const toggleSelection = (id: number) => {
-    const newSelected = new Set(selectedIds);
-    if (newSelected.has(id)) {
-      newSelected.delete(id);
-    } else {
-      newSelected.add(id);
-    }
-    setSelectedIds(newSelected);
-  };
+  const toggleSelection = useCallback((id: number) => {
+    setSelectedIds(prev => {
+      const newSelected = new Set(prev);
+      if (newSelected.has(id)) {
+        newSelected.delete(id);
+      } else {
+        newSelected.add(id);
+      }
+      return newSelected;
+    });
+  }, []);
 
-  const onCheckedChange = (id: number, checked: boolean) => {
-    const newSelected = new Set(selectedIds);
-    if (checked) {
-      newSelected.add(id);
-    } else {
-      newSelected.delete(id);
-    }
-    setSelectedIds(newSelected);
-  };
+  const onCheckedChange = useCallback((id: number, checked: boolean) => {
+    setSelectedIds(prev => {
+      const newSelected = new Set(prev);
+      if (checked) {
+        newSelected.add(id);
+      } else {
+        newSelected.delete(id);
+      }
+      return newSelected;
+    });
+  }, []);
 
-  const toggleSelectAll = () => {
-    if (selectedIds.size === filteredTransactions?.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filteredTransactions?.map(t => t.id) || []));
-    }
-  };
+  const toggleSelectAll = useCallback(() => {
+    const allIds = filteredTransactions.map(t => t.id);
+    setSelectedIds(prev => {
+      if (prev.size === allIds.length) {
+        return new Set();
+      } else {
+        return new Set(allIds);
+      }
+    });
+  }, [filteredTransactions]);
+
+  const handleDeclineSuggestion = useCallback(() => {
+    toast({
+      title: "Suggestion Declined",
+      description: "The suggested category was not applied.",
+    });
+  }, [toast]);
 
   const handleApplySelectedSuggestions = async () => {
     const suggestionsToApply: Array<{ id: number; categoryId: number }> = [];
@@ -593,96 +706,23 @@ export default function Dashboard() {
             <TableBody>
               {filteredTransactions.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                  <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
                     No transactions found.
                   </TableCell>
                 </TableRow>
               ) : (
                 filteredTransactions.map((t) => (
-                  <TableRow 
-                    key={t.id} 
-                    className="group cursor-pointer"
-                    onClick={() => toggleSelection(t.id)}
-                  >
-                    <TableCell onClick={(e) => e.stopPropagation()}>
-                      <Checkbox
-                        checked={selectedIds.has(t.id)}
-                        onCheckedChange={(checked) => onCheckedChange(t.id, checked as boolean)}
-                        data-testid={`checkbox-transaction-${t.id}`}
-                      />
-                    </TableCell>
-                    <TableCell className="font-mono text-muted-foreground">
-                      {format(new Date(t.date), "MMM d, yyyy")}
-                    </TableCell>
-                    <TableCell className="font-medium text-foreground">
-                      {t.description}
-                    </TableCell>
-                    <TableCell className="font-mono font-medium">
-                      ${Number(t.amount).toFixed(2)}
-                    </TableCell>
-                    <TableCell onClick={(e) => e.stopPropagation()}>
-                      <Select
-                        defaultValue={t.categoryId?.toString()}
-                        onValueChange={(val) => updateTransaction({ id: t.id, categoryId: parseInt(val) })}
-                      >
-                        <SelectTrigger className="h-8 w-full border-transparent bg-transparent hover:bg-muted/50 focus:ring-0 focus:ring-offset-0">
-                          <SelectValue placeholder="Select..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {categories?.map((c) => (
-                            <SelectItem key={c.id} value={String(c.id)}>
-                              {c.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                    <TableCell onClick={(e) => e.stopPropagation()}>
-                      {t.status === "uncategorized" && getSuggestedCategory(t.id) && (
-                        <div className="flex items-center gap-2">
-                          <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
-                            {getSuggestedCategory(t.id)?.name}
-                          </Badge>
-                          <div className="flex gap-1">
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-6 w-6 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
-                              onClick={() => {
-                                const suggested = getSuggestedCategory(t.id);
-                                if (suggested) {
-                                  updateTransaction({ id: t.id, categoryId: suggested.id });
-                                }
-                              }}
-                            >
-                              <Check className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-6 w-6 text-destructive hover:text-destructive hover:bg-destructive/5"
-                              onClick={() => {
-                                toast({
-                                  title: "Suggestion Declined",
-                                  description: "The suggested category was not applied.",
-                                });
-                              }}
-                            >
-                              <X className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge 
-                        variant={t.status === "categorized" ? "default" : "secondary"}
-                        className={t.status === "uncategorized" ? "bg-amber-100 text-amber-700 hover:bg-amber-100 border-amber-200" : "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 border-emerald-200 shadow-none"}
-                      >
-                        {t.status}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
+                  <TransactionRow
+                    key={t.id}
+                    transaction={t}
+                    isSelected={selectedIds.has(t.id)}
+                    categories={categories}
+                    suggestedCategory={getSuggestedCategory(t.id)}
+                    onToggle={toggleSelection}
+                    onCheckedChange={onCheckedChange}
+                    onUpdateCategory={updateTransaction}
+                    onDeclineSuggestion={handleDeclineSuggestion}
+                  />
                 ))
               )}
             </TableBody>
