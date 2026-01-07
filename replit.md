@@ -1,0 +1,83 @@
+# FinSmart - Intelligent Banking Dashboard
+
+## Overview
+
+FinSmart is a personal finance management application that helps users track transactions, categorize spending, and analyze financial patterns. The application provides transaction import via CSV, rule-based automatic categorization, and visual analytics through charts and dashboards. It features access control through an allowed users list and integrates with OpenAI for AI-assisted transaction categorization.
+
+## User Preferences
+
+Preferred communication style: Simple, everyday language.
+
+## System Architecture
+
+### Frontend Architecture
+- **Framework**: React 18 with TypeScript
+- **Routing**: Wouter (lightweight React router)
+- **State Management**: TanStack React Query for server state
+- **UI Components**: shadcn/ui built on Radix UI primitives
+- **Styling**: Tailwind CSS with custom CSS variables for theming
+- **Forms**: React Hook Form with Zod validation
+- **Charts**: Recharts for data visualization
+- **Build Tool**: Vite with hot module replacement
+
+The frontend follows a component-based architecture with pages located in `client/src/pages/`, reusable components in `client/src/components/`, and custom hooks in `client/src/hooks/`. Path aliases (`@/`, `@shared/`) simplify imports.
+
+### Backend Architecture
+- **Runtime**: Node.js with Express
+- **Language**: TypeScript with ESM modules
+- **API Design**: RESTful endpoints defined in `server/routes.ts`
+- **Authentication**: Replit Auth via OpenID Connect with Passport.js
+- **Session Storage**: PostgreSQL-backed sessions via connect-pg-simple
+
+The backend serves both API routes and static files. In development, Vite middleware handles frontend assets with HMR. In production, pre-built static files are served from `dist/public`.
+
+### Database Layer
+- **Database**: PostgreSQL
+- **ORM**: Drizzle ORM with drizzle-zod for schema validation
+- **Schema Location**: `shared/schema.ts` contains all table definitions
+- **Migrations**: Managed via `drizzle-kit push`
+
+Core tables include:
+- `transactions` - Financial transactions with date, amount, description, category
+- `categories` - Spending categories (e.g., Food, Transport)
+- `rules` - Keyword-based auto-categorization rules
+- `allowed_users` - Email whitelist for access control
+- `users` / `sessions` - Authentication state (required for Replit Auth)
+
+### Shared Code
+The `shared/` directory contains code used by both frontend and backend:
+- `schema.ts` - Database schema and Zod validation schemas
+- `routes.ts` - API route definitions with request/response types
+- `models/` - Additional model definitions (auth, chat)
+
+### Replit Integrations
+Located in `server/replit_integrations/`:
+- **auth/**: Replit OAuth authentication setup
+- **batch/**: Rate-limited batch processing utilities for LLM calls
+- **chat/**: Conversation storage for AI chat features
+- **image/**: Image generation via OpenAI API
+
+## External Dependencies
+
+### Database
+- **PostgreSQL**: Primary data store, connection via `DATABASE_URL` environment variable
+
+### Authentication
+- **Replit Auth**: OAuth 2.0 / OpenID Connect via `ISSUER_URL` (defaults to Replit's OIDC endpoint)
+- **Session Secret**: `SESSION_SECRET` environment variable required
+
+### AI Services
+- **OpenAI API**: Used for AI-assisted categorization and image generation
+  - `AI_INTEGRATIONS_OPENAI_API_KEY`: API key
+  - `AI_INTEGRATIONS_OPENAI_BASE_URL`: API endpoint (Replit AI Integrations)
+
+### Frontend Libraries
+- **Radix UI**: Accessible UI primitives (dialog, dropdown, toast, etc.)
+- **TanStack Query**: Data fetching and caching
+- **Recharts**: Chart components
+- **date-fns**: Date formatting utilities
+
+### Development Tools
+- **Vite**: Development server and bundler
+- **esbuild**: Production build for server code
+- **drizzle-kit**: Database schema management
