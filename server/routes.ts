@@ -288,6 +288,12 @@ export async function registerRoutes(
     res.json(updated);
   });
 
+  app.delete("/api/categories/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    await storage.deleteCategory(id);
+    res.json({ message: "Category deleted" });
+  });
+
   // Rules
   app.get(api.rules.list.path, async (req, res) => {
     const items = await storage.getRules();

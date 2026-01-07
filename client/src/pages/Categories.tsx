@@ -2,18 +2,19 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertCategorySchema, type InsertCategory } from "@shared/schema";
-import { useCategories, useCreateCategory, useUpdateCategory } from "@/hooks/use-categories";
+import { useCategories, useCreateCategory, useUpdateCategory, useDeleteCategory } from "@/hooks/use-categories";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Loader2, Tags, Pencil, Check, X } from "lucide-react";
+import { Loader2, Tags, Pencil, Check, X, Trash2 } from "lucide-react";
 
 export default function Categories() {
   const { data: categories, isLoading } = useCategories();
   const { mutate, isPending } = useCreateCategory();
   const { mutate: updateCategory, isPending: isUpdating } = useUpdateCategory();
+  const { mutate: deleteCategory, isPending: isDeleting } = useDeleteCategory();
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
 
@@ -153,6 +154,15 @@ export default function Categories() {
                             data-testid={`button-edit-category-${cat.id}`}
                           >
                             <Pencil className="w-4 h-4" />
+                          </Button>
+                          <Button 
+                            size="icon" 
+                            variant="ghost" 
+                            onClick={() => deleteCategory(cat.id)}
+                            disabled={isDeleting}
+                            data-testid={`button-delete-category-${cat.id}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </Button>
                         </>
                       )}
