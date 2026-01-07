@@ -101,6 +101,14 @@ export default function Analytics() {
       }))
       .sort((a, b) => b.value - a.value);
 
+    // Combined category breakdown with both income and spending
+    const allCategories = new Set([...categoryMap.keys(), ...incomeCategoryMap.keys()]);
+    const combinedCategoryBreakdown = Array.from(allCategories).map(name => ({
+      name,
+      income: parseFloat((incomeCategoryMap.get(name) || 0).toFixed(2)),
+      spending: parseFloat((categoryMap.get(name) || 0).toFixed(2)),
+    })).sort((a, b) => (b.income + b.spending) - (a.income + a.spending));
+
     // Calculate totals based on amount sign: positive = inflow, negative = outflow
     const totalOutflow = filteredTransactions.reduce((sum, t) => {
       const amount = Number(t.amount);
@@ -137,6 +145,7 @@ export default function Analytics() {
       weekly, 
       categoryBreakdown,
       incomeBreakdown,
+      combinedCategoryBreakdown,
       totalOutflow: parseFloat(totalOutflow.toFixed(2)),
       totalInflow: parseFloat(totalInflow.toFixed(2)),
       netFlow: parseFloat(netFlow.toFixed(2)),
@@ -348,11 +357,11 @@ export default function Analytics() {
 
           <Card className="p-6">
             <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Spending by Category</h3>
-              <p className="text-sm text-muted-foreground">Total expenses per category</p>
+              <h3 className="text-lg font-semibold text-foreground mb-2">Income & Spending by Category</h3>
+              <p className="text-sm text-muted-foreground">Comparison of income and expenses per category</p>
             </div>
             <ResponsiveContainer width="100%" height={400}>
-              <BarChart data={weeklyData.categoryBreakdown} layout="horizontal">
+              <BarChart data={weeklyData.combinedCategoryBreakdown} layout="horizontal">
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis 
                   dataKey="name" 
@@ -373,43 +382,11 @@ export default function Analytics() {
                     border: "1px solid hsl(var(--border))",
                     borderRadius: "8px",
                   }}
-                  formatter={(value) => [`$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, "Amount"]}
+                  formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
                 />
-                <Bar dataKey="value" fill="hsl(var(--destructive))" name="Spending ($)" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </Card>
-
-          <Card className="p-6">
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Income by Category</h3>
-              <p className="text-sm text-muted-foreground">Total income per category</p>
-            </div>
-            <ResponsiveContainer width="100%" height={400}>
-              <BarChart data={weeklyData.incomeBreakdown} layout="horizontal">
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis 
-                  dataKey="name" 
-                  stroke="hsl(var(--muted-foreground))" 
-                  angle={-45}
-                  textAnchor="end"
-                  height={100}
-                  interval={0}
-                  tick={{ fontSize: 11 }}
-                />
-                <YAxis 
-                  stroke="hsl(var(--muted-foreground))" 
-                  tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
-                />
-                <Tooltip 
-                  contentStyle={{
-                    backgroundColor: "hsl(var(--card))",
-                    border: "1px solid hsl(var(--border))",
-                    borderRadius: "8px",
-                  }}
-                  formatter={(value) => [`$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, "Amount"]}
-                />
-                <Bar dataKey="value" fill="hsl(var(--muted-foreground))" name="Income ($)" radius={[4, 4, 0, 0]} />
+                <Legend />
+                <Bar dataKey="income" fill="hsl(var(--muted-foreground))" name="Income ($)" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="spending" fill="hsl(var(--destructive))" name="Spending ($)" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </Card>
