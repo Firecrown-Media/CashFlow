@@ -166,6 +166,7 @@ export default function Dashboard() {
   const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "status">("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "this-month" | "last-month" | "last-30" | "last-90">("all");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   
@@ -214,6 +215,45 @@ export default function Dashboard() {
       t.description.toLowerCase().includes(searchTerm.toLowerCase())
     );
     
+    // Apply date filter
+    if (dateFilter !== "all") {
+      const now = new Date();
+      let startDate: Date;
+      
+      switch (dateFilter) {
+        case "this-week":
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - now.getDay());
+          startDate.setHours(0, 0, 0, 0);
+          break;
+        case "this-month":
+          startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+          break;
+        case "last-month":
+          startDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+          const endOfLastMonth = new Date(now.getFullYear(), now.getMonth(), 0);
+          filtered = filtered.filter(t => {
+            const txDate = new Date(t.date);
+            return txDate >= startDate && txDate <= endOfLastMonth;
+          });
+          break;
+        case "last-30":
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - 30);
+          break;
+        case "last-90":
+          startDate = new Date(now);
+          startDate.setDate(now.getDate() - 90);
+          break;
+        default:
+          startDate = new Date(0);
+      }
+      
+      if (dateFilter !== "last-month") {
+        filtered = filtered.filter(t => new Date(t.date) >= startDate);
+      }
+    }
+    
     // Apply status filter
     if (statusFilter === "uncategorized") {
       filtered = filtered.filter(t => t.status === "uncategorized");
@@ -256,7 +296,7 @@ export default function Dashboard() {
       if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
       return 0;
     });
-  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, suggestedCategories]);
+  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, dateFilter, suggestedCategories]);
 
   // Memoize summary statistics
   const { totalSpent, uncategorizedCount } = useMemo(() => {
@@ -640,13 +680,26 @@ export default function Dashboard() {
               />
             </div>
             <Select value={statusFilter} onValueChange={(val) => setStatusFilter(val as typeof statusFilter)}>
-              <SelectTrigger className="w-[200px]" data-testid="select-filter-status">
+              <SelectTrigger className="w-[180px]" data-testid="select-filter-status">
                 <SelectValue placeholder="Filter by status..." />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Transactions</SelectItem>
+                <SelectItem value="all">All Statuses</SelectItem>
                 <SelectItem value="uncategorized">Uncategorized Only</SelectItem>
                 <SelectItem value="with-suggestions">With Suggestions</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={dateFilter} onValueChange={(val) => setDateFilter(val as typeof dateFilter)}>
+              <SelectTrigger className="w-[150px]" data-testid="select-filter-date">
+                <SelectValue placeholder="Filter by date..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Time</SelectItem>
+                <SelectItem value="this-week">This Week</SelectItem>
+                <SelectItem value="this-month">This Month</SelectItem>
+                <SelectItem value="last-month">Last Month</SelectItem>
+                <SelectItem value="last-30">Last 30 Days</SelectItem>
+                <SelectItem value="last-90">Last 90 Days</SelectItem>
               </SelectContent>
             </Select>
           </div>
