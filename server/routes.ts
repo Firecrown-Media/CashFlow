@@ -6,6 +6,7 @@ import { z } from "zod";
 import OpenAI from "openai";
 import multer from "multer";
 import Papa from "papaparse";
+import { setupAuth, registerAuthRoutes } from "./replit_integrations/auth";
 
 // Initialize OpenAI client - replit ai integration provides the key implicitly if set up, 
 // but usually we need to pass the key or use the proxy. 
@@ -17,6 +18,10 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  // Set up authentication BEFORE other routes
+  await setupAuth(app);
+  registerAuthRoutes(app);
+
   // Set up multer for file uploads
   const upload = multer({ storage: multer.memoryStorage() });
 
