@@ -11,7 +11,8 @@ import {
   X,
   Check,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  Download
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { StatsCard } from "@/components/StatsCard";
@@ -508,6 +509,50 @@ export default function Dashboard() {
     }
   };
 
+  const handleExportCsv = useCallback(() => {
+    if (!filteredTransactions.length) {
+      toast({
+        title: "No data to export",
+        description: "There are no transactions to export with the current filters.",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    const escapeCsvField = (value: string): string => {
+      const escaped = value.replace(/"/g, '""');
+      return `"${escaped}"`;
+    };
+
+    const headers = ["Date", "Description", "Amount", "Category", "Status"].map(escapeCsvField);
+    const rows = filteredTransactions.map(t => {
+      const category = t.categoryId ? categoryById.get(t.categoryId)?.name || "" : "";
+      return [
+        escapeCsvField(format(new Date(t.date), "yyyy-MM-dd")),
+        escapeCsvField(t.description),
+        escapeCsvField(String(t.amount)),
+        escapeCsvField(category),
+        escapeCsvField(t.status)
+      ].join(",");
+    });
+
+    const csvContent = [headers.join(","), ...rows].join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `transactions_${format(new Date(), "yyyy-MM-dd")}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    toast({
+      title: "Export Complete",
+      description: `Exported ${filteredTransactions.length} transactions to CSV.`
+    });
+  }, [filteredTransactions, categoryById, toast]);
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-background">
@@ -549,9 +594,20 @@ export default function Dashboard() {
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
               className="gap-2"
+              data-testid="button-upload-csv"
             >
               {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
               Upload CSV
+            </Button>
+            
+            <Button
+              variant="secondary"
+              onClick={handleExportCsv}
+              className="gap-2"
+              data-testid="button-export-csv"
+            >
+              <Download className="w-4 h-4" />
+              Export CSV
             </Button>
             
             <Button 
