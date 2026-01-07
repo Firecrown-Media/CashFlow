@@ -287,12 +287,17 @@ export default function Analytics() {
                     verticalAlign="bottom"
                     align="center"
                     wrapperStyle={{ paddingTop: "20px" }}
-                    formatter={(value, entry) => {
+                    payload={(() => {
                       const total = weeklyData.categoryBreakdown.reduce((sum, item) => sum + item.value, 0);
-                      const item = weeklyData.categoryBreakdown.find(item => item.name === value);
-                      const percent = item && total > 0 ? ((item.value / total) * 100).toFixed(1) : 0;
-                      return <span style={{ color: "hsl(var(--foreground))" }}>{value} ({percent}%)</span>;
-                    }}
+                      return weeklyData.categoryBreakdown
+                        .filter(item => total > 0 && (item.value / total) * 100 >= 20)
+                        .map((item, index) => ({
+                          value: `${item.name} (${((item.value / total) * 100).toFixed(1)}%)`,
+                          type: "square" as const,
+                          color: colors[weeklyData.categoryBreakdown.findIndex(c => c.name === item.name) % colors.length],
+                        }));
+                    })()}
+                    formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
                   />
                 </PieChart>
               </ResponsiveContainer>
@@ -324,12 +329,17 @@ export default function Analytics() {
                     verticalAlign="bottom"
                     align="center"
                     wrapperStyle={{ paddingTop: "20px" }}
-                    formatter={(value, entry) => {
+                    payload={(() => {
                       const total = weeklyData.incomeBreakdown.reduce((sum, item) => sum + item.value, 0);
-                      const item = weeklyData.incomeBreakdown.find(item => item.name === value);
-                      const percent = item && total > 0 ? ((item.value / total) * 100).toFixed(1) : 0;
-                      return <span style={{ color: "hsl(var(--foreground))" }}>{value} ({percent}%)</span>;
-                    }}
+                      return weeklyData.incomeBreakdown
+                        .filter(item => total > 0 && (item.value / total) * 100 >= 20)
+                        .map((item, index) => ({
+                          value: `${item.name} (${((item.value / total) * 100).toFixed(1)}%)`,
+                          type: "square" as const,
+                          color: colors[weeklyData.incomeBreakdown.findIndex(c => c.name === item.name) % colors.length],
+                        }));
+                    })()}
+                    formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
                   />
                 </PieChart>
               </ResponsiveContainer>
