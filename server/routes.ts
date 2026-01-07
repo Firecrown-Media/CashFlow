@@ -1,4 +1,4 @@
-import type { Express } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import type { Server } from "http";
 import { storage } from "./storage";
 import { api } from "@shared/routes";
@@ -8,11 +8,39 @@ import multer from "multer";
 import Papa from "papaparse";
 import { setupAuth, registerAuthRoutes } from "./replit_integrations/auth";
 
-// Initialize OpenAI client - replit ai integration provides the key implicitly if set up, 
-// but usually we need to pass the key or use the proxy. 
-// With 'javascript_openai_ai_integrations' blueprint, standard OpenAI SDK works if env var is set.
-// However, since we are in a blueprint environment, let's just assume we can use it if the user enabled it.
-// We'll wrap it in try-catch to be safe.
+// Middleware to check if user is on the allowed list
+async function requireAllowedUser(req: any, res: Response, next: NextFunction) {
+  // Skip check for auth endpoints and access check
+  if (req.path.startsWith("/api/auth") || req.path === "/api/check-access") {
+    return next();
+  }
+
+  // If not authenticated, skip (let auth middleware handle it)
+  if (!req.isAuthenticated || !req.isAuthenticated()) {
+    return next();
+  }
+
+  const email = req.user?.claims?.email;
+  if (!email) {
+    return res.status(403).json({ message: "No email found in authentication" });
+  }
+
+  // Check if there are any allowed users at all
+  const allowedUsers = await storage.getAllowedUsers();
+  
+  // If no users in list, allow everyone (first-time setup/bootstrap mode)
+  if (allowedUsers.length === 0) {
+    return next();
+  }
+
+  // Check if user's email is in the allowed list
+  const isAllowed = await storage.isUserAllowed(email);
+  if (!isAllowed) {
+    return res.status(403).json({ message: "Access denied. Your email is not on the allowed list." });
+  }
+
+  next();
+}
 
 export async function registerRoutes(
   httpServer: Server,
@@ -21,6 +49,9 @@ export async function registerRoutes(
   // Set up authentication BEFORE other routes
   await setupAuth(app);
   registerAuthRoutes(app);
+
+  // Apply access restriction middleware to all /api routes except auth
+  app.use("/api", requireAllowedUser);
 
   // Set up multer for file uploads
   const upload = multer({ storage: multer.memoryStorage() });
@@ -308,6 +339,50 @@ export async function registerRoutes(
   app.post(api.rules.create.path, async (req, res) => {
     const item = await storage.createRule(req.body);
     res.status(201).json(item);
+  });
+
+  // Allowed Users Management
+  app.get("/api/allowed-users", async (req, res) => {
+    const users = await storage.getAllowedUsers();
+    res.json(users);
+  });
+
+  app.post("/api/allowed-users", async (req, res) => {
+    try {
+      const { email } = req.body;
+      if (!email || typeof email !== "string") {
+        return res.status(400).json({ message: "Email is required" });
+      }
+      const user = await storage.addAllowedUser(email);
+      res.status(201).json(user);
+    } catch (error: any) {
+      if (error.code === "23505") {
+        return res.status(400).json({ message: "Email already exists" });
+      }
+      res.status(500).json({ message: "Failed to add user" });
+    }
+  });
+
+  app.delete("/api/allowed-users/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    await storage.removeAllowedUser(id);
+    res.json({ message: "User removed" });
+  });
+
+  app.get("/api/check-access", async (req: any, res) => {
+    if (!req.isAuthenticated() || !req.user?.claims?.email) {
+      return res.json({ allowed: false, reason: "not_authenticated" });
+    }
+    const email = req.user.claims.email;
+    const isAllowed = await storage.isUserAllowed(email);
+    
+    // If there are no allowed users at all, allow everyone (first-time setup)
+    const allowedUsers = await storage.getAllowedUsers();
+    if (allowedUsers.length === 0) {
+      return res.json({ allowed: true, reason: "no_restrictions" });
+    }
+    
+    res.json({ allowed: isAllowed, reason: isAllowed ? "allowed" : "not_in_list" });
   });
 
   // Seed Data

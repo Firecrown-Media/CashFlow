@@ -3,12 +3,15 @@ import {
   transactions,
   categories,
   rules,
+  allowedUsers,
   type Transaction,
   type InsertTransaction,
   type Category,
   type InsertCategory,
   type Rule,
-  type InsertRule
+  type InsertRule,
+  type AllowedUser,
+  type InsertAllowedUser
 } from "@shared/schema";
 import { eq, isNull, inArray } from "drizzle-orm";
 
@@ -26,6 +29,12 @@ export interface IStorage {
   
   getRules(): Promise<Rule[]>;
   createRule(rule: InsertRule): Promise<Rule>;
+  
+  // Allowed users
+  getAllowedUsers(): Promise<AllowedUser[]>;
+  addAllowedUser(email: string): Promise<AllowedUser>;
+  removeAllowedUser(id: number): Promise<boolean>;
+  isUserAllowed(email: string): Promise<boolean>;
   
   // Helper for auto-coding
   getUncategorizedTransactions(): Promise<Transaction[]>;
@@ -105,6 +114,25 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(transactions)
       .where(isNull(transactions.categoryId));
+  }
+
+  async getAllowedUsers(): Promise<AllowedUser[]> {
+    return await db.select().from(allowedUsers).orderBy(allowedUsers.email);
+  }
+
+  async addAllowedUser(email: string): Promise<AllowedUser> {
+    const [user] = await db.insert(allowedUsers).values({ email: email.toLowerCase() }).returning();
+    return user;
+  }
+
+  async removeAllowedUser(id: number): Promise<boolean> {
+    await db.delete(allowedUsers).where(eq(allowedUsers.id, id));
+    return true;
+  }
+
+  async isUserAllowed(email: string): Promise<boolean> {
+    const [user] = await db.select().from(allowedUsers).where(eq(allowedUsers.email, email.toLowerCase()));
+    return !!user;
   }
 }
 

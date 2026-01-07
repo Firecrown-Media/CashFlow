@@ -60,3 +60,14 @@ export type InsertTransaction = z.infer<typeof insertTransactionSchema>;
 
 export type Rule = typeof rules.$inferSelect;
 export type InsertRule = z.infer<typeof insertRuleSchema>;
+
+// Allowed users table - only these emails can access the app
+export const allowedUsers = pgTable("allowed_users", {
+  id: serial("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertAllowedUserSchema = createInsertSchema(allowedUsers).omit({ id: true, createdAt: true });
+export type AllowedUser = typeof allowedUsers.$inferSelect;
+export type InsertAllowedUser = z.infer<typeof insertAllowedUserSchema>;

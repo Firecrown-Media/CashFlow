@@ -8,6 +8,11 @@ import Dashboard from "@/pages/Dashboard";
 import Categories from "@/pages/Categories";
 import Rules from "@/pages/Rules";
 import Analytics from "@/pages/Analytics";
+import AllowedUsers from "@/pages/AllowedUsers";
+import AccessDenied from "@/pages/AccessDenied";
+import { useAuth } from "@/hooks/use-auth";
+import { useCheckAccess } from "@/hooks/use-allowed-users";
+import { Loader2 } from "lucide-react";
 
 function Router() {
   return (
@@ -16,16 +21,38 @@ function Router() {
       <Route path="/analytics" component={Analytics} />
       <Route path="/categories" component={Categories} />
       <Route path="/rules" component={Rules} />
+      <Route path="/allowed-users" component={AllowedUsers} />
       <Route component={NotFound} />
     </Switch>
   );
+}
+
+function AppContent() {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { data: accessCheck, isLoading: accessLoading } = useCheckAccess();
+
+  // Show loading while checking auth and access
+  if (authLoading || (isAuthenticated && accessLoading)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  // If authenticated but not allowed, show access denied
+  if (isAuthenticated && accessCheck && !accessCheck.allowed) {
+    return <AccessDenied />;
+  }
+
+  return <Router />;
 }
 
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <Router />
+        <AppContent />
         <Toaster />
       </TooltipProvider>
     </QueryClientProvider>
