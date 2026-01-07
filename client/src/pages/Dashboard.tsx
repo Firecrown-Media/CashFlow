@@ -166,7 +166,7 @@ export default function Dashboard() {
   const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "status">("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
-  const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "this-month" | "last-month" | "last-30" | "last-90">("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "last-30" | "last-90">("all");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   
@@ -226,6 +226,19 @@ export default function Dashboard() {
           startDate.setDate(now.getDate() - now.getDay());
           startDate.setHours(0, 0, 0, 0);
           break;
+        case "last-week":
+          const lastWeekStart = new Date(now);
+          lastWeekStart.setDate(now.getDate() - now.getDay() - 7);
+          lastWeekStart.setHours(0, 0, 0, 0);
+          const lastWeekEnd = new Date(now);
+          lastWeekEnd.setDate(now.getDate() - now.getDay() - 1);
+          lastWeekEnd.setHours(23, 59, 59, 999);
+          filtered = filtered.filter(t => {
+            const txDate = new Date(t.date);
+            return txDate >= lastWeekStart && txDate <= lastWeekEnd;
+          });
+          startDate = new Date(0);
+          break;
         case "this-month":
           startDate = new Date(now.getFullYear(), now.getMonth(), 1);
           break;
@@ -249,7 +262,7 @@ export default function Dashboard() {
           startDate = new Date(0);
       }
       
-      if (dateFilter !== "last-month") {
+      if (dateFilter !== "last-month" && dateFilter !== "last-week") {
         filtered = filtered.filter(t => new Date(t.date) >= startDate);
       }
     }
@@ -696,6 +709,7 @@ export default function Dashboard() {
               <SelectContent>
                 <SelectItem value="all">All Time</SelectItem>
                 <SelectItem value="this-week">This Week</SelectItem>
+                <SelectItem value="last-week">Last Week</SelectItem>
                 <SelectItem value="this-month">This Month</SelectItem>
                 <SelectItem value="last-month">Last Month</SelectItem>
                 <SelectItem value="last-30">Last 30 Days</SelectItem>
