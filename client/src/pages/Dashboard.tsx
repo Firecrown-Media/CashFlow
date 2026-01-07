@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useMemo, useCallback } from "react";
 import { format } from "date-fns";
 import { 
   Plus, 
@@ -75,56 +75,95 @@ export default function Dashboard() {
   const { mutate: updateTransaction } = useUpdateTransaction();
   const { mutate: autoCode, isPending: isAutoCoding } = useAutoCodeTransactions();
 
-    const getSuggestedCategory = (description: string) => {
-    if (!rules || !categories) return null;
-    const matchedRule = rules.find(r => 
-      description.toLowerCase().includes(r.keyword.toLowerCase())
+  // Memoize category lookup map for O(1) access
+  const categoryById = useMemo(() => {
+    if (!categories) return new Map();
+    return new Map(categories.map(c => [c.id, c]));
+  }, [categories]);
+
+  // Memoize transaction lookup map for O(1) access
+  const transactionById = useMemo(() => {
+    if (!transactions) return new Map();
+    return new Map(transactions.map(t => [t.id, t]));
+  }, [transactions]);
+
+  // Memoize suggested categories for each transaction
+  const suggestedCategories = useMemo(() => {
+    if (!transactions || !rules || !categories) return new Map();
+    const suggestions = new Map<number, typeof categories[0] | null>();
+    
+    transactions.forEach(t => {
+      const matchedRule = rules.find(r => 
+        t.description.toLowerCase().includes(r.keyword.toLowerCase())
+      );
+      suggestions.set(t.id, matchedRule ? categoryById.get(matchedRule.categoryId) || null : null);
+    });
+    
+    return suggestions;
+  }, [transactions, rules, categories, categoryById]);
+
+  const getSuggestedCategory = useCallback((transactionId: number) => {
+    return suggestedCategories.get(transactionId) || null;
+  }, [suggestedCategories]);
+
+  // Memoize filtered and sorted transactions
+  const filteredTransactions = useMemo(() => {
+    if (!transactions) return [];
+    
+    const filtered = transactions.filter(t => 
+      t.description.toLowerCase().includes(searchTerm.toLowerCase())
     );
-    return matchedRule ? categories.find(c => c.id === matchedRule.categoryId) : null;
-  };
+    
+    return filtered.sort((a, b) => {
+      let aVal: any;
+      let bVal: any;
 
-  const filteredTransactions = (transactions?.filter(t => 
-    t.description.toLowerCase().includes(searchTerm.toLowerCase())
-  ) || []).sort((a, b) => {
-    let aVal: any;
-    let bVal: any;
+      switch (sortField) {
+        case "date":
+          aVal = new Date(a.date).getTime();
+          bVal = new Date(b.date).getTime();
+          break;
+        case "description":
+          aVal = a.description.toLowerCase();
+          bVal = b.description.toLowerCase();
+          break;
+        case "amount":
+          aVal = Number(a.amount);
+          bVal = Number(b.amount);
+          break;
+        case "category":
+          aVal = a.categoryId || 0;
+          bVal = b.categoryId || 0;
+          break;
+        case "status":
+          aVal = a.status;
+          bVal = b.status;
+          break;
+        default:
+          return 0;
+      }
 
-    switch (sortField) {
-      case "date":
-        aVal = new Date(a.date).getTime();
-        bVal = new Date(b.date).getTime();
-        break;
-      case "description":
-        aVal = a.description.toLowerCase();
-        bVal = b.description.toLowerCase();
-        break;
-      case "amount":
-        aVal = Number(a.amount);
-        bVal = Number(b.amount);
-        break;
-      case "category":
-        aVal = a.categoryId || 0;
-        bVal = b.categoryId || 0;
-        break;
-      case "status":
-        aVal = a.status;
-        bVal = b.status;
-        break;
-      default:
-        return 0;
-    }
+      if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
+      if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
+      return 0;
+    });
+  }, [transactions, searchTerm, sortField, sortDirection]);
 
-    if (aVal < bVal) return sortDirection === "asc" ? -1 : 1;
-    if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
-    return 0;
-  });
-
-  // Only count outflows (negative amounts) for total expenses
-  const totalSpent = transactions?.reduce((sum, t) => {
-    const amount = Number(t.amount);
-    return amount < 0 ? sum + Math.abs(amount) : sum;
-  }, 0) || 0;
-  const uncategorizedCount = transactions?.filter(t => t.status === "uncategorized").length || 0;
+  // Memoize summary statistics
+  const { totalSpent, uncategorizedCount } = useMemo(() => {
+    if (!transactions) return { totalSpent: 0, uncategorizedCount: 0 };
+    
+    let spent = 0;
+    let uncategorized = 0;
+    
+    transactions.forEach(t => {
+      const amount = Number(t.amount);
+      if (amount < 0) spent += Math.abs(amount);
+      if (t.status === "uncategorized") uncategorized++;
+    });
+    
+    return { totalSpent: spent, uncategorizedCount: uncategorized };
+  }, [transactions]);
 
   const batchUpdateMutation = useMutation({
     mutationFn: (categoryId: number) =>
@@ -186,9 +225,9 @@ export default function Dashboard() {
     const suggestionsToApply: Array<{ id: number; categoryId: number }> = [];
     
     selectedIds.forEach(id => {
-      const transaction = transactions?.find(t => t.id === id);
+      const transaction = transactionById.get(id);
       if (transaction && transaction.status === "uncategorized") {
-        const suggested = getSuggestedCategory(transaction.description);
+        const suggested = getSuggestedCategory(id);
         if (suggested) {
           suggestionsToApply.push({ id: transaction.id, categoryId: suggested.id });
         }
@@ -599,10 +638,10 @@ export default function Dashboard() {
                       </Select>
                     </TableCell>
                     <TableCell onClick={(e) => e.stopPropagation()}>
-                      {t.status === "uncategorized" && getSuggestedCategory(t.description) && (
+                      {t.status === "uncategorized" && getSuggestedCategory(t.id) && (
                         <div className="flex items-center gap-2">
                           <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
-                            {getSuggestedCategory(t.description)?.name}
+                            {getSuggestedCategory(t.id)?.name}
                           </Badge>
                           <div className="flex gap-1">
                             <Button
@@ -610,7 +649,7 @@ export default function Dashboard() {
                               variant="ghost"
                               className="h-6 w-6 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
                               onClick={() => {
-                                const suggested = getSuggestedCategory(t.description);
+                                const suggested = getSuggestedCategory(t.id);
                                 if (suggested) {
                                   updateTransaction({ id: t.id, categoryId: suggested.id });
                                 }
@@ -623,8 +662,6 @@ export default function Dashboard() {
                               variant="ghost"
                               className="h-6 w-6 text-destructive hover:text-destructive hover:bg-destructive/5"
                               onClick={() => {
-                                // For decline, we just keep it uncategorized
-                                // In a more complex app, we might mark it as "ignored" or "reviewed"
                                 toast({
                                   title: "Suggestion Declined",
                                   description: "The suggested category was not applied.",
