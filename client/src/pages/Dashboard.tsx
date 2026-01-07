@@ -165,6 +165,7 @@ export default function Dashboard() {
   const [isApplyingSuggestions, setIsApplyingSuggestions] = useState(false);
   const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "status">("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+  const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   
@@ -209,9 +210,18 @@ export default function Dashboard() {
   const filteredTransactions = useMemo(() => {
     if (!transactions) return [];
     
-    const filtered = transactions.filter(t => 
+    let filtered = transactions.filter(t => 
       t.description.toLowerCase().includes(searchTerm.toLowerCase())
     );
+    
+    // Apply status filter
+    if (statusFilter === "uncategorized") {
+      filtered = filtered.filter(t => t.status === "uncategorized");
+    } else if (statusFilter === "with-suggestions") {
+      filtered = filtered.filter(t => 
+        t.status === "uncategorized" && suggestedCategories.get(t.id) !== null
+      );
+    }
     
     return filtered.sort((a, b) => {
       let aVal: any;
@@ -246,7 +256,7 @@ export default function Dashboard() {
       if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
       return 0;
     });
-  }, [transactions, searchTerm, sortField, sortDirection]);
+  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, suggestedCategories]);
 
   // Memoize summary statistics
   const { totalSpent, uncategorizedCount } = useMemo(() => {
@@ -626,8 +636,19 @@ export default function Dashboard() {
                 className="pl-9"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
+                data-testid="input-search"
               />
             </div>
+            <Select value={statusFilter} onValueChange={(val) => setStatusFilter(val as typeof statusFilter)}>
+              <SelectTrigger className="w-[200px]" data-testid="select-filter-status">
+                <SelectValue placeholder="Filter by status..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Transactions</SelectItem>
+                <SelectItem value="uncategorized">Uncategorized Only</SelectItem>
+                <SelectItem value="with-suggestions">With Suggestions</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           
           <Table>
