@@ -357,8 +357,16 @@ export async function registerRoutes(
   });
 
   app.post(api.categories.create.path, async (req, res) => {
-    const item = await storage.createCategory(req.body);
-    res.status(201).json(item);
+    try {
+      const item = await storage.createCategory(req.body);
+      res.status(201).json(item);
+    } catch (error: any) {
+      console.error("Error creating category:", error);
+      if (error.code === "23505") {
+        return res.status(400).json({ message: "Category already exists" });
+      }
+      res.status(500).json({ message: "Failed to create category" });
+    }
   });
 
   app.patch("/api/categories/:id", async (req, res) => {
