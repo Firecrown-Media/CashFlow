@@ -93,7 +93,7 @@ export async function registerRoutes(
       });
 
       const csvContent = [headers.join(","), ...rows].join("\r\n");
-      const filename = `FinSmartExport.csv`;
+      const filename = `CashTrackExport.csv`;
 
       // Add UTF-8 BOM for Excel compatibility
       const BOM = "\uFEFF";
@@ -521,16 +521,16 @@ export async function registerRoutes(
         : req.protocol + "://" + req.get("host");
 
       const { error } = await resend.emails.send({
-        from: "FinSmart <onboarding@resend.dev>",
+        from: "CashTrack <onboarding@resend.dev>",
         to: user.email,
-        subject: "You've been invited to FinSmart",
+        subject: "You've been invited to CashTrack",
         html: `
           <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
-            <h1 style="color: #333;">Welcome to FinSmart</h1>
-            <p>You've been granted access to FinSmart, an intelligent banking dashboard for tracking transactions and analyzing your finances.</p>
+            <h1 style="color: #333;">Welcome to CashTrack</h1>
+            <p>You've been granted access to CashTrack, an intelligent banking dashboard for tracking transactions and analyzing your finances.</p>
             <p>Click the button below to log in:</p>
             <a href="${appUrl}" style="display: inline-block; padding: 12px 24px; background-color: #0066cc; color: white; text-decoration: none; border-radius: 6px; margin: 16px 0;">
-              Log in to FinSmart
+              Log in to CashTrack
             </a>
             <p style="color: #666; font-size: 14px;">If the button doesn't work, copy and paste this link: ${appUrl}</p>
           </div>

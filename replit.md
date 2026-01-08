@@ -1,8 +1,8 @@
-# FinSmart - Intelligent Banking Dashboard
+# CashTrack - Intelligent Banking Dashboard
 
 ## Overview
 
-FinSmart is a personal finance management application that helps users track transactions, categorize spending, and analyze financial patterns. The application provides transaction import via CSV, rule-based automatic categorization, and visual analytics through charts and dashboards. It features access control through an allowed users list and integrates with OpenAI for AI-assisted transaction categorization.
+CashTrack is a personal finance management application that helps users track transactions, categorize spending, and analyze financial patterns. The application provides transaction import via CSV, rule-based automatic categorization, and visual analytics through charts and dashboards. It features access control through an allowed users list and integrates with OpenAI for AI-assisted transaction categorization.
 
 ## User Preferences
 

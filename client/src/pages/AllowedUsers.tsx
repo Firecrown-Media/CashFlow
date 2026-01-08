@@ -18,7 +18,7 @@ export default function AllowedUsers() {
   const appUrl = window.location.origin;
 
   const copyLoginInfo = (userEmail: string, userId: number) => {
-    const loginInfo = `You've been invited to FinSmart!\n\nLogin URL: ${appUrl}\nYour email: ${userEmail}\n\nClick the link above and sign in with your Replit account using this email address.`;
+    const loginInfo = `You've been invited to CashTrack!\n\nLogin URL: ${appUrl}\nYour email: ${userEmail}\n\nClick the link above and sign in with your Replit account using this email address.`;
     navigator.clipboard.writeText(loginInfo);
     setCopiedId(userId);
     toast({ title: "Copied to clipboard", description: "Login information copied. You can now share it with the user." });

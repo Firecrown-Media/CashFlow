@@ -22,7 +22,7 @@ export function Sidebar() {
       <div className="p-8 pb-4">
         <div className="flex items-center gap-3 text-primary">
           <Wallet className="w-8 h-8" />
-          <h1 className="font-bold text-xl tracking-tight">FinSmart</h1>
+          <h1 className="font-bold text-xl tracking-tight">CashTrack</h1>
         </div>
         <p className="text-xs text-muted-foreground mt-1 ml-11">Intelligent Banking</p>
       </div>
