@@ -4,13 +4,34 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAllowedUsers, useAddAllowedUser, useRemoveAllowedUser } from "@/hooks/use-allowed-users";
-import { Loader2, Trash2, UserPlus, Shield } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { Loader2, Trash2, UserPlus, Shield, Mail } from "lucide-react";
 
 export default function AllowedUsers() {
   const { data: users, isLoading } = useAllowedUsers();
   const { mutate: addUser, isPending: isAdding } = useAddAllowedUser();
   const { mutate: removeUser, isPending: isRemoving } = useRemoveAllowedUser();
   const [email, setEmail] = useState("");
+  const [sendingInviteId, setSendingInviteId] = useState<number | null>(null);
+  const { toast } = useToast();
+
+  const sendInviteMutation = useMutation({
+    mutationFn: async (userId: number) => {
+      setSendingInviteId(userId);
+      const response = await apiRequest("POST", `/api/allowed-users/${userId}/send-invite`);
+      return response.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Invite sent", description: "The user will receive an email with login instructions." });
+      setSendingInviteId(null);
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to send invite", description: error.message, variant: "destructive" });
+      setSendingInviteId(null);
+    },
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,15 +103,31 @@ export default function AllowedUsers() {
                       className="flex items-center justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/20"
                     >
                       <span className="text-sm font-medium truncate">{user.email}</span>
-                      <Button 
-                        size="icon" 
-                        variant="ghost" 
-                        onClick={() => removeUser(user.id)}
-                        disabled={isRemoving}
-                        data-testid={`button-remove-user-${user.id}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button 
+                          size="icon" 
+                          variant="ghost" 
+                          onClick={() => sendInviteMutation.mutate(user.id)}
+                          disabled={sendingInviteId === user.id}
+                          data-testid={`button-send-invite-${user.id}`}
+                          title="Send invite email"
+                        >
+                          {sendingInviteId === user.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Mail className="w-4 h-4" />
+                          )}
+                        </Button>
+                        <Button 
+                          size="icon" 
+                          variant="ghost" 
+                          onClick={() => removeUser(user.id)}
+                          disabled={isRemoving}
+                          data-testid={`button-remove-user-${user.id}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
                     </div>
                   ))}
                   {users?.length === 0 && (

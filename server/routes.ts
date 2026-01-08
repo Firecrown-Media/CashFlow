@@ -7,6 +7,7 @@ import OpenAI from "openai";
 import multer from "multer";
 import Papa from "papaparse";
 import { setupAuth, registerAuthRoutes } from "./replit_integrations/auth";
+import { Resend } from "resend";
 
 // Middleware to check if user is on the allowed list
 async function requireAllowedUser(req: any, res: Response, next: NextFunction) {
@@ -497,6 +498,55 @@ export async function registerRoutes(
     const id = parseInt(req.params.id);
     await storage.removeAllowedUser(id);
     res.json({ message: "User removed" });
+  });
+
+  app.post("/api/allowed-users/:id/send-invite", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const users = await storage.getAllowedUsers();
+      const user = users.find(u => u.id === id);
+      
+      if (!user) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      const apiKey = process.env.RESEND_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ message: "Email service not configured. Please add RESEND_API_KEY." });
+      }
+
+      const resend = new Resend(apiKey);
+      const appUrl = process.env.REPL_SLUG 
+        ? `https://${process.env.REPL_SLUG}.${process.env.REPL_OWNER}.repl.co`
+        : req.protocol + "://" + req.get("host");
+
+      const { error } = await resend.emails.send({
+        from: "FinSmart <onboarding@resend.dev>",
+        to: user.email,
+        subject: "You've been invited to FinSmart",
+        html: `
+          <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
+            <h1 style="color: #333;">Welcome to FinSmart</h1>
+            <p>You've been granted access to FinSmart, an intelligent banking dashboard for tracking transactions and analyzing your finances.</p>
+            <p>Click the button below to log in:</p>
+            <a href="${appUrl}" style="display: inline-block; padding: 12px 24px; background-color: #0066cc; color: white; text-decoration: none; border-radius: 6px; margin: 16px 0;">
+              Log in to FinSmart
+            </a>
+            <p style="color: #666; font-size: 14px;">If the button doesn't work, copy and paste this link: ${appUrl}</p>
+          </div>
+        `,
+      });
+
+      if (error) {
+        console.error("Email send error:", error);
+        return res.status(500).json({ message: "Failed to send email: " + error.message });
+      }
+
+      res.json({ message: "Invite sent successfully" });
+    } catch (error: any) {
+      console.error("Email invite error:", error);
+      res.status(500).json({ message: "Failed to send invite email" });
+    }
   });
 
   app.get("/api/check-access", async (req: any, res) => {
