@@ -17,7 +17,7 @@ export default function Subsidiaries() {
 
   const addMutation = useMutation({
     mutationFn: async (name: string) => {
-      return apiRequest("/api/subsidiaries", "POST", { name });
+      return apiRequest("POST", "/api/subsidiaries", { name });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/subsidiaries"] });
@@ -34,7 +34,7 @@ export default function Subsidiaries() {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
-      return apiRequest(`/api/subsidiaries/${id}`, "DELETE");
+      return apiRequest("DELETE", `/api/subsidiaries/${id}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/subsidiaries"] });

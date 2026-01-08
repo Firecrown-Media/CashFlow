@@ -203,7 +203,7 @@ export default function Dashboard() {
 
   const updateSubsidiaryMutation = useMutation({
     mutationFn: async ({ id, subsidiaryId }: { id: number; subsidiaryId: number | null }) => {
-      return apiRequest(`/api/transactions/${id}/subsidiary`, "PATCH", { subsidiaryId });
+      return apiRequest("PATCH", `/api/transactions/${id}/subsidiary`, { subsidiaryId });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
