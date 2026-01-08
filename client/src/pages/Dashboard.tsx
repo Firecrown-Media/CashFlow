@@ -399,7 +399,7 @@ export default function Dashboard() {
     mutationFn: (categoryId: number) =>
       apiRequest("PATCH", "/api/transactions/batch/update", { ids: Array.from(selectedIds), categoryId }),
     onSuccess: () => {
-      queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
+      queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
       setSelectedIds(new Set());
       setBatchCategoryId("");
       toast({ title: "Success", description: "Transactions updated" });
@@ -413,7 +413,7 @@ export default function Dashboard() {
     mutationFn: (subsidiaryId: number | null) =>
       apiRequest("PATCH", "/api/transactions/batch/subsidiary", { ids: Array.from(selectedIds), subsidiaryId }),
     onSuccess: () => {
-      queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
+      queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
       setSelectedIds(new Set());
       setBatchSubsidiaryId("");
       toast({ title: "Success", description: "Subsidiaries updated" });
@@ -427,7 +427,7 @@ export default function Dashboard() {
     mutationFn: () =>
       apiRequest("DELETE", "/api/transactions/batch/delete", { ids: Array.from(selectedIds) }),
     onSuccess: () => {
-      queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
+      queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
       setSelectedIds(new Set());
       setIsDeleteDialogOpen(false);
       toast({ title: "Success", description: "Transactions deleted" });
