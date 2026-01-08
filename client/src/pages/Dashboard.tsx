@@ -211,7 +211,7 @@ export default function Dashboard() {
       return apiRequest("PATCH", `/api/transactions/${id}/subsidiary`, { subsidiaryId });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
     },
     onError: (error: Error) => {
       toast({
@@ -219,7 +219,7 @@ export default function Dashboard() {
         description: error.message || "Failed to update subsidiary",
         variant: "destructive",
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
     },
   });
 

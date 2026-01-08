@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { api } from "@shared/routes";
 import { Loader2, Trash2, Plus, Building2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import type { Subsidiary } from "@shared/schema";
@@ -38,7 +39,7 @@ export default function Subsidiaries() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/subsidiaries"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: [api.transactions.list.path] });
       toast({ title: "Subsidiary deleted" });
     },
     onError: () => {

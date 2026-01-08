@@ -59,6 +59,7 @@ export async function registerRoutes(
 
   // Transactions
   app.get(api.transactions.list.path, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     const items = await storage.getTransactions();
     res.json(items);
   });
