@@ -59,10 +59,11 @@ export const subsidiariesRelations = relations(subsidiaries, ({ many }) => ({
 // Schemas
 export const insertCategorySchema = createInsertSchema(categories).omit({ id: true });
 export const insertSubsidiarySchema = createInsertSchema(subsidiaries).omit({ id: true });
-export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true, status: true }).extend({
+export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true }).extend({
   amount: z.string().or(z.number()).transform(val => val.toString()),
   date: z.string().or(z.date()).transform(val => new Date(val)),
   type: z.enum(["inflow", "outflow"]).default("outflow").optional(),
+  status: z.enum(["categorized", "uncategorized"]).optional(),
   subsidiaryId: z.number().nullable().optional(),
 });
 export const insertRuleSchema = createInsertSchema(rules).omit({ id: true });
