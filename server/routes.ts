@@ -94,10 +94,11 @@ export async function registerRoutes(
       const BOM = "\uFEFF";
       const csvWithBom = BOM + csvContent;
 
-      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Type", "application/octet-stream");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
       res.setHeader("Cache-Control", "no-cache");
-      res.send(csvWithBom);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.send(Buffer.from(csvWithBom, "utf-8"));
     } catch (error) {
       console.error("Export error:", error);
       res.status(500).json({ message: "Failed to export transactions" });
