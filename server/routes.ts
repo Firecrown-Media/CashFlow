@@ -88,11 +88,16 @@ export async function registerRoutes(
       });
 
       const csvContent = [headers.join(","), ...rows].join("\r\n");
-      const filename = `transactions_${new Date().toISOString().split('T')[0]}.csv`;
+      const filename = `FinSmartExport.csv`;
+
+      // Add UTF-8 BOM for Excel compatibility
+      const BOM = "\uFEFF";
+      const csvWithBom = BOM + csvContent;
 
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-      res.send(csvContent);
+      res.setHeader("Cache-Control", "no-cache");
+      res.send(csvWithBom);
     } catch (error) {
       console.error("Export error:", error);
       res.status(500).json({ message: "Failed to export transactions" });
