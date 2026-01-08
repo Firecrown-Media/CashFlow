@@ -519,39 +519,14 @@ export default function Dashboard() {
       return;
     }
 
-    const escapeCsvField = (value: string): string => {
-      const escaped = value.replace(/"/g, '""');
-      return `"${escaped}"`;
-    };
-
-    const headers = ["Date", "Description", "Amount", "Category", "Status"].map(escapeCsvField);
-    const rows = filteredTransactions.map(t => {
-      const category = t.categoryId ? categoryById.get(t.categoryId)?.name || "" : "";
-      return [
-        escapeCsvField(format(new Date(t.date), "yyyy-MM-dd")),
-        escapeCsvField(t.description),
-        escapeCsvField(String(t.amount)),
-        escapeCsvField(category),
-        escapeCsvField(t.status)
-      ].join(",");
-    });
-
-    const csvContent = [headers.join(","), ...rows].join("\r\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `transactions_${format(new Date(), "yyyy-MM-dd")}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    // Use server-side export to avoid antivirus false positives
+    window.location.href = "/api/transactions/export";
 
     toast({
-      title: "Export Complete",
-      description: `Exported ${filteredTransactions.length} transactions to CSV.`
+      title: "Export Started",
+      description: "Your CSV file is downloading."
     });
-  }, [filteredTransactions, categoryById, toast]);
+  }, [filteredTransactions, toast]);
 
   if (isLoading) {
     return (

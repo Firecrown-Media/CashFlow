@@ -62,6 +62,43 @@ export async function registerRoutes(
     res.json(items);
   });
 
+  // Export transactions as CSV (server-side generation)
+  app.get("/api/transactions/export", async (req, res) => {
+    try {
+      const transactions = await storage.getTransactions();
+      const categories = await storage.getCategories();
+      const categoryById = new Map(categories.map(c => [c.id, c.name]));
+
+      const escapeCsvField = (value: string): string => {
+        const escaped = value.replace(/"/g, '""');
+        return `"${escaped}"`;
+      };
+
+      const headers = ["Date", "Description", "Amount", "Category", "Status"].map(escapeCsvField);
+      const rows = transactions.map(t => {
+        const category = t.categoryId ? categoryById.get(t.categoryId) || "" : "";
+        const dateStr = new Date(t.date).toISOString().split('T')[0];
+        return [
+          escapeCsvField(dateStr),
+          escapeCsvField(t.description),
+          escapeCsvField(String(t.amount)),
+          escapeCsvField(category),
+          escapeCsvField(t.status)
+        ].join(",");
+      });
+
+      const csvContent = [headers.join(","), ...rows].join("\r\n");
+      const filename = `transactions_${new Date().toISOString().split('T')[0]}.csv`;
+
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.send(csvContent);
+    } catch (error) {
+      console.error("Export error:", error);
+      res.status(500).json({ message: "Failed to export transactions" });
+    }
+  });
+
   app.post(api.transactions.create.path, async (req, res) => {
     try {
       const input = api.transactions.create.input.parse(req.body);
