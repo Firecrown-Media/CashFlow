@@ -4,18 +4,22 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsive
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2, AlertCircle } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { Subsidiary } from "@shared/schema";
 
 export default function Analytics() {
   const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
+  const { data: subsidiaries } = useQuery<Subsidiary[]>({ queryKey: ["/api/subsidiaries"] });
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [datePreset, setDatePreset] = useState<string>("all");
+  const [subsidiaryFilter, setSubsidiaryFilter] = useState<string>("all");
 
   const applyDatePreset = (preset: string) => {
     setDatePreset(preset);
@@ -72,9 +76,17 @@ export default function Analytics() {
       // Exclude transactions categorized as "internal"
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName === "internal") return false;
+      // Filter by subsidiary
+      if (subsidiaryFilter !== "all") {
+        if (subsidiaryFilter === "none") {
+          if (t.subsidiaryId !== null) return false;
+        } else {
+          if (t.subsidiaryId !== parseInt(subsidiaryFilter)) return false;
+        }
+      }
       return true;
     });
-  }, [transactions, startDate, endDate, categories]);
+  }, [transactions, startDate, endDate, categories, subsidiaryFilter]);
 
   const weeklyData = useMemo(() => {
     if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], incomeBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0 };
@@ -149,7 +161,7 @@ export default function Analytics() {
       .sort((a, b) => b.value - a.value);
 
     // Combined category breakdown with both income and spending
-    const allCategories = new Set([...categoryMap.keys(), ...incomeCategoryMap.keys()]);
+    const allCategories = new Set([...Array.from(categoryMap.keys()), ...Array.from(incomeCategoryMap.keys())]);
     const combinedCategoryBreakdown = Array.from(allCategories).map(name => ({
       name,
       income: parseFloat((incomeCategoryMap.get(name) || 0).toFixed(2)),
@@ -209,6 +221,7 @@ export default function Analytics() {
     setStartDate("");
     setEndDate("");
     setDatePreset("all");
+    setSubsidiaryFilter("all");
   };
 
   const handleCustomDateChange = (type: "start" | "end", value: string) => {
@@ -263,6 +276,23 @@ export default function Analytics() {
                   <SelectItem value="last-90">Last 90 Days</SelectItem>
                   <SelectItem value="last-year">Last Year</SelectItem>
                   <SelectItem value="custom">Custom Range</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-foreground">Subsidiary</label>
+              <Select value={subsidiaryFilter} onValueChange={setSubsidiaryFilter}>
+                <SelectTrigger className="w-[160px]" data-testid="select-subsidiary-filter">
+                  <SelectValue placeholder="All subsidiaries" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Subsidiaries</SelectItem>
+                  <SelectItem value="none">No Subsidiary</SelectItem>
+                  {subsidiaries?.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
