@@ -4,6 +4,7 @@ import {
   categories,
   rules,
   allowedUsers,
+  subsidiaries,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -11,7 +12,9 @@ import {
   type Rule,
   type InsertRule,
   type AllowedUser,
-  type InsertAllowedUser
+  type InsertAllowedUser,
+  type Subsidiary,
+  type InsertSubsidiary
 } from "@shared/schema";
 import { eq, isNull, inArray } from "drizzle-orm";
 
@@ -35,6 +38,13 @@ export interface IStorage {
   addAllowedUser(email: string): Promise<AllowedUser>;
   removeAllowedUser(id: number): Promise<boolean>;
   isUserAllowed(email: string): Promise<boolean>;
+  
+  // Subsidiaries
+  getSubsidiaries(): Promise<Subsidiary[]>;
+  getSubsidiaryById(id: number): Promise<Subsidiary | undefined>;
+  createSubsidiary(subsidiary: InsertSubsidiary): Promise<Subsidiary>;
+  deleteSubsidiary(id: number): Promise<boolean>;
+  updateTransactionSubsidiary(id: number, subsidiaryId: number | null): Promise<Transaction | undefined>;
   
   // Helper for auto-coding
   getUncategorizedTransactions(): Promise<Transaction[]>;
@@ -114,6 +124,35 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(transactions)
       .where(isNull(transactions.categoryId));
+  }
+
+  async getSubsidiaries(): Promise<Subsidiary[]> {
+    return await db.select().from(subsidiaries).orderBy(subsidiaries.name);
+  }
+
+  async getSubsidiaryById(id: number): Promise<Subsidiary | undefined> {
+    const [subsidiary] = await db.select().from(subsidiaries).where(eq(subsidiaries.id, id));
+    return subsidiary;
+  }
+
+  async createSubsidiary(insertSubsidiary: InsertSubsidiary): Promise<Subsidiary> {
+    const [subsidiary] = await db.insert(subsidiaries).values(insertSubsidiary).returning();
+    return subsidiary;
+  }
+
+  async deleteSubsidiary(id: number): Promise<boolean> {
+    await db.update(transactions).set({ subsidiaryId: null }).where(eq(transactions.subsidiaryId, id));
+    await db.delete(subsidiaries).where(eq(subsidiaries.id, id));
+    return true;
+  }
+
+  async updateTransactionSubsidiary(id: number, subsidiaryId: number | null): Promise<Transaction | undefined> {
+    const [updated] = await db
+      .update(transactions)
+      .set({ subsidiaryId })
+      .where(eq(transactions.id, id))
+      .returning();
+    return updated;
   }
 
   async getAllowedUsers(): Promise<AllowedUser[]> {

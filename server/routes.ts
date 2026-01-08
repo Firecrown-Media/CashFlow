@@ -67,22 +67,26 @@ export async function registerRoutes(
     try {
       const transactions = await storage.getTransactions();
       const categories = await storage.getCategories();
+      const subsidiaries = await storage.getSubsidiaries();
       const categoryById = new Map(categories.map(c => [c.id, c.name]));
+      const subsidiaryById = new Map(subsidiaries.map(s => [s.id, s.name]));
 
       const escapeCsvField = (value: string): string => {
         const escaped = value.replace(/"/g, '""');
         return `"${escaped}"`;
       };
 
-      const headers = ["Date", "Description", "Amount", "Category", "Status"].map(escapeCsvField);
+      const headers = ["Date", "Description", "Amount", "Category", "Subsidiary", "Status"].map(escapeCsvField);
       const rows = transactions.map(t => {
         const category = t.categoryId ? categoryById.get(t.categoryId) || "" : "";
+        const subsidiary = t.subsidiaryId ? subsidiaryById.get(t.subsidiaryId) || "" : "";
         const dateStr = new Date(t.date).toISOString().split('T')[0];
         return [
           escapeCsvField(dateStr),
           escapeCsvField(t.description),
           escapeCsvField(String(t.amount)),
           escapeCsvField(category),
+          escapeCsvField(subsidiary),
           escapeCsvField(t.status)
         ].join(",");
       });
@@ -371,6 +375,63 @@ export async function registerRoutes(
     const id = parseInt(req.params.id);
     await storage.deleteCategory(id);
     res.json({ message: "Category deleted" });
+  });
+
+  // Subsidiaries
+  app.get("/api/subsidiaries", async (req, res) => {
+    const items = await storage.getSubsidiaries();
+    res.json(items);
+  });
+
+  app.post("/api/subsidiaries", async (req, res) => {
+    try {
+      const { name } = req.body;
+      if (!name || typeof name !== "string") {
+        return res.status(400).json({ message: "Name is required" });
+      }
+      const item = await storage.createSubsidiary({ name });
+      res.status(201).json(item);
+    } catch (error: any) {
+      if (error.code === "23505") {
+        return res.status(400).json({ message: "Subsidiary already exists" });
+      }
+      res.status(500).json({ message: "Failed to create subsidiary" });
+    }
+  });
+
+  app.delete("/api/subsidiaries/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    await storage.deleteSubsidiary(id);
+    res.json({ message: "Subsidiary deleted" });
+  });
+
+  app.patch("/api/transactions/:id/subsidiary", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) {
+        return res.status(400).json({ message: "Invalid transaction ID" });
+      }
+      const bodySchema = z.object({ subsidiaryId: z.number().nullable() });
+      const { subsidiaryId } = bodySchema.parse(req.body);
+      
+      if (subsidiaryId !== null) {
+        const subsidiary = await storage.getSubsidiaryById(subsidiaryId);
+        if (!subsidiary) {
+          return res.status(400).json({ message: "Subsidiary not found" });
+        }
+      }
+      
+      const updated = await storage.updateTransactionSubsidiary(id, subsidiaryId);
+      if (!updated) {
+        return res.status(404).json({ message: "Transaction not found" });
+      }
+      res.json(updated);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json({ message: err.errors[0].message });
+      }
+      res.status(500).json({ message: "Internal server error" });
+    }
   });
 
   // Rules

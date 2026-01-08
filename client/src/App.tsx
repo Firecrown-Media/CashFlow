@@ -9,6 +9,7 @@ import Categories from "@/pages/Categories";
 import Rules from "@/pages/Rules";
 import Analytics from "@/pages/Analytics";
 import AllowedUsers from "@/pages/AllowedUsers";
+import Subsidiaries from "@/pages/Subsidiaries";
 import AccessDenied from "@/pages/AccessDenied";
 import { useAuth } from "@/hooks/use-auth";
 import { useCheckAccess } from "@/hooks/use-allowed-users";
@@ -21,6 +22,7 @@ function Router() {
       <Route path="/analytics" component={Analytics} />
       <Route path="/categories" component={Categories} />
       <Route path="/rules" component={Rules} />
+      <Route path="/subsidiaries" component={Subsidiaries} />
       <Route path="/allowed-users" component={AllowedUsers} />
       <Route component={NotFound} />
     </Switch>

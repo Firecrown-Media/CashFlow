@@ -11,12 +11,18 @@ export const categories = pgTable("categories", {
   name: text("name").notNull().unique(),
 });
 
+export const subsidiaries = pgTable("subsidiaries", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+});
+
 export const transactions = pgTable("transactions", {
   id: serial("id").primaryKey(),
   date: timestamp("date").notNull(),
   amount: numeric("amount").notNull(), // using numeric for money
   description: text("description").notNull(),
   categoryId: integer("category_id").references(() => categories.id),
+  subsidiaryId: integer("subsidiary_id").references(() => subsidiaries.id),
   type: text("type").default("outflow").notNull(), // inflow or outflow
   status: text("status").default("uncategorized").notNull(), // uncategorized, categorized
 });
@@ -33,6 +39,10 @@ export const transactionsRelations = relations(transactions, ({ one }) => ({
     fields: [transactions.categoryId],
     references: [categories.id],
   }),
+  subsidiary: one(subsidiaries, {
+    fields: [transactions.subsidiaryId],
+    references: [subsidiaries.id],
+  }),
 }));
 
 export const rulesRelations = relations(rules, ({ one }) => ({
@@ -42,18 +52,27 @@ export const rulesRelations = relations(rules, ({ one }) => ({
   }),
 }));
 
+export const subsidiariesRelations = relations(subsidiaries, ({ many }) => ({
+  transactions: many(transactions),
+}));
+
 // Schemas
 export const insertCategorySchema = createInsertSchema(categories).omit({ id: true });
+export const insertSubsidiarySchema = createInsertSchema(subsidiaries).omit({ id: true });
 export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true, status: true }).extend({
   amount: z.string().or(z.number()).transform(val => val.toString()),
   date: z.string().or(z.date()).transform(val => new Date(val)),
   type: z.enum(["inflow", "outflow"]).default("outflow").optional(),
+  subsidiaryId: z.number().nullable().optional(),
 });
 export const insertRuleSchema = createInsertSchema(rules).omit({ id: true });
 
 // Types
 export type Category = typeof categories.$inferSelect;
 export type InsertCategory = z.infer<typeof insertCategorySchema>;
+
+export type Subsidiary = typeof subsidiaries.$inferSelect;
+export type InsertSubsidiary = z.infer<typeof insertSubsidiarySchema>;
 
 export type Transaction = typeof transactions.$inferSelect;
 export type InsertTransaction = z.infer<typeof insertTransactionSchema>;

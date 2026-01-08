@@ -55,16 +55,19 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import type { Transaction, Category } from "@shared/schema";
+import type { Transaction, Category, Subsidiary } from "@shared/schema";
+import { useQuery } from "@tanstack/react-query";
 
 interface TransactionRowProps {
   transaction: Transaction;
   isSelected: boolean;
   categories: Category[] | undefined;
+  subsidiaries: Subsidiary[] | undefined;
   suggestedCategory: Category | null;
   onToggle: (id: number) => void;
   onCheckedChange: (id: number, checked: boolean) => void;
   onUpdateCategory: (data: { id: number; categoryId: number }) => void;
+  onUpdateSubsidiary: (id: number, subsidiaryId: number | null) => void;
   onDeclineSuggestion: () => void;
 }
 
@@ -72,10 +75,12 @@ const TransactionRow = memo(function TransactionRow({
   transaction: t,
   isSelected,
   categories,
+  subsidiaries,
   suggestedCategory,
   onToggle,
   onCheckedChange,
   onUpdateCategory,
+  onUpdateSubsidiary,
   onDeclineSuggestion,
 }: TransactionRowProps) {
   return (
@@ -111,6 +116,24 @@ const TransactionRow = memo(function TransactionRow({
             {categories?.map((c) => (
               <SelectItem key={c.id} value={String(c.id)}>
                 {c.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </TableCell>
+      <TableCell onClick={(e) => e.stopPropagation()}>
+        <Select
+          value={t.subsidiaryId?.toString() || "none"}
+          onValueChange={(val) => onUpdateSubsidiary(t.id, val === "none" ? null : parseInt(val))}
+        >
+          <SelectTrigger className="h-8 w-full border-transparent bg-transparent hover:bg-muted/50 focus:ring-0 focus:ring-offset-0">
+            <SelectValue placeholder="Select..." />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">None</SelectItem>
+            {subsidiaries?.map((s) => (
+              <SelectItem key={s.id} value={String(s.id)}>
+                {s.name}
               </SelectItem>
             ))}
           </SelectContent>
@@ -174,8 +197,35 @@ export default function Dashboard() {
   const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
   const { data: rules } = useRules();
+  const { data: subsidiaries } = useQuery<Subsidiary[]>({ queryKey: ["/api/subsidiaries"] });
   const { mutate: updateTransaction } = useUpdateTransaction();
   const { mutate: autoCode, isPending: isAutoCoding } = useAutoCodeTransactions();
+
+  const updateSubsidiaryMutation = useMutation({
+    mutationFn: async ({ id, subsidiaryId }: { id: number; subsidiaryId: number | null }) => {
+      return apiRequest(`/api/transactions/${id}/subsidiary`, "PATCH", { subsidiaryId });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to update subsidiary",
+        variant: "destructive",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+    },
+  });
+
+  const handleUpdateSubsidiary = useCallback((id: number, subsidiaryId: number | null) => {
+    updateSubsidiaryMutation.mutate({ id, subsidiaryId });
+  }, [updateSubsidiaryMutation]);
+
+  const subsidiaryById = useMemo(() => {
+    if (!subsidiaries) return new Map<number, Subsidiary>();
+    return new Map(subsidiaries.map(s => [s.id, s]));
+  }, [subsidiaries]);
 
   // Memoize category lookup map for O(1) access
   const categoryById = useMemo(() => {
@@ -807,6 +857,7 @@ export default function Dashboard() {
                     )}
                   </div>
                 </TableHead>
+                <TableHead className="w-[200px]">Subsidiary</TableHead>
                 <TableHead className="w-[200px]">Suggested</TableHead>
                 <TableHead 
                   className="w-[120px] cursor-pointer hover:bg-muted/50"
@@ -825,7 +876,7 @@ export default function Dashboard() {
             <TableBody>
               {filteredTransactions.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
+                  <TableCell colSpan={8} className="h-24 text-center text-muted-foreground">
                     No transactions found.
                   </TableCell>
                 </TableRow>
@@ -836,10 +887,12 @@ export default function Dashboard() {
                     transaction={t}
                     isSelected={selectedIds.has(t.id)}
                     categories={categories}
+                    subsidiaries={subsidiaries}
                     suggestedCategory={getSuggestedCategory(t.id)}
                     onToggle={toggleSelection}
                     onCheckedChange={onCheckedChange}
                     onUpdateCategory={updateTransaction}
+                    onUpdateSubsidiary={handleUpdateSubsidiary}
                     onDeclineSuggestion={handleDeclineSuggestion}
                   />
                 ))
