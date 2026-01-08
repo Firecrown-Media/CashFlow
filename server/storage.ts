@@ -23,6 +23,7 @@ export interface IStorage {
   createTransaction(transaction: InsertTransaction): Promise<Transaction>;
   updateTransactionCategory(id: number, categoryId: number): Promise<Transaction | undefined>;
   batchUpdateTransactionCategory(ids: number[], categoryId: number): Promise<number>;
+  batchUpdateTransactionSubsidiary(ids: number[], subsidiaryId: number | null): Promise<number>;
   batchDeleteTransactions(ids: number[]): Promise<number>;
   
   getCategories(): Promise<Category[]>;
@@ -79,6 +80,14 @@ export class DatabaseStorage implements IStorage {
     const result = await db
       .update(transactions)
       .set({ categoryId, status: "categorized" })
+      .where(inArray(transactions.id, ids));
+    return ids.length;
+  }
+
+  async batchUpdateTransactionSubsidiary(ids: number[], subsidiaryId: number | null): Promise<number> {
+    await db
+      .update(transactions)
+      .set({ subsidiaryId })
       .where(inArray(transactions.id, ids));
     return ids.length;
   }

@@ -186,6 +186,7 @@ export default function Dashboard() {
   const [uploadErrors, setUploadErrors] = useState<Array<{ row: number; description: string; reason: string }> | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [batchCategoryId, setBatchCategoryId] = useState<string>("");
+  const [batchSubsidiaryId, setBatchSubsidiaryId] = useState<string>("");
   const [isApplyingSuggestions, setIsApplyingSuggestions] = useState(false);
   const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "status">("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
@@ -389,6 +390,20 @@ export default function Dashboard() {
     },
     onError: () => {
       toast({ title: "Error", description: "Failed to update transactions", variant: "destructive" });
+    },
+  });
+
+  const batchSubsidiaryMutation = useMutation({
+    mutationFn: (subsidiaryId: number | null) =>
+      apiRequest("PATCH", "/api/transactions/batch/subsidiary", { ids: Array.from(selectedIds), subsidiaryId }),
+    onSuccess: () => {
+      queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
+      setSelectedIds(new Set());
+      setBatchSubsidiaryId("");
+      toast({ title: "Success", description: "Subsidiaries updated" });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to update subsidiaries", variant: "destructive" });
     },
   });
 
@@ -730,6 +745,28 @@ export default function Dashboard() {
                   data-testid="button-batch-update-category"
                 >
                   Update
+                </Button>
+                <div className="h-4 w-px bg-border mx-1" />
+                <Select value={batchSubsidiaryId} onValueChange={setBatchSubsidiaryId}>
+                  <SelectTrigger className="w-44">
+                    <SelectValue placeholder="Select subsidiary..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No Subsidiary</SelectItem>
+                    {subsidiaries?.map((s) => (
+                      <SelectItem key={s.id} value={String(s.id)}>
+                        {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  size="sm"
+                  onClick={() => batchSubsidiaryMutation.mutate(batchSubsidiaryId === "none" ? null : parseInt(batchSubsidiaryId))}
+                  disabled={!batchSubsidiaryId || batchSubsidiaryMutation.isPending}
+                  data-testid="button-batch-update-subsidiary"
+                >
+                  Set
                 </Button>
                 <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
                   <AlertDialogTrigger asChild>

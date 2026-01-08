@@ -156,6 +156,24 @@ export async function registerRoutes(
     }
   });
 
+  // Batch update subsidiaries
+  app.patch("/api/transactions/batch/subsidiary", async (req, res) => {
+    try {
+      const input = z.object({
+        ids: z.array(z.number()),
+        subsidiaryId: z.number().nullable(),
+      }).parse(req.body);
+      const updatedCount = await storage.batchUpdateTransactionSubsidiary(input.ids, input.subsidiaryId);
+      res.json({ message: "Batch subsidiary update complete", updatedCount });
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json({ message: err.errors[0].message });
+      } else {
+        res.status(500).json({ message: "Internal server error" });
+      }
+    }
+  });
+
   // Batch delete transactions
   app.delete(api.transactions.batchDelete.path, async (req, res) => {
     try {
