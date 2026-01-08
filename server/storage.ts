@@ -58,9 +58,10 @@ export class DatabaseStorage implements IStorage {
   async createTransaction(insertTransaction: InsertTransaction): Promise<Transaction> {
     const amount = Number(insertTransaction.amount);
     const type = insertTransaction.type || (amount >= 0 ? "inflow" : "outflow");
+    const status = insertTransaction.status || (insertTransaction.categoryId ? "categorized" : "uncategorized");
     const [transaction] = await db
       .insert(transactions)
-      .values({ ...insertTransaction, type, status: "uncategorized" })
+      .values({ ...insertTransaction, type, status })
       .returning();
     return transaction;
   }
