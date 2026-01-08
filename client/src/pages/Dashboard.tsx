@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useCallback, memo } from "react";
+import { useState, useRef, useMemo, useCallback, memo, useEffect } from "react";
 import { format } from "date-fns";
 import { 
   Plus, 
@@ -12,7 +12,9 @@ import {
   Check,
   ArrowUp,
   ArrowDown,
-  Download
+  Download,
+  ChevronLeft,
+  ChevronRight
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { StatsCard } from "@/components/StatsCard";
@@ -192,6 +194,8 @@ export default function Dashboard() {
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
   const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "last-30" | "last-90">("all");
+  const [currentPage, setCurrentPage] = useState(1);
+  const ITEMS_PER_PAGE = 500;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   
@@ -363,6 +367,18 @@ export default function Dashboard() {
     });
   }, [transactions, searchTerm, sortField, sortDirection, statusFilter, dateFilter, suggestedCategories]);
 
+  // Reset page when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, statusFilter, dateFilter, sortField, sortDirection]);
+
+  // Paginated transactions
+  const totalPages = Math.ceil(filteredTransactions.length / ITEMS_PER_PAGE);
+  const paginatedTransactions = useMemo(() => {
+    const start = (currentPage - 1) * ITEMS_PER_PAGE;
+    return filteredTransactions.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredTransactions, currentPage, ITEMS_PER_PAGE]);
+
   // Memoize summary statistics
   const { totalSpent, uncategorizedCount } = useMemo(() => {
     if (!transactions) return { totalSpent: 0, uncategorizedCount: 0 };
@@ -446,15 +462,18 @@ export default function Dashboard() {
   }, []);
 
   const toggleSelectAll = useCallback(() => {
-    const allIds = filteredTransactions.map(t => t.id);
+    const pageIds = paginatedTransactions.map(t => t.id);
     setSelectedIds(prev => {
-      if (prev.size === allIds.length) {
-        return new Set();
+      const allPageSelected = pageIds.every(id => prev.has(id));
+      if (allPageSelected) {
+        const newSet = new Set(prev);
+        pageIds.forEach(id => newSet.delete(id));
+        return newSet;
       } else {
-        return new Set(allIds);
+        return new Set([...Array.from(prev), ...pageIds]);
       }
     });
-  }, [filteredTransactions]);
+  }, [paginatedTransactions]);
 
   const handleDeclineSuggestion = useCallback(() => {
     toast({
@@ -853,7 +872,7 @@ export default function Dashboard() {
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-[50px]">
                   <Checkbox
-                    checked={selectedIds.size === filteredTransactions.length && filteredTransactions.length > 0}
+                    checked={paginatedTransactions.length > 0 && paginatedTransactions.every(t => selectedIds.has(t.id))}
                     onCheckedChange={toggleSelectAll}
                     data-testid="checkbox-select-all"
                   />
@@ -923,14 +942,14 @@ export default function Dashboard() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredTransactions.length === 0 ? (
+              {paginatedTransactions.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={8} className="h-24 text-center text-muted-foreground">
                     No transactions found.
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredTransactions.map((t) => (
+                paginatedTransactions.map((t) => (
                   <TransactionRow
                     key={t.id}
                     transaction={t}
@@ -949,6 +968,39 @@ export default function Dashboard() {
             </TableBody>
           </Table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-border">
+            <div className="text-sm text-muted-foreground">
+              Showing {((currentPage - 1) * ITEMS_PER_PAGE) + 1} to {Math.min(currentPage * ITEMS_PER_PAGE, filteredTransactions.length)} of {filteredTransactions.length} transactions
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                disabled={currentPage === 1}
+                data-testid="button-prev-page"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Previous
+              </Button>
+              <span className="text-sm text-muted-foreground px-2">
+                Page {currentPage} of {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                disabled={currentPage === totalPages}
+                data-testid="button-next-page"
+              >
+                Next
+                <ChevronRight className="w-4 h-4" />
+              </Button>
+            </div>
+          </div>
+        )}
       </main>
 
       {uploadErrors && (
