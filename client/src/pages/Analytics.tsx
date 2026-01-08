@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, isAfter, startOfMonth, endOfMonth } from "date-fns";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
@@ -218,8 +218,6 @@ export default function Analytics() {
     }
   };
 
-  const colors = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316"];
-
   if (isLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-background">
@@ -344,90 +342,6 @@ export default function Analytics() {
               </BarChart>
             </ResponsiveContainer>
           </Card>
-
-          <div className="grid gap-6 md:grid-cols-2">
-            <Card className="p-6">
-              <div className="mb-6">
-                <h3 className="text-lg font-semibold text-foreground mb-2">Spending by Category</h3>
-                <p className="text-sm text-muted-foreground">Distribution of expenses</p>
-              </div>
-              <ResponsiveContainer width="100%" height={350}>
-                <PieChart>
-                  <Pie
-                    data={weeklyData.categoryBreakdown}
-                    cx="50%"
-                    cy="40%"
-                    outerRadius={80}
-                    fill="#8884d8"
-                    dataKey="value"
-                    nameKey="name"
-                  >
-                    {weeklyData.categoryBreakdown.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(value) => `$${Number(value).toFixed(2)}`} />
-                  <Legend 
-                    layout="horizontal"
-                    verticalAlign="bottom"
-                    align="center"
-                    wrapperStyle={{ paddingTop: "20px" }}
-                    payload={(() => {
-                      const total = weeklyData.categoryBreakdown.reduce((sum, item) => sum + item.value, 0);
-                      return weeklyData.categoryBreakdown
-                        .map((item, index) => ({
-                          value: `${item.name} (${total > 0 ? ((item.value / total) * 100).toFixed(1) : 0}%)`,
-                          type: "square" as const,
-                          color: colors[index % colors.length],
-                        }));
-                    })()}
-                    formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            </Card>
-
-            <Card className="p-6">
-              <div className="mb-6">
-                <h3 className="text-lg font-semibold text-foreground mb-2">Income by Category</h3>
-                <p className="text-sm text-muted-foreground">Distribution of income</p>
-              </div>
-              <ResponsiveContainer width="100%" height={350}>
-                <PieChart>
-                  <Pie
-                    data={weeklyData.incomeBreakdown}
-                    cx="50%"
-                    cy="40%"
-                    outerRadius={80}
-                    fill="#8884d8"
-                    dataKey="value"
-                    nameKey="name"
-                  >
-                    {weeklyData.incomeBreakdown.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(value) => `$${Number(value).toFixed(2)}`} />
-                  <Legend 
-                    layout="horizontal"
-                    verticalAlign="bottom"
-                    align="center"
-                    wrapperStyle={{ paddingTop: "20px" }}
-                    payload={(() => {
-                      const total = weeklyData.incomeBreakdown.reduce((sum, item) => sum + item.value, 0);
-                      return weeklyData.incomeBreakdown
-                        .map((item, index) => ({
-                          value: `${item.name} (${total > 0 ? ((item.value / total) * 100).toFixed(1) : 0}%)`,
-                          type: "square" as const,
-                          color: colors[index % colors.length],
-                        }));
-                    })()}
-                    formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            </Card>
-          </div>
 
           <Card className="p-6">
             <div className="mb-6">
