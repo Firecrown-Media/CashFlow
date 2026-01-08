@@ -154,7 +154,9 @@ export default function Analytics() {
       name,
       income: parseFloat((incomeCategoryMap.get(name) || 0).toFixed(2)),
       spending: parseFloat((categoryMap.get(name) || 0).toFixed(2)),
-    })).sort((a, b) => (b.income + b.spending) - (a.income + a.spending));
+    }))
+    .filter(item => item.income > 5000 || item.spending > 5000)
+    .sort((a, b) => (b.income + b.spending) - (a.income + a.spending));
 
     // Calculate totals based on amount sign: positive = inflow, negative = outflow
     const totalOutflow = filteredTransactions.reduce((sum, t) => {
