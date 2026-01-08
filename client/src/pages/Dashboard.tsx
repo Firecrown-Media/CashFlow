@@ -472,26 +472,38 @@ export default function Dashboard() {
 
     setIsApplyingSuggestions(true);
     try {
-      // We can use a Promise.all or if the backend supports batch update of different categories
-      // Since our existing batch update only supports one category at a time, we'll do individual updates
-      // for now, or better, we could implement a more efficient batch route if needed.
-      // But let's stick to the current updateTransaction for simplicity if it's small, 
-      // or just call updateTransaction multiple times.
-      
-      await Promise.all(suggestionsToApply.map(item => 
+      const results = await Promise.allSettled(suggestionsToApply.map(item => 
         apiRequest("PATCH", `/api/transactions/${item.id}`, { categoryId: item.categoryId })
       ));
 
+      const successCount = results.filter(r => r.status === "fulfilled").length;
+      const failedCount = results.filter(r => r.status === "rejected").length;
+
       queryClient.refetchQueries({ queryKey: [api.transactions.list.path] });
       setSelectedIds(new Set());
-      toast({
-        title: "Success",
-        description: `Applied suggestions to ${suggestionsToApply.length} transactions.`,
-      });
-    } catch (error) {
+      
+      if (failedCount === 0) {
+        toast({
+          title: "Success",
+          description: `Applied suggestions to ${successCount} transactions.`,
+        });
+      } else if (successCount > 0) {
+        toast({
+          title: "Partial Success",
+          description: `Applied ${successCount} suggestions. ${failedCount} failed.`,
+          variant: "destructive"
+        });
+      } else {
+        toast({
+          title: "Error",
+          description: `Failed to apply suggestions. Check that all categories exist in the database.`,
+          variant: "destructive"
+        });
+      }
+    } catch (error: any) {
       toast({
         title: "Error",
-        description: "Failed to apply some suggestions.",
+        description: error.message || "Failed to apply suggestions.",
         variant: "destructive"
       });
     } finally {
