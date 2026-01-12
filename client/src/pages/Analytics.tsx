@@ -181,7 +181,25 @@ export default function Analytics() {
     }, 0);
     const netFlow = totalInflow - totalOutflow;
 
-    // Summary stats now use the filtered transactions (respecting date selection)
+    // Calculate trailing 4 weeks (always from current date, ignores date filter)
+    const fourWeeksAgo = subWeeks(new Date(), 4);
+    const trailing4WeeksTransactions = (transactions || []).filter(t => {
+      const tDate = new Date(t.date);
+      if (!isAfter(tDate, fourWeeksAgo)) return false;
+      const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
+      if (categoryName === "internal") return false;
+      return true;
+    });
+    
+    const trailing4WeeksOutflow = trailing4WeeksTransactions.reduce((sum, t) => {
+      const amount = Number(t.amount);
+      return amount < 0 ? sum + Math.abs(amount) : sum;
+    }, 0);
+    const trailing4WeeksInflow = trailing4WeeksTransactions.reduce((sum, t) => {
+      const amount = Number(t.amount);
+      return amount >= 0 ? sum + Math.abs(amount) : sum;
+    }, 0);
+    const trailing4WeeksNet = trailing4WeeksInflow - trailing4WeeksOutflow;
 
     return { 
       weekly, 
@@ -192,8 +210,11 @@ export default function Analytics() {
       totalInflow: parseFloat(totalInflow.toFixed(2)),
       netFlow: parseFloat(netFlow.toFixed(2)),
       transactionCount: filteredTransactions.length,
+      trailing4WeeksInflow: parseFloat(trailing4WeeksInflow.toFixed(2)),
+      trailing4WeeksOutflow: parseFloat(trailing4WeeksOutflow.toFixed(2)),
+      trailing4WeeksNet: parseFloat(trailing4WeeksNet.toFixed(2)),
     };
-  }, [filteredTransactions, categories]);
+  }, [filteredTransactions, categories, transactions]);
 
   const handleReset = () => {
     setStartDate("");
@@ -307,6 +328,29 @@ export default function Analytics() {
         <div className="grid gap-6 mb-8">
           <Card className="p-6">
             <div className="mb-6">
+              <h3 className="text-lg font-semibold text-foreground mb-2">Trailing 4 Weeks Report</h3>
+              <p className="text-sm text-muted-foreground">Inflows and outflows for the past 4 weeks (always current)</p>
+            </div>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="p-4 bg-secondary/30 rounded-lg">
+                <p className="text-sm text-muted-foreground">Total Inflow</p>
+                <p className="text-2xl font-bold text-foreground mt-1">${weeklyData.trailing4WeeksInflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+              </div>
+              <div className="p-4 bg-secondary/30 rounded-lg">
+                <p className="text-sm text-muted-foreground">Total Outflow</p>
+                <p className="text-2xl font-bold text-destructive mt-1">${weeklyData.trailing4WeeksOutflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+              </div>
+              <div className="p-4 bg-secondary/30 rounded-lg">
+                <p className="text-sm text-muted-foreground">Net Flow</p>
+                <p className={`text-2xl font-bold mt-1 ${weeklyData.trailing4WeeksNet >= 0 ? "text-foreground" : "text-destructive"}`}>
+                  ${weeklyData.trailing4WeeksNet.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </p>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="p-6">
+            <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Period Summary</h3>
               <p className="text-sm text-muted-foreground">
                 {startDate && endDate 
@@ -315,7 +359,7 @@ export default function Analytics() {
                     ? `Inflows and outflows from ${startDate}` 
                     : endDate 
                       ? `Inflows and outflows until ${endDate}`
-                      : "Inflows and outflows for all time"}
+                      : "Inflows and outflows for all time (use filters above to change)"}
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-4">
