@@ -70,9 +70,10 @@ export default function Analytics() {
     if (!transactions) return [];
     
     return transactions.filter((t) => {
-      const tDate = new Date(t.date);
-      if (startDate && tDate < new Date(startDate)) return false;
-      if (endDate && tDate > new Date(endDate)) return false;
+      // Compare dates as strings (YYYY-MM-DD) to avoid timezone issues
+      const tDateStr = format(new Date(t.date), "yyyy-MM-dd");
+      if (startDate && tDateStr < startDate) return false;
+      if (endDate && tDateStr > endDate) return false;
       // Exclude transactions categorized as "internal"
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName === "internal") return false;
