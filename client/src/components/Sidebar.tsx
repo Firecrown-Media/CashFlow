@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, LogOut, LogIn, Shield, Building2 } from "lucide-react";
+import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, LogOut, LogIn, Shield, Building2, TrendingUp } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -11,6 +11,7 @@ export function Sidebar() {
   const links = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
     { href: "/analytics", label: "Analytics", icon: BarChart3 },
+    { href: "/forecast", label: "Cash Forecast", icon: TrendingUp },
     { href: "/categories", label: "Categories", icon: Tags },
     { href: "/rules", label: "Rules engine", icon: GitBranch },
     { href: "/subsidiaries", label: "Subsidiaries", icon: Building2 },
