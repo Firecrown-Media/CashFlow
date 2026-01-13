@@ -566,6 +566,80 @@ export async function registerRoutes(
     res.json({ allowed: isAllowed, reason: isAllowed ? "allowed" : "not_in_list" });
   });
 
+  // Cash Forecast routes
+  app.get("/api/forecasts", async (req, res) => {
+    const forecasts = await storage.getCashForecasts();
+    res.json(forecasts);
+  });
+
+  app.get("/api/forecasts/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const forecast = await storage.getCashForecastById(id);
+    if (!forecast) {
+      return res.status(404).json({ message: "Forecast not found" });
+    }
+    res.json(forecast);
+  });
+
+  app.post("/api/forecasts", async (req, res) => {
+    try {
+      const forecast = await storage.createCashForecast(req.body);
+      res.status(201).json(forecast);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to create forecast" });
+    }
+  });
+
+  app.patch("/api/forecasts/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const forecast = await storage.updateCashForecast(id, req.body);
+    if (!forecast) {
+      return res.status(404).json({ message: "Forecast not found" });
+    }
+    res.json(forecast);
+  });
+
+  app.delete("/api/forecasts/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    await storage.deleteCashForecast(id);
+    res.json({ message: "Forecast deleted" });
+  });
+
+  // Forecast Adjustments
+  app.get("/api/forecasts/:forecastId/adjustments", async (req, res) => {
+    const forecastId = parseInt(req.params.forecastId);
+    const adjustments = await storage.getCashForecastAdjustments(forecastId);
+    res.json(adjustments);
+  });
+
+  app.post("/api/forecasts/:forecastId/adjustments", async (req, res) => {
+    try {
+      const forecastId = parseInt(req.params.forecastId);
+      const adjustment = await storage.createCashForecastAdjustment({
+        ...req.body,
+        forecastId,
+      });
+      res.status(201).json(adjustment);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to create adjustment" });
+    }
+  });
+
+  app.patch("/api/forecasts/adjustments/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const adjustment = await storage.updateCashForecastAdjustment(id, req.body);
+    if (!adjustment) {
+      return res.status(404).json({ message: "Adjustment not found" });
+    }
+    res.json(adjustment);
+  });
+
+  app.delete("/api/forecasts/adjustments/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    await storage.deleteCashForecastAdjustment(id);
+    res.json({ message: "Adjustment deleted" });
+  });
+
   // Seed Data
   await seedDatabase();
 
