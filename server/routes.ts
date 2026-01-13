@@ -495,8 +495,18 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/allowed-users/:id", async (req, res) => {
+  app.delete("/api/allowed-users/:id", async (req: any, res) => {
     const id = parseInt(req.params.id);
+    
+    // Prevent users from deleting themselves
+    const currentUserEmail = req.user?.claims?.email?.toLowerCase();
+    const users = await storage.getAllowedUsers();
+    const userToDelete = users.find(u => u.id === id);
+    
+    if (userToDelete && userToDelete.email.toLowerCase() === currentUserEmail) {
+      return res.status(400).json({ message: "You cannot remove yourself from the allowed users list" });
+    }
+    
     await storage.removeAllowedUser(id);
     res.json({ message: "User removed" });
   });
