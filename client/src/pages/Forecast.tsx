@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -45,21 +45,24 @@ export default function Forecast() {
   const selectedForecast = forecasts.find(f => f.id === selectedForecastId);
 
   const { data: adjustments = [] } = useQuery<CashForecastAdjustment[]>({
-    queryKey: ["/api/forecasts", selectedForecastId, "adjustments"],
+    queryKey: [`/api/forecasts/${selectedForecastId}/adjustments`],
     enabled: !!selectedForecastId,
-    queryFn: async () => {
-      if (!selectedForecastId) return [];
-      const res = await fetch(`/api/forecasts/${selectedForecastId}/adjustments`);
-      return res.json();
-    },
   });
+
+  useEffect(() => {
+    if (forecasts.length > 0 && selectedForecastId === null) {
+      setSelectedForecastId(forecasts[0].id);
+    }
+  }, [forecasts, selectedForecastId]);
 
   const createForecastMutation = useMutation({
     mutationFn: async (data: { name: string; openingBalance: string; horizonWeeks: number; lookbackWeeks: number; startDate: string }) => {
-      return apiRequest("POST", "/api/forecasts", data);
+      const res = await apiRequest("POST", "/api/forecasts", data);
+      return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (newForecast: CashForecast) => {
       queryClient.invalidateQueries({ queryKey: ["/api/forecasts"] });
+      setSelectedForecastId(newForecast.id);
       setShowNewForecast(false);
       setNewForecastName("");
       setNewOpeningBalance("");
@@ -86,7 +89,7 @@ export default function Forecast() {
       return apiRequest("POST", `/api/forecasts/${selectedForecastId}/adjustments`, data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/forecasts", selectedForecastId, "adjustments"] });
+      queryClient.invalidateQueries({ queryKey: [`/api/forecasts/${selectedForecastId}/adjustments`] });
       setShowNewAdjustment(false);
       setAdjLabel("");
       setAdjAmount("");
@@ -102,7 +105,7 @@ export default function Forecast() {
       return apiRequest("DELETE", `/api/forecasts/adjustments/${id}`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/forecasts", selectedForecastId, "adjustments"] });
+      queryClient.invalidateQueries({ queryKey: [`/api/forecasts/${selectedForecastId}/adjustments`] });
       toast({ title: "Adjustment deleted" });
     },
   });
