@@ -70,12 +70,15 @@ async function setupAdmin(data: { email: string; password: string; firstName?: s
 
 export function useAuth() {
   const queryClient = useQueryClient();
-  const { data: user, isLoading } = useQuery<AuthUser | null>({
+  const { data: user, isLoading, isFetching, status } = useQuery<AuthUser | null>({
     queryKey: ["/api/auth/user"],
     queryFn: fetchUser,
     retry: false,
     staleTime: 1000 * 60 * 5, // 5 minutes
   });
+
+  // Consider loading if we haven't completed the first fetch yet
+  const isAuthLoading = isLoading || (status === "pending" && isFetching);
 
   const loginMutation = useMutation({
     mutationFn: login,
@@ -94,7 +97,7 @@ export function useAuth() {
 
   return {
     user,
-    isLoading,
+    isLoading: isAuthLoading,
     isAuthenticated: !!user,
     isAdmin: user?.role === "admin",
     login: loginMutation.mutateAsync,
