@@ -91,3 +91,63 @@ export const allowedUsers = pgTable("allowed_users", {
 export const insertAllowedUserSchema = createInsertSchema(allowedUsers).omit({ id: true, createdAt: true });
 export type AllowedUser = typeof allowedUsers.$inferSelect;
 export type InsertAllowedUser = z.infer<typeof insertAllowedUserSchema>;
+
+// Cash Forecast tables
+export const cashForecasts = pgTable("cash_forecasts", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  openingBalance: numeric("opening_balance").notNull().default("0"),
+  startDate: timestamp("start_date").notNull(),
+  horizonWeeks: integer("horizon_weeks").notNull().default(12),
+  lookbackWeeks: integer("lookback_weeks").notNull().default(12),
+  subsidiaryId: integer("subsidiary_id").references(() => subsidiaries.id),
+  isPrimary: boolean("is_primary").default(false),
+});
+
+export const cashForecastAdjustments = pgTable("cash_forecast_adjustments", {
+  id: serial("id").primaryKey(),
+  forecastId: integer("forecast_id").references(() => cashForecasts.id).notNull(),
+  label: text("label").notNull(),
+  effectiveDate: timestamp("effective_date").notNull(),
+  amount: numeric("amount").notNull(),
+  recurrence: text("recurrence").default("once"), // once, weekly, monthly
+  recurrenceCount: integer("recurrence_count").default(1),
+  categoryId: integer("category_id").references(() => categories.id),
+  isActive: boolean("is_active").default(true),
+});
+
+// Cash Forecast Relations
+export const cashForecastsRelations = relations(cashForecasts, ({ one, many }) => ({
+  subsidiary: one(subsidiaries, {
+    fields: [cashForecasts.subsidiaryId],
+    references: [subsidiaries.id],
+  }),
+  adjustments: many(cashForecastAdjustments),
+}));
+
+export const cashForecastAdjustmentsRelations = relations(cashForecastAdjustments, ({ one }) => ({
+  forecast: one(cashForecasts, {
+    fields: [cashForecastAdjustments.forecastId],
+    references: [cashForecasts.id],
+  }),
+  category: one(categories, {
+    fields: [cashForecastAdjustments.categoryId],
+    references: [categories.id],
+  }),
+}));
+
+// Cash Forecast Schemas
+export const insertCashForecastSchema = createInsertSchema(cashForecasts).omit({ id: true }).extend({
+  openingBalance: z.string().or(z.number()).transform(val => val.toString()),
+  startDate: z.string().or(z.date()).transform(val => new Date(val)),
+});
+export const insertCashForecastAdjustmentSchema = createInsertSchema(cashForecastAdjustments).omit({ id: true }).extend({
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+  effectiveDate: z.string().or(z.date()).transform(val => new Date(val)),
+});
+
+// Cash Forecast Types
+export type CashForecast = typeof cashForecasts.$inferSelect;
+export type InsertCashForecast = z.infer<typeof insertCashForecastSchema>;
+export type CashForecastAdjustment = typeof cashForecastAdjustments.$inferSelect;
+export type InsertCashForecastAdjustment = z.infer<typeof insertCashForecastAdjustmentSchema>;

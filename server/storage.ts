@@ -5,6 +5,8 @@ import {
   rules,
   allowedUsers,
   subsidiaries,
+  cashForecasts,
+  cashForecastAdjustments,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -14,7 +16,11 @@ import {
   type AllowedUser,
   type InsertAllowedUser,
   type Subsidiary,
-  type InsertSubsidiary
+  type InsertSubsidiary,
+  type CashForecast,
+  type InsertCashForecast,
+  type CashForecastAdjustment,
+  type InsertCashForecastAdjustment
 } from "@shared/schema";
 import { eq, isNull, inArray } from "drizzle-orm";
 
@@ -49,6 +55,19 @@ export interface IStorage {
   
   // Helper for auto-coding
   getUncategorizedTransactions(): Promise<Transaction[]>;
+  
+  // Cash Forecasts
+  getCashForecasts(): Promise<CashForecast[]>;
+  getCashForecastById(id: number): Promise<CashForecast | undefined>;
+  createCashForecast(forecast: InsertCashForecast): Promise<CashForecast>;
+  updateCashForecast(id: number, forecast: Partial<InsertCashForecast>): Promise<CashForecast | undefined>;
+  deleteCashForecast(id: number): Promise<boolean>;
+  
+  // Cash Forecast Adjustments
+  getCashForecastAdjustments(forecastId: number): Promise<CashForecastAdjustment[]>;
+  createCashForecastAdjustment(adjustment: InsertCashForecastAdjustment): Promise<CashForecastAdjustment>;
+  updateCashForecastAdjustment(id: number, adjustment: Partial<InsertCashForecastAdjustment>): Promise<CashForecastAdjustment | undefined>;
+  deleteCashForecastAdjustment(id: number): Promise<boolean>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -182,6 +201,60 @@ export class DatabaseStorage implements IStorage {
   async isUserAllowed(email: string): Promise<boolean> {
     const [user] = await db.select().from(allowedUsers).where(eq(allowedUsers.email, email.toLowerCase()));
     return !!user;
+  }
+
+  // Cash Forecast methods
+  async getCashForecasts(): Promise<CashForecast[]> {
+    return await db.select().from(cashForecasts).orderBy(cashForecasts.name);
+  }
+
+  async getCashForecastById(id: number): Promise<CashForecast | undefined> {
+    const [forecast] = await db.select().from(cashForecasts).where(eq(cashForecasts.id, id));
+    return forecast;
+  }
+
+  async createCashForecast(forecast: InsertCashForecast): Promise<CashForecast> {
+    const [created] = await db.insert(cashForecasts).values(forecast).returning();
+    return created;
+  }
+
+  async updateCashForecast(id: number, forecast: Partial<InsertCashForecast>): Promise<CashForecast | undefined> {
+    const [updated] = await db
+      .update(cashForecasts)
+      .set(forecast)
+      .where(eq(cashForecasts.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteCashForecast(id: number): Promise<boolean> {
+    await db.delete(cashForecastAdjustments).where(eq(cashForecastAdjustments.forecastId, id));
+    await db.delete(cashForecasts).where(eq(cashForecasts.id, id));
+    return true;
+  }
+
+  // Cash Forecast Adjustment methods
+  async getCashForecastAdjustments(forecastId: number): Promise<CashForecastAdjustment[]> {
+    return await db.select().from(cashForecastAdjustments).where(eq(cashForecastAdjustments.forecastId, forecastId));
+  }
+
+  async createCashForecastAdjustment(adjustment: InsertCashForecastAdjustment): Promise<CashForecastAdjustment> {
+    const [created] = await db.insert(cashForecastAdjustments).values(adjustment).returning();
+    return created;
+  }
+
+  async updateCashForecastAdjustment(id: number, adjustment: Partial<InsertCashForecastAdjustment>): Promise<CashForecastAdjustment | undefined> {
+    const [updated] = await db
+      .update(cashForecastAdjustments)
+      .set(adjustment)
+      .where(eq(cashForecastAdjustments.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteCashForecastAdjustment(id: number): Promise<boolean> {
+    await db.delete(cashForecastAdjustments).where(eq(cashForecastAdjustments.id, id));
+    return true;
   }
 }
 
