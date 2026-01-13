@@ -8,15 +8,16 @@ import Dashboard from "@/pages/Dashboard";
 import Categories from "@/pages/Categories";
 import Rules from "@/pages/Rules";
 import Analytics from "@/pages/Analytics";
-import AllowedUsers from "@/pages/AllowedUsers";
+import Users from "@/pages/Users";
 import Subsidiaries from "@/pages/Subsidiaries";
 import Forecast from "@/pages/Forecast";
-import AccessDenied from "@/pages/AccessDenied";
+import Login from "@/pages/Login";
 import { useAuth } from "@/hooks/use-auth";
-import { useCheckAccess } from "@/hooks/use-allowed-users";
 import { Loader2 } from "lucide-react";
 
 function Router() {
+  const { isAdmin } = useAuth();
+  
   return (
     <Switch>
       <Route path="/" component={Dashboard} />
@@ -25,7 +26,7 @@ function Router() {
       <Route path="/categories" component={Categories} />
       <Route path="/rules" component={Rules} />
       <Route path="/subsidiaries" component={Subsidiaries} />
-      <Route path="/allowed-users" component={AllowedUsers} />
+      {isAdmin && <Route path="/users" component={Users} />}
       <Route component={NotFound} />
     </Switch>
   );
@@ -33,10 +34,8 @@ function Router() {
 
 function AppContent() {
   const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { data: accessCheck, isLoading: accessLoading } = useCheckAccess();
 
-  // Show loading while checking auth and access
-  if (authLoading || (isAuthenticated && accessLoading)) {
+  if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
@@ -44,9 +43,8 @@ function AppContent() {
     );
   }
 
-  // If authenticated but not allowed, show access denied
-  if (isAuthenticated && accessCheck && !accessCheck.allowed) {
-    return <AccessDenied />;
+  if (!isAuthenticated) {
+    return <Login />;
   }
 
   return <Router />;

@@ -3,26 +3,26 @@ import {
   transactions,
   categories,
   rules,
-  allowedUsers,
   subsidiaries,
   cashForecasts,
   cashForecastAdjustments,
+  users,
   type Transaction,
   type InsertTransaction,
   type Category,
   type InsertCategory,
   type Rule,
   type InsertRule,
-  type AllowedUser,
-  type InsertAllowedUser,
   type Subsidiary,
   type InsertSubsidiary,
   type CashForecast,
   type InsertCashForecast,
   type CashForecastAdjustment,
-  type InsertCashForecastAdjustment
+  type InsertCashForecastAdjustment,
+  type User
 } from "@shared/schema";
 import { eq, isNull, inArray } from "drizzle-orm";
+import bcrypt from "bcrypt";
 
 export interface IStorage {
   getTransactions(): Promise<Transaction[]>;
@@ -40,11 +40,15 @@ export interface IStorage {
   getRules(): Promise<Rule[]>;
   createRule(rule: InsertRule): Promise<Rule>;
   
-  // Allowed users
-  getAllowedUsers(): Promise<AllowedUser[]>;
-  addAllowedUser(email: string): Promise<AllowedUser>;
-  removeAllowedUser(id: number): Promise<boolean>;
-  isUserAllowed(email: string): Promise<boolean>;
+  // Users
+  getUsers(): Promise<User[]>;
+  getUserById(id: string): Promise<User | undefined>;
+  getUserByEmail(email: string): Promise<User | undefined>;
+  createUser(email: string, password: string, role: "admin" | "limited", firstName?: string, lastName?: string): Promise<User>;
+  updateUser(id: string, updates: { email?: string; firstName?: string; lastName?: string; role?: "admin" | "limited" }): Promise<User | undefined>;
+  updateUserPassword(id: string, newPassword: string): Promise<boolean>;
+  deleteUser(id: string): Promise<boolean>;
+  verifyPassword(email: string, password: string): Promise<User | null>;
   
   // Subsidiaries
   getSubsidiaries(): Promise<Subsidiary[]>;
@@ -184,23 +188,61 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async getAllowedUsers(): Promise<AllowedUser[]> {
-    return await db.select().from(allowedUsers).orderBy(allowedUsers.email);
+  // User methods
+  async getUsers(): Promise<User[]> {
+    return await db.select().from(users).orderBy(users.email);
   }
 
-  async addAllowedUser(email: string): Promise<AllowedUser> {
-    const [user] = await db.insert(allowedUsers).values({ email: email.toLowerCase() }).returning();
+  async getUserById(id: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
     return user;
   }
 
-  async removeAllowedUser(id: number): Promise<boolean> {
-    await db.delete(allowedUsers).where(eq(allowedUsers.id, id));
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.email, email.toLowerCase()));
+    return user;
+  }
+
+  async createUser(email: string, password: string, role: "admin" | "limited", firstName?: string, lastName?: string): Promise<User> {
+    const passwordHash = await bcrypt.hash(password, 12);
+    const [user] = await db.insert(users).values({
+      email: email.toLowerCase(),
+      passwordHash,
+      role,
+      firstName: firstName || null,
+      lastName: lastName || null,
+    }).returning();
+    return user;
+  }
+
+  async updateUser(id: string, updates: { email?: string; firstName?: string; lastName?: string; role?: "admin" | "limited" }): Promise<User | undefined> {
+    const updateData: any = { updatedAt: new Date() };
+    if (updates.email) updateData.email = updates.email.toLowerCase();
+    if (updates.firstName !== undefined) updateData.firstName = updates.firstName;
+    if (updates.lastName !== undefined) updateData.lastName = updates.lastName;
+    if (updates.role) updateData.role = updates.role;
+    
+    const [updated] = await db.update(users).set(updateData).where(eq(users.id, id)).returning();
+    return updated;
+  }
+
+  async updateUserPassword(id: string, newPassword: string): Promise<boolean> {
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await db.update(users).set({ passwordHash, updatedAt: new Date() }).where(eq(users.id, id));
     return true;
   }
 
-  async isUserAllowed(email: string): Promise<boolean> {
-    const [user] = await db.select().from(allowedUsers).where(eq(allowedUsers.email, email.toLowerCase()));
-    return !!user;
+  async deleteUser(id: string): Promise<boolean> {
+    await db.delete(users).where(eq(users.id, id));
+    return true;
+  }
+
+  async verifyPassword(email: string, password: string): Promise<User | null> {
+    const user = await this.getUserByEmail(email);
+    if (!user || !user.passwordHash) return null;
+    
+    const isValid = await bcrypt.compare(password, user.passwordHash);
+    return isValid ? user : null;
   }
 
   // Cash Forecast methods

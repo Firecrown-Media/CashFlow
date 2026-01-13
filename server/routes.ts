@@ -6,40 +6,36 @@ import { z } from "zod";
 import OpenAI from "openai";
 import multer from "multer";
 import Papa from "papaparse";
-import { setupAuth, registerAuthRoutes } from "./replit_integrations/auth";
+import session from "express-session";
+import connectPgSimple from "connect-pg-simple";
+import { Pool } from "pg";
 import { Resend } from "resend";
 
-// Middleware to check if user is on the allowed list
-async function requireAllowedUser(req: any, res: Response, next: NextFunction) {
-  // Skip check for auth endpoints and access check
-  if (req.path.startsWith("/api/auth") || req.path === "/api/check-access") {
-    return next();
+// Extend express-session types
+declare module "express-session" {
+  interface SessionData {
+    userId?: string;
   }
+}
 
-  // If not authenticated, skip (let auth middleware handle it)
-  if (!req.isAuthenticated || !req.isAuthenticated()) {
-    return next();
+// Middleware to check if user is authenticated
+function requireAuth(req: Request, res: Response, next: NextFunction) {
+  if (!req.session?.userId) {
+    return res.status(401).json({ message: "Not authenticated" });
   }
+  next();
+}
 
-  const email = req.user?.claims?.email;
-  if (!email) {
-    return res.status(403).json({ message: "No email found in authentication" });
+// Middleware to check if user is admin
+async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  if (!req.session?.userId) {
+    return res.status(401).json({ message: "Not authenticated" });
   }
-
-  // Check if there are any allowed users at all
-  const allowedUsers = await storage.getAllowedUsers();
   
-  // If no users in list, allow everyone (first-time setup/bootstrap mode)
-  if (allowedUsers.length === 0) {
-    return next();
+  const user = await storage.getUserById(req.session.userId);
+  if (!user || user.role !== "admin") {
+    return res.status(403).json({ message: "Admin access required" });
   }
-
-  // Check if user's email is in the allowed list
-  const isAllowed = await storage.isUserAllowed(email);
-  if (!isAllowed) {
-    return res.status(403).json({ message: "Access denied. Your email is not on the allowed list." });
-  }
-
   next();
 }
 
@@ -47,12 +43,136 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // Set up authentication BEFORE other routes
-  await setupAuth(app);
-  registerAuthRoutes(app);
+  // Set up session handling with PostgreSQL store
+  const PgSession = connectPgSimple(session);
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+  });
 
-  // Apply access restriction middleware to all /api routes except auth
-  app.use("/api", requireAllowedUser);
+  app.use(
+    session({
+      store: new PgSession({
+        pool,
+        tableName: "sessions",
+        createTableIfMissing: true,
+      }),
+      secret: (() => {
+        if (!process.env.SESSION_SECRET) {
+          throw new Error("SESSION_SECRET environment variable is required");
+        }
+        return process.env.SESSION_SECRET;
+      })(),
+      resave: false,
+      saveUninitialized: false,
+      cookie: {
+        secure: process.env.NODE_ENV === "production",
+        httpOnly: true,
+        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      },
+    })
+  );
+
+  // Auth routes (no authentication required)
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const { email, password } = req.body;
+      if (!email || !password) {
+        return res.status(400).json({ message: "Email and password are required" });
+      }
+      
+      const user = await storage.verifyPassword(email, password);
+      if (!user) {
+        return res.status(401).json({ message: "Invalid email or password" });
+      }
+      
+      req.session.userId = user.id;
+      res.json({ 
+        id: user.id, 
+        email: user.email, 
+        firstName: user.firstName, 
+        lastName: user.lastName,
+        role: user.role 
+      });
+    } catch (error) {
+      console.error("Login error:", error);
+      res.status(500).json({ message: "Login failed" });
+    }
+  });
+
+  app.post("/api/auth/logout", (req, res) => {
+    req.session.destroy((err) => {
+      if (err) {
+        return res.status(500).json({ message: "Logout failed" });
+      }
+      res.clearCookie("connect.sid");
+      res.json({ message: "Logged out successfully" });
+    });
+  });
+
+  app.get("/api/auth/user", async (req, res) => {
+    if (!req.session?.userId) {
+      return res.status(401).json({ message: "Not authenticated" });
+    }
+    
+    const user = await storage.getUserById(req.session.userId);
+    if (!user) {
+      req.session.destroy(() => {});
+      return res.status(401).json({ message: "User not found" });
+    }
+    
+    res.json({ 
+      id: user.id, 
+      email: user.email, 
+      firstName: user.firstName, 
+      lastName: user.lastName,
+      role: user.role 
+    });
+  });
+
+  // Check if this is the first time setup (no users exist)
+  app.get("/api/auth/setup-required", async (req, res) => {
+    const users = await storage.getUsers();
+    res.json({ setupRequired: users.length === 0 });
+  });
+
+  // Initial admin setup (only works if no users exist)
+  app.post("/api/auth/setup", async (req, res) => {
+    try {
+      const users = await storage.getUsers();
+      if (users.length > 0) {
+        return res.status(400).json({ message: "Setup already completed" });
+      }
+      
+      const { email, password, firstName, lastName } = req.body;
+      if (!email || !password) {
+        return res.status(400).json({ message: "Email and password are required" });
+      }
+      
+      const user = await storage.createUser(email, password, "admin", firstName, lastName);
+      req.session.userId = user.id;
+      res.status(201).json({ 
+        id: user.id, 
+        email: user.email, 
+        firstName: user.firstName, 
+        lastName: user.lastName,
+        role: user.role 
+      });
+    } catch (error: any) {
+      console.error("Setup error:", error);
+      if (error.code === "23505") {
+        return res.status(400).json({ message: "Email already exists" });
+      }
+      res.status(500).json({ message: "Setup failed" });
+    }
+  });
+
+  // Apply authentication middleware to all /api routes except auth
+  app.use("/api", (req, res, next) => {
+    if (req.path.startsWith("/auth")) {
+      return next();
+    }
+    requireAuth(req, res, next);
+  });
 
   // Set up multer for file uploads
   const upload = multer({ storage: multer.memoryStorage() });
@@ -473,107 +593,100 @@ export async function registerRoutes(
     res.status(201).json(item);
   });
 
-  // Allowed Users Management
-  app.get("/api/allowed-users", async (req, res) => {
-    const users = await storage.getAllowedUsers();
-    res.json(users);
+  // User Management (Admin only)
+  app.get("/api/users", requireAdmin, async (req, res) => {
+    const userList = await storage.getUsers();
+    // Don't send password hashes to client
+    const safeUsers = userList.map(u => ({
+      id: u.id,
+      email: u.email,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      role: u.role,
+      createdAt: u.createdAt,
+    }));
+    res.json(safeUsers);
   });
 
-  app.post("/api/allowed-users", async (req, res) => {
+  app.post("/api/users", requireAdmin, async (req, res) => {
     try {
-      const { email } = req.body;
+      const { email, password, role, firstName, lastName } = req.body;
       if (!email || typeof email !== "string") {
         return res.status(400).json({ message: "Email is required" });
       }
-      const user = await storage.addAllowedUser(email);
-      res.status(201).json(user);
+      if (!password || password.length < 6) {
+        return res.status(400).json({ message: "Password must be at least 6 characters" });
+      }
+      const user = await storage.createUser(email, password, role || "limited", firstName, lastName);
+      res.status(201).json({
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        role: user.role,
+        createdAt: user.createdAt,
+      });
     } catch (error: any) {
       if (error.code === "23505") {
         return res.status(400).json({ message: "Email already exists" });
       }
+      console.error("Create user error:", error);
       res.status(500).json({ message: "Failed to add user" });
     }
   });
 
-  app.delete("/api/allowed-users/:id", async (req: any, res) => {
-    const id = parseInt(req.params.id);
-    
-    // Prevent users from deleting themselves
-    const currentUserEmail = req.user?.claims?.email?.toLowerCase();
-    const users = await storage.getAllowedUsers();
-    const userToDelete = users.find(u => u.id === id);
-    
-    if (userToDelete && userToDelete.email.toLowerCase() === currentUserEmail) {
-      return res.status(400).json({ message: "You cannot remove yourself from the allowed users list" });
-    }
-    
-    await storage.removeAllowedUser(id);
-    res.json({ message: "User removed" });
-  });
-
-  app.post("/api/allowed-users/:id/send-invite", async (req, res) => {
+  app.patch("/api/users/:id", requireAdmin, async (req, res) => {
     try {
-      const id = parseInt(req.params.id);
-      const users = await storage.getAllowedUsers();
-      const user = users.find(u => u.id === id);
+      const { id } = req.params;
+      const { email, firstName, lastName, role } = req.body;
       
-      if (!user) {
+      const updated = await storage.updateUser(id, { email, firstName, lastName, role });
+      if (!updated) {
         return res.status(404).json({ message: "User not found" });
       }
-
-      const apiKey = process.env.RESEND_API_KEY;
-      if (!apiKey) {
-        return res.status(500).json({ message: "Email service not configured. Please add RESEND_API_KEY." });
-      }
-
-      const resend = new Resend(apiKey);
-      const appUrl = process.env.REPL_SLUG 
-        ? `https://${process.env.REPL_SLUG}.${process.env.REPL_OWNER}.repl.co`
-        : req.protocol + "://" + req.get("host");
-
-      const { error } = await resend.emails.send({
-        from: "CashTrack <onboarding@resend.dev>",
-        to: user.email,
-        subject: "You've been invited to CashTrack",
-        html: `
-          <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
-            <h1 style="color: #333;">Welcome to CashTrack</h1>
-            <p>You've been granted access to CashTrack, an intelligent banking dashboard for tracking transactions and analyzing your finances.</p>
-            <p>Click the button below to log in:</p>
-            <a href="${appUrl}" style="display: inline-block; padding: 12px 24px; background-color: #0066cc; color: white; text-decoration: none; border-radius: 6px; margin: 16px 0;">
-              Log in to CashTrack
-            </a>
-            <p style="color: #666; font-size: 14px;">If the button doesn't work, copy and paste this link: ${appUrl}</p>
-          </div>
-        `,
+      res.json({
+        id: updated.id,
+        email: updated.email,
+        firstName: updated.firstName,
+        lastName: updated.lastName,
+        role: updated.role,
+        createdAt: updated.createdAt,
       });
-
-      if (error) {
-        console.error("Email send error:", error);
-        return res.status(500).json({ message: "Failed to send email: " + error.message });
-      }
-
-      res.json({ message: "Invite sent successfully" });
     } catch (error: any) {
-      console.error("Email invite error:", error);
-      res.status(500).json({ message: "Failed to send invite email" });
+      if (error.code === "23505") {
+        return res.status(400).json({ message: "Email already exists" });
+      }
+      res.status(500).json({ message: "Failed to update user" });
     }
   });
 
-  app.get("/api/check-access", async (req: any, res) => {
-    if (!req.isAuthenticated() || !req.user?.claims?.email) {
-      return res.json({ allowed: false, reason: "not_authenticated" });
+  app.patch("/api/users/:id/password", requireAdmin, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { password } = req.body;
+      
+      if (!password || password.length < 6) {
+        return res.status(400).json({ message: "Password must be at least 6 characters" });
+      }
+      
+      await storage.updateUserPassword(id, password);
+      res.json({ message: "Password updated successfully" });
+    } catch (error) {
+      console.error("Update password error:", error);
+      res.status(500).json({ message: "Failed to update password" });
     }
-    const email = req.user.claims.email;
-    const isAllowed = await storage.isUserAllowed(email);
+  });
+
+  app.delete("/api/users/:id", requireAdmin, async (req, res) => {
+    const { id } = req.params;
     
-    // If there are no allowed users at all, allow everyone (first-time setup)
-    const allowedUsers = await storage.getAllowedUsers();
-    if (allowedUsers.length === 0) {
-      return res.json({ allowed: true, reason: "no_restrictions" });
+    // Prevent users from deleting themselves
+    if (req.session?.userId === id) {
+      return res.status(400).json({ message: "You cannot delete your own account" });
     }
     
-    res.json({ allowed: isAllowed, reason: isAllowed ? "allowed" : "not_in_list" });
+    await storage.deleteUser(id);
+    res.json({ message: "User removed" });
   });
 
   // Cash Forecast routes

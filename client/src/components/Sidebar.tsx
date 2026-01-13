@@ -1,12 +1,12 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, LogOut, LogIn, Shield, Building2, TrendingUp } from "lucide-react";
+import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, LogOut, Users, Building2, TrendingUp } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
 export function Sidebar() {
   const [location] = useLocation();
-  const { user, isLoading, isAuthenticated } = useAuth();
+  const { user, isLoading, isAuthenticated, isAdmin, logout } = useAuth();
 
   const links = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -15,7 +15,7 @@ export function Sidebar() {
     { href: "/categories", label: "Categories", icon: Tags },
     { href: "/rules", label: "Rules engine", icon: GitBranch },
     { href: "/subsidiaries", label: "Subsidiaries", icon: Building2 },
-    { href: "/allowed-users", label: "Allowed Users", icon: Shield },
+    ...(isAdmin ? [{ href: "/users", label: "User Management", icon: Users }] : []),
   ];
 
   return (
@@ -61,7 +61,6 @@ export function Sidebar() {
           <div className="bg-secondary/50 rounded-xl p-4">
             <div className="flex items-center gap-3">
               <Avatar className="h-8 w-8">
-                <AvatarImage src={user.profileImageUrl || undefined} />
                 <AvatarFallback>
                   {user.firstName?.[0] || user.email?.[0] || "U"}
                 </AvatarFallback>
@@ -79,23 +78,14 @@ export function Sidebar() {
               variant="ghost"
               size="sm"
               className="w-full mt-3 justify-start"
-              onClick={() => window.location.href = "/api/logout"}
+              onClick={() => logout()}
               data-testid="button-logout"
             >
               <LogOut className="w-4 h-4 mr-2" />
               Log out
             </Button>
           </div>
-        ) : (
-          <Button
-            className="w-full"
-            onClick={() => window.location.href = "/api/login"}
-            data-testid="button-login"
-          >
-            <LogIn className="w-4 h-4 mr-2" />
-            Log in
-          </Button>
-        )}
+        ) : null}
       </div>
     </div>
   );
