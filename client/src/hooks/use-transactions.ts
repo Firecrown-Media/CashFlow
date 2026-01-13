@@ -8,8 +8,16 @@ export function useTransactions() {
     queryKey: [api.transactions.list.path],
     queryFn: async () => {
       const res = await fetch(api.transactions.list.path);
-      if (!res.ok) throw new Error("Failed to fetch transactions");
-      return api.transactions.list.responses[200].parse(await res.json());
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Failed to fetch transactions: ${res.status} - ${text}`);
+      }
+      try {
+        const data = await res.json();
+        return api.transactions.list.responses[200].parse(data);
+      } catch (e) {
+        throw new Error(`Failed to parse transactions: ${e instanceof Error ? e.message : String(e)}`);
+      }
     },
   });
 }

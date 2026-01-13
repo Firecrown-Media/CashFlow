@@ -634,9 +634,15 @@ export default function Dashboard() {
 
   if (error) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen gap-4">
+      <div className="flex flex-col items-center justify-center min-h-screen gap-4 p-8">
         <AlertCircle className="w-12 h-12 text-destructive" />
         <h2 className="text-xl font-semibold">Failed to load dashboard</h2>
+        <p className="text-muted-foreground text-center max-w-md">
+          {error instanceof Error ? error.message : "An unexpected error occurred"}
+        </p>
+        <Button onClick={() => window.location.reload()}>
+          Retry
+        </Button>
       </div>
     );
   }
