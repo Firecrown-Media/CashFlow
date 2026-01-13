@@ -583,7 +583,11 @@ export async function registerRoutes(
 
   app.post("/api/forecasts", async (req, res) => {
     try {
-      const forecast = await storage.createCashForecast(req.body);
+      const data = {
+        ...req.body,
+        startDate: req.body.startDate ? new Date(req.body.startDate) : new Date(),
+      };
+      const forecast = await storage.createCashForecast(data);
       res.status(201).json(forecast);
     } catch (error: any) {
       res.status(400).json({ message: error.message || "Failed to create forecast" });
@@ -618,6 +622,7 @@ export async function registerRoutes(
       const adjustment = await storage.createCashForecastAdjustment({
         ...req.body,
         forecastId,
+        effectiveDate: req.body.effectiveDate ? new Date(req.body.effectiveDate) : new Date(),
       });
       res.status(201).json(adjustment);
     } catch (error: any) {
