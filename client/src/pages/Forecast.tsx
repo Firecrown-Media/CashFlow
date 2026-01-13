@@ -85,11 +85,11 @@ export default function Forecast() {
   });
 
   const createAdjustmentMutation = useMutation({
-    mutationFn: async (data: { label: string; amount: string; effectiveDate: string; recurrence: string; recurrenceCount: number }) => {
-      return apiRequest("POST", `/api/forecasts/${selectedForecastId}/adjustments`, data);
+    mutationFn: async (data: { forecastId: number; label: string; amount: string; effectiveDate: string; recurrence: string; recurrenceCount: number }) => {
+      return apiRequest("POST", `/api/forecasts/${data.forecastId}/adjustments`, data);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [`/api/forecasts/${selectedForecastId}/adjustments`] });
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: [`/api/forecasts/${variables.forecastId}/adjustments`] });
       setShowNewAdjustment(false);
       setAdjLabel("");
       setAdjAmount("");
@@ -246,7 +246,9 @@ export default function Forecast() {
   };
 
   const handleCreateAdjustment = () => {
+    if (!selectedForecastId) return;
     createAdjustmentMutation.mutate({
+      forecastId: selectedForecastId,
       label: adjLabel,
       amount: adjAmount,
       effectiveDate: adjDate,
@@ -552,7 +554,7 @@ export default function Forecast() {
                           <Button 
                             className="w-full" 
                             onClick={handleCreateAdjustment}
-                            disabled={!adjLabel || !adjAmount || createAdjustmentMutation.isPending}
+                            disabled={!adjLabel || !adjAmount || !selectedForecastId || createAdjustmentMutation.isPending}
                             data-testid="button-save-adjustment"
                           >
                             {createAdjustmentMutation.isPending ? "Saving..." : "Add Adjustment"}
