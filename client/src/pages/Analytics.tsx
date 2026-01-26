@@ -74,9 +74,9 @@ export default function Analytics() {
       const tDateStr = format(new Date(t.date), "yyyy-MM-dd");
       if (startDate && tDateStr < startDate) return false;
       if (endDate && tDateStr > endDate) return false;
-      // Exclude transactions categorized as "internal"
+      // Exclude transactions categorized as "internal" or "owners loan"
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
-      if (categoryName === "internal") return false;
+      if (categoryName === "internal" || categoryName === "owners loan") return false;
       // Filter by subsidiary
       if (subsidiaryFilter !== "all") {
         if (subsidiaryFilter === "none") {
