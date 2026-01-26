@@ -125,6 +125,9 @@ export default function Analytics() {
         count: w.count,
       }));
 
+    // Categories to exclude from analytics
+    const excludedCategories = ["internal", "owners loan"];
+    
     // Category breakdown (only outflows - exclude positive/inflow amounts)
     const categoryMap = new Map<string, number>();
     filteredTransactions.forEach((t) => {
@@ -132,6 +135,8 @@ export default function Analytics() {
       // Only include outflows: amount is negative
       if (amount < 0) {
         const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
+        // Skip excluded categories
+        if (excludedCategories.includes(category.toLowerCase())) return;
         categoryMap.set(category, (categoryMap.get(category) || 0) + Math.abs(amount));
       }
     });
@@ -150,6 +155,8 @@ export default function Analytics() {
       // Only include inflows: amount is positive
       if (amount >= 0) {
         const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
+        // Skip excluded categories
+        if (excludedCategories.includes(category.toLowerCase())) return;
         incomeCategoryMap.set(category, (incomeCategoryMap.get(category) || 0) + Math.abs(amount));
       }
     });
