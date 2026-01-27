@@ -25,19 +25,32 @@ async function fetchUser(): Promise<AuthUser | null> {
 }
 
 async function login(credentials: { email: string; password: string }): Promise<AuthUser> {
-  const response = await fetch("/api/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(credentials),
-  });
+  console.log("[AUTH] Login attempt starting for:", credentials.email);
+  console.log("[AUTH] Request URL:", window.location.origin + "/api/auth/login");
+  
+  try {
+    const response = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(credentials),
+    });
 
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || "Login failed");
+    console.log("[AUTH] Response status:", response.status);
+    
+    if (!response.ok) {
+      const error = await response.json();
+      console.log("[AUTH] Login failed:", error);
+      throw new Error(error.message || "Login failed");
+    }
+
+    const user = await response.json();
+    console.log("[AUTH] Login success:", user);
+    return user;
+  } catch (err) {
+    console.error("[AUTH] Login error:", err);
+    throw err;
   }
-
-  return response.json();
 }
 
 async function logout(): Promise<void> {
