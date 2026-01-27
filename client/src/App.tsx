@@ -33,9 +33,12 @@ function Router() {
 }
 
 function AppContent() {
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { isAuthenticated, isLoading: authLoading, user } = useAuth();
+
+  console.log("[APP] Auth state:", { isAuthenticated, authLoading, user });
 
   if (authLoading) {
+    console.log("[APP] Still loading auth...");
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
@@ -44,9 +47,11 @@ function AppContent() {
   }
 
   if (!isAuthenticated) {
+    console.log("[APP] Not authenticated, showing login");
     return <Login />;
   }
 
+  console.log("[APP] Authenticated, showing router");
   return <Router />;
 }
 
