@@ -74,13 +74,16 @@ export async function registerRoutes(
 
   // Auth routes (no authentication required)
   app.post("/api/auth/login", async (req, res) => {
+    console.log("Login attempt received:", { email: req.body?.email, hasPassword: !!req.body?.password });
     try {
       const { email, password } = req.body;
       if (!email || !password) {
+        console.log("Login failed: missing credentials");
         return res.status(400).json({ message: "Email and password are required" });
       }
       
       const user = await storage.verifyPassword(email, password);
+      console.log("Login verification result:", { email, found: !!user });
       if (!user) {
         return res.status(401).json({ message: "Invalid email or password" });
       }
