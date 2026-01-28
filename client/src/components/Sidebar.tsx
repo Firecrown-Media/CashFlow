@@ -1,12 +1,12 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, LogOut, Users, Building2, TrendingUp } from "lucide-react";
+import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, LogOut, Building2, TrendingUp } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
 export function Sidebar() {
   const [location] = useLocation();
-  const { user, isLoading, isAuthenticated, isAdmin, logout } = useAuth();
+  const { user, isLoading, isAuthenticated, logout } = useAuth();
 
   const links = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -15,7 +15,6 @@ export function Sidebar() {
     { href: "/categories", label: "Categories", icon: Tags },
     { href: "/rules", label: "Rules engine", icon: GitBranch },
     { href: "/subsidiaries", label: "Subsidiaries", icon: Building2 },
-    ...(isAdmin ? [{ href: "/users", label: "User Management", icon: Users }] : []),
   ];
 
   return (

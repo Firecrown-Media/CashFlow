@@ -8,7 +8,6 @@ import Dashboard from "@/pages/Dashboard";
 import Categories from "@/pages/Categories";
 import Rules from "@/pages/Rules";
 import Analytics from "@/pages/Analytics";
-import Users from "@/pages/Users";
 import Subsidiaries from "@/pages/Subsidiaries";
 import Forecast from "@/pages/Forecast";
 import Login from "@/pages/Login";
@@ -16,8 +15,6 @@ import { useAuth } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
 
 function Router() {
-  const { isAdmin } = useAuth();
-  
   return (
     <Switch>
       <Route path="/" component={Dashboard} />
@@ -26,7 +23,6 @@ function Router() {
       <Route path="/categories" component={Categories} />
       <Route path="/rules" component={Rules} />
       <Route path="/subsidiaries" component={Subsidiaries} />
-      {isAdmin && <Route path="/users" component={Users} />}
       <Route component={NotFound} />
     </Switch>
   );
