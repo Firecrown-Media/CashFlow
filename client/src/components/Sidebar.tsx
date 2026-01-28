@@ -1,12 +1,8 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, LogOut, Building2, TrendingUp } from "lucide-react";
-import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/components/ui/button";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, Building2, TrendingUp } from "lucide-react";
 
 export function Sidebar() {
   const [location] = useLocation();
-  const { user, isLoading, isAuthenticated, logout } = useAuth();
 
   const links = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -50,42 +46,6 @@ export function Sidebar() {
           );
         })}
       </nav>
-
-      <div className="p-4 border-t border-border">
-        {isLoading ? (
-          <div className="bg-secondary/50 rounded-xl p-4">
-            <p className="text-xs text-muted-foreground">Loading...</p>
-          </div>
-        ) : isAuthenticated && user ? (
-          <div className="bg-secondary/50 rounded-xl p-4">
-            <div className="flex items-center gap-3">
-              <Avatar className="h-8 w-8">
-                <AvatarFallback>
-                  {user.firstName?.[0] || user.email?.[0] || "U"}
-                </AvatarFallback>
-              </Avatar>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-foreground truncate">
-                  {user.firstName || user.email || "User"}
-                </p>
-                {user.email && (
-                  <p className="text-xs text-muted-foreground truncate">{user.email}</p>
-                )}
-              </div>
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full mt-3 justify-start"
-              onClick={() => logout()}
-              data-testid="button-logout"
-            >
-              <LogOut className="w-4 h-4 mr-2" />
-              Log out
-            </Button>
-          </div>
-        ) : null}
-      </div>
     </div>
   );
 }

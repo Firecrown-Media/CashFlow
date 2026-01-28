@@ -18,26 +18,6 @@ declare module "express-session" {
   }
 }
 
-// Middleware to check if user is authenticated
-function requireAuth(req: Request, res: Response, next: NextFunction) {
-  if (!req.session?.userId) {
-    return res.status(401).json({ message: "Not authenticated" });
-  }
-  next();
-}
-
-// Middleware to check if user is admin
-async function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  if (!req.session?.userId) {
-    return res.status(401).json({ message: "Not authenticated" });
-  }
-  
-  const user = await storage.getUserById(req.session.userId);
-  if (!user || user.role !== "admin") {
-    return res.status(403).json({ message: "Admin access required" });
-  }
-  next();
-}
 
 export async function registerRoutes(
   httpServer: Server,
@@ -169,13 +149,6 @@ export async function registerRoutes(
     }
   });
 
-  // Apply authentication middleware to all /api routes except auth
-  app.use("/api", (req, res, next) => {
-    if (req.path.startsWith("/auth")) {
-      return next();
-    }
-    requireAuth(req, res, next);
-  });
 
   // Set up multer for file uploads
   const upload = multer({ storage: multer.memoryStorage() });
@@ -594,102 +567,6 @@ export async function registerRoutes(
   app.post(api.rules.create.path, async (req, res) => {
     const item = await storage.createRule(req.body);
     res.status(201).json(item);
-  });
-
-  // User Management (Admin only)
-  app.get("/api/users", requireAdmin, async (req, res) => {
-    const userList = await storage.getUsers();
-    // Don't send password hashes to client
-    const safeUsers = userList.map(u => ({
-      id: u.id,
-      email: u.email,
-      firstName: u.firstName,
-      lastName: u.lastName,
-      role: u.role,
-      createdAt: u.createdAt,
-    }));
-    res.json(safeUsers);
-  });
-
-  app.post("/api/users", requireAdmin, async (req, res) => {
-    try {
-      const { email, password, role, firstName, lastName } = req.body;
-      if (!email || typeof email !== "string") {
-        return res.status(400).json({ message: "Email is required" });
-      }
-      if (!password || password.length < 6) {
-        return res.status(400).json({ message: "Password must be at least 6 characters" });
-      }
-      const user = await storage.createUser(email, password, role || "limited", firstName, lastName);
-      res.status(201).json({
-        id: user.id,
-        email: user.email,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        role: user.role,
-        createdAt: user.createdAt,
-      });
-    } catch (error: any) {
-      if (error.code === "23505") {
-        return res.status(400).json({ message: "Email already exists" });
-      }
-      console.error("Create user error:", error);
-      res.status(500).json({ message: "Failed to add user" });
-    }
-  });
-
-  app.patch("/api/users/:id", requireAdmin, async (req, res) => {
-    try {
-      const { id } = req.params;
-      const { email, firstName, lastName, role } = req.body;
-      
-      const updated = await storage.updateUser(id, { email, firstName, lastName, role });
-      if (!updated) {
-        return res.status(404).json({ message: "User not found" });
-      }
-      res.json({
-        id: updated.id,
-        email: updated.email,
-        firstName: updated.firstName,
-        lastName: updated.lastName,
-        role: updated.role,
-        createdAt: updated.createdAt,
-      });
-    } catch (error: any) {
-      if (error.code === "23505") {
-        return res.status(400).json({ message: "Email already exists" });
-      }
-      res.status(500).json({ message: "Failed to update user" });
-    }
-  });
-
-  app.patch("/api/users/:id/password", requireAdmin, async (req, res) => {
-    try {
-      const { id } = req.params;
-      const { password } = req.body;
-      
-      if (!password || password.length < 6) {
-        return res.status(400).json({ message: "Password must be at least 6 characters" });
-      }
-      
-      await storage.updateUserPassword(id, password);
-      res.json({ message: "Password updated successfully" });
-    } catch (error) {
-      console.error("Update password error:", error);
-      res.status(500).json({ message: "Failed to update password" });
-    }
-  });
-
-  app.delete("/api/users/:id", requireAdmin, async (req, res) => {
-    const { id } = req.params;
-    
-    // Prevent users from deleting themselves
-    if (req.session?.userId === id) {
-      return res.status(400).json({ message: "You cannot delete your own account" });
-    }
-    
-    await storage.deleteUser(id);
-    res.json({ message: "User removed" });
   });
 
   // Cash Forecast routes

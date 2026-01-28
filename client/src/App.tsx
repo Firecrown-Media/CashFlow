@@ -10,9 +10,6 @@ import Rules from "@/pages/Rules";
 import Analytics from "@/pages/Analytics";
 import Subsidiaries from "@/pages/Subsidiaries";
 import Forecast from "@/pages/Forecast";
-import Login from "@/pages/Login";
-import { useAuth } from "@/hooks/use-auth";
-import { Loader2 } from "lucide-react";
 
 function Router() {
   return (
@@ -28,34 +25,11 @@ function Router() {
   );
 }
 
-function AppContent() {
-  const { isAuthenticated, isLoading: authLoading, user } = useAuth();
-
-  console.log("[APP] Auth state:", { isAuthenticated, authLoading, user });
-
-  if (authLoading) {
-    console.log("[APP] Still loading auth...");
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
-    console.log("[APP] Not authenticated, showing login");
-    return <Login />;
-  }
-
-  console.log("[APP] Authenticated, showing router");
-  return <Router />;
-}
-
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <AppContent />
+        <Router />
         <Toaster />
       </TooltipProvider>
     </QueryClientProvider>

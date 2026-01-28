@@ -63,8 +63,7 @@ Located in `server/replit_integrations/`:
 - **PostgreSQL**: Primary data store, connection via `DATABASE_URL` environment variable
 
 ### Authentication
-- **Replit Auth**: OAuth 2.0 / OpenID Connect via `ISSUER_URL` (defaults to Replit's OIDC endpoint)
-- **Session Secret**: `SESSION_SECRET` environment variable required
+- **No authentication required** - The application is open access without login
 
 ### AI Services
 - **OpenAI API**: Used for AI-assisted categorization and image generation
