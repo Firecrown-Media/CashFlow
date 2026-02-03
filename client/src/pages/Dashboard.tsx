@@ -190,7 +190,7 @@ export default function Dashboard() {
   const [batchCategoryId, setBatchCategoryId] = useState<string>("");
   const [batchSubsidiaryId, setBatchSubsidiaryId] = useState<string>("");
   const [isApplyingSuggestions, setIsApplyingSuggestions] = useState(false);
-  const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "status">("date");
+  const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "subsidiary" | "status">("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
   const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "last-30" | "last-90">("all");
@@ -352,6 +352,10 @@ export default function Dashboard() {
         case "category":
           aVal = a.categoryId || 0;
           bVal = b.categoryId || 0;
+          break;
+        case "subsidiary":
+          aVal = a.subsidiaryId || 0;
+          bVal = b.subsidiaryId || 0;
           break;
         case "status":
           aVal = a.status;
@@ -596,7 +600,7 @@ export default function Dashboard() {
     }
   };
 
-  const handleSort = (field: "date" | "description" | "amount" | "category" | "status") => {
+  const handleSort = (field: "date" | "description" | "amount" | "category" | "subsidiary" | "status") => {
     if (sortField === field) {
       setSortDirection(sortDirection === "asc" ? "desc" : "asc");
     } else {
@@ -931,7 +935,18 @@ export default function Dashboard() {
                     )}
                   </div>
                 </TableHead>
-                <TableHead className="w-[200px]">Subsidiary</TableHead>
+                <TableHead 
+                  className="w-[200px] cursor-pointer hover:bg-muted/50"
+                  onClick={() => handleSort("subsidiary")}
+                  data-testid="header-subsidiary"
+                >
+                  <div className="flex items-center gap-2">
+                    Subsidiary
+                    {sortField === "subsidiary" && (
+                      sortDirection === "asc" ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />
+                    )}
+                  </div>
+                </TableHead>
                 <TableHead className="w-[200px]">Suggested</TableHead>
                 <TableHead 
                   className="w-[120px] cursor-pointer hover:bg-muted/50"
