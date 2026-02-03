@@ -1,16 +1,19 @@
 import { useState, useMemo } from "react";
 import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, isAfter, startOfMonth, endOfMonth } from "date-fns";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, AlertCircle } from "lucide-react";
+import { Loader2, AlertCircle, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { Subsidiary } from "@shared/schema";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import type { Subsidiary, Transaction } from "@shared/schema";
 
 export default function Analytics() {
   const { data: transactions, isLoading, error } = useTransactions();
@@ -20,6 +23,11 @@ export default function Analytics() {
   const [endDate, setEndDate] = useState<string>("");
   const [datePreset, setDatePreset] = useState<string>("all");
   const [subsidiaryFilter, setSubsidiaryFilter] = useState<string>("all");
+  
+  // Drill-down state for viewing transactions behind chart segments
+  const [drilldownOpen, setDrilldownOpen] = useState(false);
+  const [drilldownTitle, setDrilldownTitle] = useState("");
+  const [drilldownTransactions, setDrilldownTransactions] = useState<Transaction[]>([]);
 
   const applyDatePreset = (preset: string) => {
     setDatePreset(preset);
@@ -93,14 +101,14 @@ export default function Analytics() {
     if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], incomeBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0 };
 
     // Group by week - separating inflows and outflows
-    const weekMap = new Map<string, { inflow: number; outflow: number; count: number; date: Date }>();
+    const weekMap = new Map<string, { inflow: number; outflow: number; count: number; date: Date; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
 
     filteredTransactions.forEach((t) => {
       const weekStart = startOfWeek(new Date(t.date));
       const weekLabel = format(weekStart, "MMM dd");
       
       if (!weekMap.has(weekLabel)) {
-        weekMap.set(weekLabel, { inflow: 0, outflow: 0, count: 0, date: weekStart });
+        weekMap.set(weekLabel, { inflow: 0, outflow: 0, count: 0, date: weekStart, inflowTxns: [], outflowTxns: [] });
       }
       
       const week = weekMap.get(weekLabel)!;
@@ -110,8 +118,10 @@ export default function Analytics() {
       
       if (isInflow) {
         week.inflow += Math.abs(amount);
+        week.inflowTxns.push(t);
       } else {
         week.outflow += Math.abs(amount);
+        week.outflowTxns.push(t);
       }
       week.count += 1;
     });
@@ -123,13 +133,15 @@ export default function Analytics() {
         inflow: parseFloat(w.inflow.toFixed(2)),
         outflow: parseFloat(w.outflow.toFixed(2)),
         count: w.count,
+        inflowTxns: w.inflowTxns,
+        outflowTxns: w.outflowTxns,
       }));
 
     // Categories to exclude from analytics
     const excludedCategories = ["internal", "owners loan"];
     
     // Category breakdown (only outflows - exclude positive/inflow amounts)
-    const categoryMap = new Map<string, number>();
+    const categoryMap = new Map<string, { value: number; txns: Transaction[] }>();
     filteredTransactions.forEach((t) => {
       const amount = Number(t.amount);
       // Only include outflows: amount is negative
@@ -137,19 +149,25 @@ export default function Analytics() {
         const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
         // Skip excluded categories
         if (excludedCategories.includes(category.toLowerCase())) return;
-        categoryMap.set(category, (categoryMap.get(category) || 0) + Math.abs(amount));
+        if (!categoryMap.has(category)) {
+          categoryMap.set(category, { value: 0, txns: [] });
+        }
+        const entry = categoryMap.get(category)!;
+        entry.value += Math.abs(amount);
+        entry.txns.push(t);
       }
     });
 
     const categoryBreakdown = Array.from(categoryMap.entries())
-      .map(([name, value]) => ({
+      .map(([name, data]) => ({
         name,
-        value: parseFloat(value.toFixed(2)),
+        value: parseFloat(data.value.toFixed(2)),
+        txns: data.txns,
       }))
       .sort((a, b) => b.value - a.value);
 
     // Income category breakdown (only inflows - positive amounts)
-    const incomeCategoryMap = new Map<string, number>();
+    const incomeCategoryMap = new Map<string, { value: number; txns: Transaction[] }>();
     filteredTransactions.forEach((t) => {
       const amount = Number(t.amount);
       // Only include inflows: amount is positive
@@ -157,14 +175,20 @@ export default function Analytics() {
         const category = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
         // Skip excluded categories
         if (excludedCategories.includes(category.toLowerCase())) return;
-        incomeCategoryMap.set(category, (incomeCategoryMap.get(category) || 0) + Math.abs(amount));
+        if (!incomeCategoryMap.has(category)) {
+          incomeCategoryMap.set(category, { value: 0, txns: [] });
+        }
+        const entry = incomeCategoryMap.get(category)!;
+        entry.value += Math.abs(amount);
+        entry.txns.push(t);
       }
     });
 
     const incomeBreakdown = Array.from(incomeCategoryMap.entries())
-      .map(([name, value]) => ({
+      .map(([name, data]) => ({
         name,
-        value: parseFloat(value.toFixed(2)),
+        value: parseFloat(data.value.toFixed(2)),
+        txns: data.txns,
       }))
       .sort((a, b) => b.value - a.value);
 
@@ -172,8 +196,10 @@ export default function Analytics() {
     const allCategories = new Set([...Array.from(categoryMap.keys()), ...Array.from(incomeCategoryMap.keys())]);
     const combinedCategoryBreakdown = Array.from(allCategories).map(name => ({
       name,
-      income: parseFloat((incomeCategoryMap.get(name) || 0).toFixed(2)),
-      spending: parseFloat((categoryMap.get(name) || 0).toFixed(2)),
+      income: parseFloat((incomeCategoryMap.get(name)?.value || 0).toFixed(2)),
+      spending: parseFloat((categoryMap.get(name)?.value || 0).toFixed(2)),
+      incomeTxns: incomeCategoryMap.get(name)?.txns || [],
+      spendingTxns: categoryMap.get(name)?.txns || [],
     }))
     .filter(item => item.income > 5000 || item.spending > 5000)
     .sort((a, b) => (b.income + b.spending) - (a.income + a.spending));
@@ -395,7 +421,7 @@ export default function Analytics() {
           <Card className="p-6">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Inflows & Outflows</h3>
-              <p className="text-sm text-muted-foreground">Income and spending by week</p>
+              <p className="text-sm text-muted-foreground">Income and spending by week (click bars to view transactions)</p>
             </div>
             <ResponsiveContainer width="100%" height={300}>
               <BarChart data={weeklyData.weekly}>
@@ -411,8 +437,32 @@ export default function Analytics() {
                   formatter={(value) => `$${Number(value).toFixed(2)}`}
                 />
                 <Legend />
-                <Bar dataKey="inflow" fill="hsl(var(--muted-foreground))" name="Inflow ($)" />
-                <Bar dataKey="outflow" fill="hsl(var(--destructive))" name="Outflow ($)" />
+                <Bar 
+                  dataKey="inflow" 
+                  fill="hsl(var(--muted-foreground))" 
+                  name="Inflow ($)" 
+                  cursor="pointer"
+                  onClick={(data) => {
+                    if (data && data.inflowTxns) {
+                      setDrilldownTitle(`Inflows - Week of ${data.week}`);
+                      setDrilldownTransactions(data.inflowTxns);
+                      setDrilldownOpen(true);
+                    }
+                  }}
+                />
+                <Bar 
+                  dataKey="outflow" 
+                  fill="hsl(var(--destructive))" 
+                  name="Outflow ($)" 
+                  cursor="pointer"
+                  onClick={(data) => {
+                    if (data && data.outflowTxns) {
+                      setDrilldownTitle(`Outflows - Week of ${data.week}`);
+                      setDrilldownTransactions(data.outflowTxns);
+                      setDrilldownOpen(true);
+                    }
+                  }}
+                />
               </BarChart>
             </ResponsiveContainer>
           </Card>
@@ -420,7 +470,7 @@ export default function Analytics() {
           <Card className="p-6">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Income & Spending by Category</h3>
-              <p className="text-sm text-muted-foreground">Comparison of income and expenses per category</p>
+              <p className="text-sm text-muted-foreground">Comparison of income and expenses per category (click bars to view transactions)</p>
             </div>
             <ResponsiveContainer width="100%" height={400}>
               <BarChart data={weeklyData.combinedCategoryBreakdown} layout="horizontal">
@@ -447,14 +497,87 @@ export default function Analytics() {
                   formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
                 />
                 <Legend />
-                <Bar dataKey="income" fill="hsl(var(--muted-foreground))" name="Income ($)" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="spending" fill="hsl(var(--destructive))" name="Spending ($)" radius={[4, 4, 0, 0]} />
+                <Bar 
+                  dataKey="income" 
+                  fill="hsl(var(--muted-foreground))" 
+                  name="Income ($)" 
+                  radius={[4, 4, 0, 0]} 
+                  cursor="pointer"
+                  onClick={(data) => {
+                    if (data && data.incomeTxns && data.incomeTxns.length > 0) {
+                      setDrilldownTitle(`Income - ${data.name}`);
+                      setDrilldownTransactions(data.incomeTxns);
+                      setDrilldownOpen(true);
+                    }
+                  }}
+                />
+                <Bar 
+                  dataKey="spending" 
+                  fill="hsl(var(--destructive))" 
+                  name="Spending ($)" 
+                  radius={[4, 4, 0, 0]} 
+                  cursor="pointer"
+                  onClick={(data) => {
+                    if (data && data.spendingTxns && data.spendingTxns.length > 0) {
+                      setDrilldownTitle(`Spending - ${data.name}`);
+                      setDrilldownTransactions(data.spendingTxns);
+                      setDrilldownOpen(true);
+                    }
+                  }}
+                />
               </BarChart>
             </ResponsiveContainer>
           </Card>
 
         </div>
       </main>
+
+      {/* Drilldown Dialog for viewing transactions */}
+      <Dialog open={drilldownOpen} onOpenChange={setDrilldownOpen}>
+        <DialogContent className="max-w-4xl max-h-[80vh]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between">
+              <span>{drilldownTitle}</span>
+              <span className="text-sm font-normal text-muted-foreground">
+                {drilldownTransactions.length} transaction{drilldownTransactions.length !== 1 ? 's' : ''} • 
+                Total: ${Math.abs(drilldownTransactions.reduce((sum, t) => sum + Number(t.amount), 0)).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              </span>
+            </DialogTitle>
+          </DialogHeader>
+          <ScrollArea className="h-[60vh]">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-[120px]">Date</TableHead>
+                  <TableHead>Description</TableHead>
+                  <TableHead className="w-[120px] text-right">Amount</TableHead>
+                  <TableHead className="w-[150px]">Category</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {drilldownTransactions
+                  .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                  .map((t) => (
+                    <TableRow key={t.id} data-testid={`drilldown-row-${t.id}`}>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {format(new Date(t.date), "MMM d, yyyy")}
+                      </TableCell>
+                      <TableCell className="font-medium">
+                        {t.description}
+                      </TableCell>
+                      <TableCell className={`font-mono text-right ${Number(t.amount) < 0 ? 'text-destructive' : 'text-foreground'}`}>
+                        ${Math.abs(Number(t.amount)).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+              </TableBody>
+            </Table>
+          </ScrollArea>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
