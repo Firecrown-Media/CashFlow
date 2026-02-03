@@ -327,6 +327,10 @@ export async function registerRoutes(
       const allCategories = await storage.getCategories();
       const categoryMap = new Map(allCategories.map(c => [c.name.toLowerCase(), c.id]));
 
+      // Get all subsidiaries for matching
+      const allSubsidiaries = await storage.getSubsidiaries();
+      const subsidiaryMap = new Map(allSubsidiaries.map(s => [s.name.toLowerCase(), s.id]));
+
       let importedCount = 0;
       const errors: Array<{ row: number; description: string; reason: string }> = [];
 
@@ -334,11 +338,12 @@ export async function registerRoutes(
         const row = (parsed.data as Record<string, string>[])[rowIndex];
         
         try {
-          // Parse CSV columns: date, amount, description, category (optional)
+          // Parse CSV columns: date, amount, description, category (optional), subsidiary (optional)
           const dateStr = row.date || row.Date || "";
           const amountStr = row.amount || row.Amount || "";
           const description = row.description || row.Description || "";
           const categoryStr = row.category || row.Category || "";
+          const subsidiaryStr = row.subsidiary || row.Subsidiary || "";
 
           // Validate fields
           const validationErrors: string[] = [];
@@ -381,11 +386,21 @@ export async function registerRoutes(
             categoryId = categoryMap.get(categoryStr.toLowerCase());
           }
 
+          // Try to match subsidiary if provided
+          let subsidiaryId: number | null = null;
+          if (subsidiaryStr && subsidiaryStr.trim() !== "") {
+            const matchedId = subsidiaryMap.get(subsidiaryStr.toLowerCase());
+            if (matchedId) {
+              subsidiaryId = matchedId;
+            }
+          }
+
           await storage.createTransaction({
             date,
             amount: amountStr,
             description,
             categoryId,
+            subsidiaryId,
             type,
             status: categoryId ? "categorized" : "uncategorized",
           });
