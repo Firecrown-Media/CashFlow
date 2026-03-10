@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { format, addDays } from "date-fns";
+import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
 import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3 } from "lucide-react";
 import { Link } from "wouter";
@@ -21,6 +21,7 @@ export default function Forecast() {
   const [balanceInput, setBalanceInput] = useState("");
   const [editingApId, setEditingApId] = useState<number | null>(null);
   const [overrideDateInput, setOverrideDateInput] = useState("");
+  const [viewMode, setViewMode] = useState<"weekly" | "monthly">("weekly");
   const apFileRef = useRef<HTMLInputElement>(null);
   const arFileRef = useRef<HTMLInputElement>(null);
 
@@ -146,74 +147,76 @@ export default function Forecast() {
     });
   }, [arAgingData, customerHistoryMap]);
 
-  const forecastData = useMemo(() => {
-    const currentBalance = Number(bankBalanceData?.amount) || 0;
+  const forecastEvents = useMemo(() => {
     if (apAgingData.length === 0 && arWithProjectedDates.length === 0) return [];
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const events: Array<{ date: Date; arIn: number; apOut: number; label: string }> = [];
+    const events: Array<{ date: Date; arIn: number; apOut: number }> = [];
 
     arWithProjectedDates.forEach(ar => {
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
-      events.push({
-        date: collDate,
-        arIn: Number(ar.amount),
-        apOut: 0,
-        label: `AR: ${ar.customerName}`,
-      });
+      events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0 });
     });
 
     apAgingData.forEach(ap => {
       const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({
-        date: payDate,
-        arIn: 0,
-        apOut: Number(ap.amount),
-        label: `AP: ${ap.vendorName}`,
-      });
+      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount) });
     });
 
-    events.sort((a, b) => a.date.getTime() - b.date.getTime());
+    return events;
+  }, [apAgingData, arWithProjectedDates]);
 
-    if (events.length === 0) return [];
+  const forecastData = useMemo(() => {
+    const currentBalance = Number(bankBalanceData?.amount) || 0;
+    if (forecastEvents.length === 0) return [];
 
-    const weeklyMap = new Map<string, { weekStart: Date; arIn: number; apOut: number }>();
+    const periodMap = new Map<string, { periodStart: Date; arIn: number; apOut: number }>();
 
-    events.forEach(event => {
-      const d = new Date(event.date);
-      const day = d.getDay();
-      const diff = d.getDate() - day;
-      const weekStart = new Date(d.setDate(diff));
-      weekStart.setHours(0, 0, 0, 0);
-      const weekKey = format(weekStart, "yyyy-MM-dd");
+    forecastEvents.forEach(event => {
+      let periodKey: string;
+      let periodStart: Date;
 
-      if (!weeklyMap.has(weekKey)) {
-        weeklyMap.set(weekKey, { weekStart: new Date(weekStart), arIn: 0, apOut: 0 });
+      if (viewMode === "monthly") {
+        periodStart = startOfMonth(event.date);
+        periodKey = format(periodStart, "yyyy-MM");
+      } else {
+        const d = new Date(event.date);
+        const day = d.getDay();
+        const diff = d.getDate() - day;
+        periodStart = new Date(d.setDate(diff));
+        periodStart.setHours(0, 0, 0, 0);
+        periodKey = format(periodStart, "yyyy-MM-dd");
       }
-      const week = weeklyMap.get(weekKey)!;
-      week.arIn += event.arIn;
-      week.apOut += event.apOut;
+
+      if (!periodMap.has(periodKey)) {
+        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0 });
+      }
+      const period = periodMap.get(periodKey)!;
+      period.arIn += event.arIn;
+      period.apOut += event.apOut;
     });
 
-    const sortedWeeks = Array.from(weeklyMap.entries()).sort((a, b) => a[1].weekStart.getTime() - b[1].weekStart.getTime());
+    const sortedPeriods = Array.from(periodMap.entries()).sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
 
     let runningBalance = currentBalance;
-    return sortedWeeks.map(([, week]) => {
-      const net = week.arIn - week.apOut;
+    return sortedPeriods.map(([, period]) => {
+      const net = period.arIn - period.apOut;
       runningBalance += net;
       return {
-        weekLabel: format(week.weekStart, "MMM dd"),
-        arIn: parseFloat(week.arIn.toFixed(2)),
-        apOut: parseFloat(week.apOut.toFixed(2)),
+        periodLabel: viewMode === "monthly"
+          ? format(period.periodStart, "MMM yyyy")
+          : format(period.periodStart, "MMM dd"),
+        arIn: parseFloat(period.arIn.toFixed(2)),
+        apOut: parseFloat(period.apOut.toFixed(2)),
         net: parseFloat(net.toFixed(2)),
         balance: parseFloat(runningBalance.toFixed(2)),
       };
     });
-  }, [bankBalanceData, apAgingData, arWithProjectedDates]);
+  }, [bankBalanceData, forecastEvents, viewMode]);
 
   const summaryMetrics = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
@@ -356,15 +359,37 @@ export default function Forecast() {
         {/* Cash Forecast Chart */}
         {forecastData.length > 0 && (
           <Card className="p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <BarChart3 className="w-5 h-5 text-muted-foreground" />
-              <h3 className="text-lg font-semibold">Cash Flow Projection</h3>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-5 h-5 text-muted-foreground" />
+                <h3 className="text-lg font-semibold">Cash Flow Projection</h3>
+              </div>
+              <div className="flex items-center border rounded-lg overflow-hidden" data-testid="toggle-view-mode">
+                <Button
+                  variant={viewMode === "weekly" ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => setViewMode("weekly")}
+                  className="rounded-none"
+                  data-testid="button-view-weekly"
+                >
+                  Weekly
+                </Button>
+                <Button
+                  variant={viewMode === "monthly" ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => setViewMode("monthly")}
+                  className="rounded-none"
+                  data-testid="button-view-monthly"
+                >
+                  Monthly
+                </Button>
+              </div>
             </div>
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={forecastData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                  <XAxis dataKey="weekLabel" stroke="hsl(var(--muted-foreground))" />
+                  <XAxis dataKey="periodLabel" stroke="hsl(var(--muted-foreground))" />
                   <YAxis
                     tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`}
                     stroke="hsl(var(--muted-foreground))"
@@ -396,15 +421,15 @@ export default function Forecast() {
           </Card>
         )}
 
-        {/* Weekly Forecast Breakdown Table */}
+        {/* Forecast Breakdown Table */}
         {forecastData.length > 0 && (
           <Card className="p-6">
-            <h3 className="text-lg font-semibold mb-4">Weekly Forecast Breakdown</h3>
+            <h3 className="text-lg font-semibold mb-4">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
             <div className="border rounded-lg overflow-hidden">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Week Of</TableHead>
+                    <TableHead>{viewMode === "monthly" ? "Month" : "Week Of"}</TableHead>
                     <TableHead className="text-right">AR Collections</TableHead>
                     <TableHead className="text-right">AP Payments</TableHead>
                     <TableHead className="text-right">Net</TableHead>
@@ -412,20 +437,20 @@ export default function Forecast() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {forecastData.map((week, i) => (
+                  {forecastData.map((period, i) => (
                     <TableRow key={i} data-testid={`forecast-row-${i}`}>
-                      <TableCell className="font-medium">{week.weekLabel}</TableCell>
+                      <TableCell className="font-medium">{period.periodLabel}</TableCell>
                       <TableCell className="text-right font-mono text-foreground">
-                        ${week.arIn.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        ${period.arIn.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell className="text-right font-mono text-destructive">
-                        ${week.apOut.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        ${period.apOut.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
-                      <TableCell className={`text-right font-mono ${week.net >= 0 ? "text-foreground" : "text-destructive"}`}>
-                        ${week.net.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      <TableCell className={`text-right font-mono ${period.net >= 0 ? "text-foreground" : "text-destructive"}`}>
+                        ${period.net.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
-                      <TableCell className={`text-right font-mono font-semibold ${week.balance >= 0 ? "text-foreground" : "text-destructive"}`}>
-                        ${week.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      <TableCell className={`text-right font-mono font-semibold ${period.balance >= 0 ? "text-foreground" : "text-destructive"}`}>
+                        ${period.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
                     </TableRow>
                   ))}

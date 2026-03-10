@@ -701,6 +701,15 @@ export async function registerRoutes(
         return res.status(400).json({ message: "CSV file is empty or invalid" });
       }
 
+      const existingAp = await storage.getApAging();
+      const overrideMap = new Map<string, Date>();
+      existingAp.forEach(ap => {
+        if (ap.overridePayDate && ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
+          const key = `${ap.vendorName}||${ap.invoiceNumber}`;
+          overrideMap.set(key, new Date(ap.overridePayDate));
+        }
+      });
+
       await storage.clearApAging();
 
       const batchId = `ap_${Date.now()}`;
@@ -753,10 +762,23 @@ export async function registerRoutes(
       }
 
       const created = await storage.createApAgingBatch(items);
+
+      let overridesRestored = 0;
+      for (const entry of created) {
+        if (entry.invoiceNumber === "N/A") continue;
+        const key = `${entry.vendorName}||${entry.invoiceNumber}`;
+        const savedOverride = overrideMap.get(key);
+        if (savedOverride) {
+          await storage.updateApAgingOverrideDate(entry.id, savedOverride);
+          overridesRestored++;
+        }
+      }
+
       res.json({
         message: "AP Aging import complete",
         importedCount: created.length,
         skippedCount: errors.length,
+        overridesRestored,
         errors: errors.length > 0 ? errors : undefined,
       });
     } catch (err) {
