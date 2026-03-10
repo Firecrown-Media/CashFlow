@@ -31,6 +31,11 @@ export default function Forecast() {
   const [selectedApIds, setSelectedApIds] = useState<Set<number>>(new Set());
   const [bulkDateInput, setBulkDateInput] = useState("");
   const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
+  const [drilldownCategory, setDrilldownCategory] = useState<string | null>(null);
+  const [drilldownPeriodIndex, setDrilldownPeriodIndex] = useState<number | null>(null);
+  const [drilldownType, setDrilldownType] = useState<"ap" | "ar">("ap");
+  const [drilldownEditId, setDrilldownEditId] = useState<number | null>(null);
+  const [drilldownDateInput, setDrilldownDateInput] = useState("");
   const [showAddOutflow, setShowAddOutflow] = useState(false);
   const [outflowName, setOutflowName] = useState("");
   const [outflowAmount, setOutflowAmount] = useState("");
@@ -254,18 +259,18 @@ export default function Forecast() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; apCategory?: string; manualCategory?: string }> = [];
+    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; apCategory?: string; manualCategory?: string; apId?: number; arId?: number }> = [];
 
     arWithProjectedDates.forEach(ar => {
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
-      events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0 });
+      events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, arId: ar.id });
     });
 
     apAgingData.forEach(ap => {
       const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, apCategory: ap.category || "Uncategorized" });
+      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
     });
 
     manualOutflowsData.forEach(outflow => {
@@ -303,6 +308,7 @@ export default function Forecast() {
     const periodMap = new Map<string, {
       periodStart: Date; arIn: number; apOut: number; manualOut: number;
       apByCategory: Record<string, number>; manualByCategory: Record<string, number>;
+      apIdsByCategory: Record<string, number[]>; arIds: number[];
     }>();
 
     forecastEvents.forEach(event => {
@@ -322,7 +328,7 @@ export default function Forecast() {
       }
 
       if (!periodMap.has(periodKey)) {
-        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, apByCategory: {}, manualByCategory: {} });
+        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, apByCategory: {}, manualByCategory: {}, apIdsByCategory: {}, arIds: [] });
       }
       const period = periodMap.get(periodKey)!;
       period.arIn += event.arIn;
@@ -330,6 +336,13 @@ export default function Forecast() {
       period.manualOut += event.manualOut;
       if (event.apOut > 0 && event.apCategory) {
         period.apByCategory[event.apCategory] = (period.apByCategory[event.apCategory] || 0) + event.apOut;
+        if (event.apId != null) {
+          if (!period.apIdsByCategory[event.apCategory]) period.apIdsByCategory[event.apCategory] = [];
+          period.apIdsByCategory[event.apCategory].push(event.apId);
+        }
+      }
+      if (event.arIn > 0 && event.arId != null) {
+        period.arIds.push(event.arId);
       }
       if (event.manualOut > 0 && event.manualCategory) {
         period.manualByCategory[event.manualCategory] = (period.manualByCategory[event.manualCategory] || 0) + event.manualOut;
@@ -362,6 +375,8 @@ export default function Forecast() {
         manualOut: parseFloat(period.manualOut.toFixed(2)),
         apByCategory,
         manualByCategory,
+        apIdsByCategory: period.apIdsByCategory,
+        arIds: period.arIds,
         net: parseFloat(net.toFixed(2)),
         endingBalance: parseFloat(runningBalance.toFixed(2)),
       };
@@ -608,7 +623,12 @@ export default function Forecast() {
                   <TableRow className="border-t-2" data-testid="row-ar-collections">
                     <TableCell className="sticky left-0 bg-background z-10 text-foreground font-medium">+ AR Collections</TableCell>
                     {forecastData.map((p, i) => (
-                      <TableCell key={i} className="text-right font-mono text-foreground">
+                      <TableCell
+                        key={i}
+                        className={`text-right font-mono text-foreground ${p.arIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                        onClick={() => { if (p.arIds.length > 0) { setDrilldownType("ar"); setDrilldownCategory(null); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                        data-testid={`cell-ar-${i}`}
+                      >
                         {p.arIn > 0 ? fmt(p.arIn) : "-"}
                       </TableCell>
                     ))}
@@ -616,21 +636,37 @@ export default function Forecast() {
 
                   <TableRow className="border-t-2 bg-muted/20" data-testid="row-ap-total">
                     <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">- AP Aging Total</TableCell>
-                    {forecastData.map((p, i) => (
-                      <TableCell key={i} className="text-right font-mono text-destructive font-medium">
+                    {forecastData.map((p, i) => {
+                      const allApIds = Object.values(p.apIdsByCategory).flat();
+                      return (
+                      <TableCell
+                        key={i}
+                        className={`text-right font-mono text-destructive font-medium ${allApIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                        onClick={() => { if (allApIds.length > 0) { setDrilldownType("ap"); setDrilldownCategory("__all__"); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                        data-testid={`cell-ap-total-${i}`}
+                      >
                         {p.apOut > 0 ? fmt(p.apOut) : "-"}
                       </TableCell>
-                    ))}
+                      );
+                    })}
                   </TableRow>
 
                   {allApCats.map(cat => (
                     <TableRow key={`ap-${cat}`} data-testid={`row-ap-cat-${cat}`}>
                       <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                      {forecastData.map((p, i) => (
-                        <TableCell key={i} className="text-right font-mono text-destructive text-sm">
+                      {forecastData.map((p, i) => {
+                        const ids = p.apIdsByCategory[cat] || [];
+                        return (
+                        <TableCell
+                          key={i}
+                          className={`text-right font-mono text-destructive text-sm ${ids.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                          onClick={() => { if (ids.length > 0) { setDrilldownType("ap"); setDrilldownCategory(cat); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                          data-testid={`cell-ap-cat-${cat}-${i}`}
+                        >
                           {p.apByCategory[cat] ? fmt(p.apByCategory[cat]) : "-"}
                         </TableCell>
-                      ))}
+                        );
+                      })}
                     </TableRow>
                   ))}
 
@@ -673,6 +709,149 @@ export default function Forecast() {
             </ScrollArea>
           </Card>
         )}
+
+        {/* Drilldown Dialog */}
+        <Dialog open={drilldownPeriodIndex !== null} onOpenChange={(open) => { if (!open) { setDrilldownPeriodIndex(null); setDrilldownCategory(null); setDrilldownEditId(null); } }}>
+          <DialogContent className="max-w-3xl max-h-[80vh] overflow-hidden flex flex-col" data-testid="dialog-drilldown">
+            {drilldownPeriodIndex !== null && forecastData[drilldownPeriodIndex] && (() => {
+              const period = forecastData[drilldownPeriodIndex];
+              const periodLabel = period.periodLabel;
+
+              if (drilldownType === "ar") {
+                const arBills = arAgingData.filter(ar => period.arIds.includes(ar.id));
+                return (
+                  <>
+                    <DialogHeader>
+                      <DialogTitle data-testid="text-drilldown-title">AR Collections — {periodLabel}</DialogTitle>
+                    </DialogHeader>
+                    <ScrollArea className="flex-1">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Customer</TableHead>
+                            <TableHead>Invoice #</TableHead>
+                            <TableHead>Due Date</TableHead>
+                            <TableHead className="text-right">Amount</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {arBills.map(ar => (
+                            <TableRow key={ar.id} data-testid={`drilldown-ar-${ar.id}`}>
+                              <TableCell className="font-medium">{ar.customerName}</TableCell>
+                              <TableCell className="text-muted-foreground">{ar.invoiceNumber}</TableCell>
+                              <TableCell className="font-mono text-muted-foreground">{format(new Date(ar.dueDate), "MM/dd/yyyy")}</TableCell>
+                              <TableCell className="text-right font-mono">${Number(ar.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                      <div className="flex justify-end mt-3 px-4 pb-2 text-sm font-semibold">
+                        Total: <span className="ml-1 font-mono">${arBills.reduce((s, ar) => s + Number(ar.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    </ScrollArea>
+                  </>
+                );
+              }
+
+              const apIds = drilldownCategory === "__all__"
+                ? Object.values(period.apIdsByCategory).flat()
+                : (period.apIdsByCategory[drilldownCategory || ""] || []);
+              const apBills = apAgingData.filter(ap => apIds.includes(ap.id));
+              const titleCat = drilldownCategory === "__all__" ? "All AP" : (drilldownCategory || "");
+
+              return (
+                <>
+                  <DialogHeader>
+                    <DialogTitle data-testid="text-drilldown-title">{titleCat} — {periodLabel}</DialogTitle>
+                  </DialogHeader>
+                  <ScrollArea className="flex-1">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Vendor</TableHead>
+                          <TableHead>Invoice #</TableHead>
+                          {drilldownCategory === "__all__" && <TableHead>Category</TableHead>}
+                          <TableHead>Due Date</TableHead>
+                          <TableHead className="text-right">Amount</TableHead>
+                          <TableHead>Scheduled Pay Date</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {apBills.map(ap => (
+                          <TableRow key={ap.id} data-testid={`drilldown-ap-${ap.id}`}>
+                            <TableCell className="font-medium">{ap.vendorName}</TableCell>
+                            <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
+                            {drilldownCategory === "__all__" && <TableCell className="text-sm">{ap.category || "—"}</TableCell>}
+                            <TableCell className="font-mono text-muted-foreground">{format(new Date(ap.dueDate), "MM/dd/yyyy")}</TableCell>
+                            <TableCell className="text-right font-mono text-destructive">${Number(ap.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            <TableCell>
+                              {drilldownEditId === ap.id ? (
+                                <div className="flex items-center gap-1">
+                                  <Input
+                                    type="date"
+                                    value={drilldownDateInput}
+                                    onChange={(e) => setDrilldownDateInput(e.target.value)}
+                                    className="h-8 w-40"
+                                    data-testid={`input-drilldown-date-${ap.id}`}
+                                  />
+                                  <Button
+                                    size="icon"
+                                    className="h-8 w-8"
+                                    onClick={() => {
+                                      overrideDateMutation.mutate({
+                                        id: ap.id,
+                                        overridePayDate: drilldownDateInput || null,
+                                      });
+                                      setDrilldownEditId(null);
+                                    }}
+                                    data-testid={`button-drilldown-save-${ap.id}`}
+                                  >
+                                    <Check className="w-3 h-3" />
+                                  </Button>
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-8 w-8"
+                                    onClick={() => setDrilldownEditId(null)}
+                                    data-testid={`button-drilldown-cancel-${ap.id}`}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </Button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2">
+                                  <span className={`font-mono ${ap.overridePayDate ? "text-primary font-semibold" : "text-muted-foreground"}`}>
+                                    {format(new Date(ap.overridePayDate || ap.dueDate), "MM/dd/yyyy")}
+                                  </span>
+                                  {ap.overridePayDate && <span className="text-xs text-primary">(manual)</span>}
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6"
+                                    onClick={() => {
+                                      setDrilldownEditId(ap.id);
+                                      setDrilldownDateInput(format(new Date(ap.overridePayDate || ap.dueDate), "yyyy-MM-dd"));
+                                    }}
+                                    data-testid={`button-drilldown-edit-${ap.id}`}
+                                  >
+                                    <Edit2 className="w-3 h-3" />
+                                  </Button>
+                                </div>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    <div className="flex justify-end mt-3 px-4 pb-2 text-sm font-semibold text-destructive">
+                      Total: <span className="ml-1 font-mono">${apBills.reduce((s, ap) => s + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  </ScrollArea>
+                </>
+              );
+            })()}
+          </DialogContent>
+        </Dialog>
 
         {/* AP Aging Section */}
         <Card className="p-6">
