@@ -43,7 +43,7 @@ Core tables include:
 - `rules` - Keyword-based auto-categorization rules
 - `allowed_users` - Email whitelist for access control
 - `users` / `sessions` - Authentication state (required for Replit Auth)
-- `ap_aging` - Accounts Payable aging detail with override pay dates for manual scheduling and optional category field; overrides and categories are preserved across CSV re-imports by matching on vendor name + invoice number; forecast breakdown table shows AP totals broken down by category
+- `ap_aging` - Accounts Payable aging detail with override pay dates for manual scheduling and optional category field; overrides and categories are preserved across CSV re-imports by matching on vendor name + invoice number; vendor category memory assigns categories to new invoices from known vendors; supports filtering by vendor name and category; multi-select with bulk scheduled pay date updates; forecast breakdown table shows AP totals broken down by category
 - `ar_aging` - Accounts Receivable aging detail for collection forecasting
 - `manual_outflows` - Manual cash outflows not in AP (Payroll, Credit Cards, etc.); supports one-time, weekly, biweekly, monthly frequencies with optional end date
 - Cash forecast supports weekly and monthly views via toggle

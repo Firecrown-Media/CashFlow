@@ -11,7 +11,8 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow } from "@shared/schema";
@@ -25,6 +26,11 @@ export default function Forecast() {
   const [editingCategoryApId, setEditingCategoryApId] = useState<number | null>(null);
   const [categoryInput, setCategoryInput] = useState("");
   const [viewMode, setViewMode] = useState<"weekly" | "monthly">("weekly");
+  const [apFilterVendor, setApFilterVendor] = useState("");
+  const [apFilterCategory, setApFilterCategory] = useState("");
+  const [selectedApIds, setSelectedApIds] = useState<Set<number>>(new Set());
+  const [bulkDateInput, setBulkDateInput] = useState("");
+  const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
   const [showAddOutflow, setShowAddOutflow] = useState(false);
   const [outflowName, setOutflowName] = useState("");
   const [outflowAmount, setOutflowAmount] = useState("");
@@ -197,6 +203,33 @@ export default function Forecast() {
     });
     return Array.from(cats).sort();
   }, [apAgingData]);
+
+  const filteredApData = useMemo(() => {
+    return apAgingData.filter(ap => {
+      if (apFilterVendor && !ap.vendorName.toLowerCase().includes(apFilterVendor.toLowerCase())) return false;
+      if (apFilterCategory && apFilterCategory !== "__all__") {
+        if (apFilterCategory === "__none__") {
+          if (ap.category) return false;
+        } else {
+          if (ap.category !== apFilterCategory) return false;
+        }
+      }
+      return true;
+    });
+  }, [apAgingData, apFilterVendor, apFilterCategory]);
+
+  const bulkOverrideMutation = useMutation({
+    mutationFn: async ({ ids, overridePayDate }: { ids: number[]; overridePayDate: string | null }) => {
+      await apiRequest("PATCH", "/api/ap-aging/bulk-override-date", { ids, overridePayDate });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      setSelectedApIds(new Set());
+      setShowBulkDatePicker(false);
+      setBulkDateInput("");
+      toast({ title: "Scheduled pay dates updated" });
+    },
+  });
 
   const customerHistoryMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -689,10 +722,106 @@ export default function Forecast() {
               <p className="text-xs mt-1">Expected columns: Vendor Name, Invoice Number, Invoice Date, Due Date, Amount, Category (optional)</p>
             </div>
           ) : (
-            <ScrollArea className="h-[400px]">
+            <>
+              <div className="flex flex-wrap items-center gap-3 mb-3">
+                <div className="relative flex-1 min-w-[200px] max-w-[300px]">
+                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search vendors..."
+                    value={apFilterVendor}
+                    onChange={(e) => setApFilterVendor(e.target.value)}
+                    className="pl-9 h-9"
+                    data-testid="input-filter-vendor"
+                  />
+                </div>
+                <Select value={apFilterCategory || "__all__"} onValueChange={(val) => setApFilterCategory(val === "__all__" ? "" : val)}>
+                  <SelectTrigger className="w-[200px] h-9" data-testid="select-filter-category">
+                    <Filter className="w-4 h-4 mr-2 text-muted-foreground" />
+                    <SelectValue placeholder="All Categories" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">All Categories</SelectItem>
+                    <SelectItem value="__none__">Uncategorized</SelectItem>
+                    {apCategories.map(cat => (
+                      <SelectItem key={cat} value={cat}>{cat}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span className="text-sm text-muted-foreground" data-testid="text-filter-count">
+                  {filteredApData.length} of {apAgingData.length} bills
+                </span>
+                {selectedApIds.size > 0 && (
+                  <div className="flex items-center gap-2 ml-auto">
+                    <span className="text-sm font-medium" data-testid="text-selected-count">{selectedApIds.size} selected</span>
+                    {showBulkDatePicker ? (
+                      <div className="flex items-center gap-1">
+                        <Input
+                          type="date"
+                          value={bulkDateInput}
+                          onChange={(e) => setBulkDateInput(e.target.value)}
+                          className="h-9 w-40"
+                          data-testid="input-bulk-date"
+                        />
+                        <Button
+                          size="sm"
+                          onClick={() => bulkOverrideMutation.mutate({ ids: Array.from(selectedApIds), overridePayDate: bulkDateInput || null })}
+                          disabled={!bulkDateInput || bulkOverrideMutation.isPending}
+                          data-testid="button-apply-bulk-date"
+                        >
+                          <Check className="w-3 h-3 mr-1" />
+                          Apply
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => { setShowBulkDatePicker(false); setBulkDateInput(""); }}
+                          data-testid="button-cancel-bulk-date"
+                        >
+                          <X className="w-3 h-3" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setShowBulkDatePicker(true)}
+                          data-testid="button-set-pay-date"
+                        >
+                          <CalendarDays className="w-4 h-4 mr-1" />
+                          Set Pay Date
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setSelectedApIds(new Set())}
+                          data-testid="button-clear-selection"
+                        >
+                          Clear
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+              <ScrollArea className="h-[400px]">
               <Table>
                 <TableHeader>
                   <TableRow>
+                    <TableHead className="w-[40px]">
+                      <Checkbox
+                        checked={filteredApData.length > 0 && filteredApData.every(ap => selectedApIds.has(ap.id))}
+                        onCheckedChange={(checked) => {
+                          if (checked) {
+                            setSelectedApIds(new Set([...selectedApIds, ...filteredApData.map(ap => ap.id)]));
+                          } else {
+                            const filtered = new Set(filteredApData.map(ap => ap.id));
+                            setSelectedApIds(new Set([...selectedApIds].filter(id => !filtered.has(id))));
+                          }
+                        }}
+                        data-testid="checkbox-select-all"
+                      />
+                    </TableHead>
                     <TableHead>Vendor</TableHead>
                     <TableHead>Invoice #</TableHead>
                     <TableHead>Category</TableHead>
@@ -703,8 +832,19 @@ export default function Forecast() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {apAgingData.map((ap) => (
-                    <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`}>
+                  {filteredApData.map((ap) => (
+                    <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`} className={selectedApIds.has(ap.id) ? "bg-accent/50" : ""}>
+                      <TableCell>
+                        <Checkbox
+                          checked={selectedApIds.has(ap.id)}
+                          onCheckedChange={(checked) => {
+                            const next = new Set(selectedApIds);
+                            if (checked) next.add(ap.id); else next.delete(ap.id);
+                            setSelectedApIds(next);
+                          }}
+                          data-testid={`checkbox-ap-${ap.id}`}
+                        />
+                      </TableCell>
                       <TableCell className="font-medium">{ap.vendorName}</TableCell>
                       <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
                       <TableCell>
@@ -844,12 +984,18 @@ export default function Forecast() {
                 ))}
               </datalist>
             </ScrollArea>
+            </>
           )}
           {apAgingData.length > 0 && (
-            <div className="mt-3 flex justify-end text-sm text-muted-foreground">
-              Total: <span className="font-semibold text-destructive ml-1" data-testid="text-ap-total">
+            <div className="mt-3 flex justify-end gap-4 text-sm text-muted-foreground">
+              {(apFilterVendor || apFilterCategory) && (
+                <span>Filtered: <span className="font-semibold text-destructive" data-testid="text-ap-filtered-total">
+                  ${filteredApData.reduce((sum, ap) => sum + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </span></span>
+              )}
+              <span>Total: <span className="font-semibold text-destructive" data-testid="text-ap-total">
                 ${apAgingData.reduce((sum, ap) => sum + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-              </span>
+              </span></span>
             </div>
           )}
         </Card>

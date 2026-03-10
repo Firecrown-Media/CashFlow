@@ -96,6 +96,7 @@ export interface IStorage {
   getApAging(): Promise<ApAging[]>;
   createApAgingBatch(items: InsertApAging[]): Promise<ApAging[]>;
   updateApAgingOverrideDate(id: number, overridePayDate: Date | null): Promise<ApAging | undefined>;
+  updateApAgingOverrideDateBatch(ids: number[], overridePayDate: Date | null): Promise<number>;
   updateApAgingCategory(id: number, category: string | null): Promise<ApAging | undefined>;
   clearApAging(): Promise<void>;
 
@@ -381,6 +382,15 @@ export class DatabaseStorage implements IStorage {
       .where(eq(apAging.id, id))
       .returning();
     return updated;
+  }
+
+  async updateApAgingOverrideDateBatch(ids: number[], overridePayDate: Date | null): Promise<number> {
+    if (ids.length === 0) return 0;
+    const result = await db
+      .update(apAging)
+      .set({ overridePayDate })
+      .where(inArray(apAging.id, ids));
+    return ids.length;
   }
 
   async updateApAgingCategory(id: number, category: string | null): Promise<ApAging | undefined> {

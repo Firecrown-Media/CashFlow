@@ -835,6 +835,21 @@ export async function registerRoutes(
     }
   });
 
+  app.patch("/api/ap-aging/bulk-override-date", async (req, res) => {
+    try {
+      const { ids, overridePayDate } = req.body;
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return res.status(400).json({ message: "ids array is required" });
+      }
+      const parsedIds = ids.map((id: any) => parseInt(id)).filter((id: number) => !isNaN(id));
+      const date = overridePayDate ? new Date(overridePayDate) : null;
+      const count = await storage.updateApAgingOverrideDateBatch(parsedIds, date);
+      res.json({ message: `Updated ${count} entries`, count });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to bulk update override dates" });
+    }
+  });
+
   app.patch("/api/ap-aging/:id/category", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
