@@ -730,8 +730,8 @@ export async function registerRoutes(
         try {
           const vendorName = row["Vendor Name"] || row["vendor_name"] || row["Vendor"] || row["Name"] || "";
           const invoiceNumber = row["Invoice Number"] || row["invoice_number"] || row["Invoice #"] || row["Invoice"] || row["Num"] || "";
-          const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Date"] || "";
-          const dueDateStr = row["Due Date"] || row["due_date"] || row["Due"] || "";
+          const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Bill Date"] || row["Date"] || "";
+          const dueDateStr = row["Due Date"] || row["due_date"] || row["Bill Due At"] || row["Due"] || "";
           const amountStr = row["Amount"] || row["amount"] || row["Balance"] || row["Open Balance"] || "";
           const category = row["Category"] || row["category"] || row["Type"] || row["type"] || "";
 
@@ -887,10 +887,10 @@ export async function registerRoutes(
         try {
           const customerName = row["Customer Name"] || row["customer_name"] || row["Customer"] || row["Name"] || "";
           const invoiceNumber = row["Invoice Number"] || row["invoice_number"] || row["Invoice #"] || row["Invoice"] || row["Num"] || "";
-          const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Date"] || "";
-          const dueDateStr = row["Due Date"] || row["due_date"] || row["Due"] || "";
+          const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Bill Date"] || row["Date"] || "";
+          const dueDateStr = row["Due Date"] || row["due_date"] || row["Bill Due At"] || row["Due"] || "";
           const amountStr = row["Amount"] || row["amount"] || row["Balance"] || row["Open Balance"] || "";
-          const daysPastDueStr = row["Days Past Due"] || row["days_past_due"] || row["Past Due"] || "";
+          const daysPastDueStr = row["Days Past Due"] || row["days_past_due"] || row["Past Due"] || row["Days Outstanding"] || "";
 
           if (!customerName.trim()) {
             errors.push({ row: i + 2, reason: "Missing customer name" });
