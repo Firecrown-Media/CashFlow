@@ -703,7 +703,11 @@ export async function registerRoutes(
 
       const existingAp = await storage.getApAging();
       const overrideMap = new Map<string, { overridePayDate?: Date; category?: string }>();
+      const vendorCategoryMap = new Map<string, string>();
       existingAp.forEach(ap => {
+        if (ap.category) {
+          vendorCategoryMap.set(ap.vendorName, ap.category);
+        }
         if (ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
           const key = `${ap.vendorName}||${ap.invoiceNumber}`;
           const saved: { overridePayDate?: Date; category?: string } = {};
@@ -772,16 +776,31 @@ export async function registerRoutes(
 
       let overridesRestored = 0;
       for (const entry of created) {
-        if (entry.invoiceNumber === "N/A") continue;
-        const key = `${entry.vendorName}||${entry.invoiceNumber}`;
-        const saved = overrideMap.get(key);
-        if (saved) {
-          if (saved.overridePayDate) {
-            await storage.updateApAgingOverrideDate(entry.id, saved.overridePayDate);
+        let needsUpdate = false;
+        let restoreOverride: Date | null = null;
+        let restoreCategory: string | null = null;
+
+        if (entry.invoiceNumber !== "N/A") {
+          const key = `${entry.vendorName}||${entry.invoiceNumber}`;
+          const saved = overrideMap.get(key);
+          if (saved) {
+            if (saved.overridePayDate) restoreOverride = saved.overridePayDate;
+            if (saved.category && !entry.category) restoreCategory = saved.category;
+            needsUpdate = true;
           }
-          if (saved.category && !entry.category) {
-            await storage.updateApAgingCategory(entry.id, saved.category);
+        }
+
+        if (!entry.category && !restoreCategory) {
+          const vendorCategory = vendorCategoryMap.get(entry.vendorName);
+          if (vendorCategory) {
+            restoreCategory = vendorCategory;
+            needsUpdate = true;
           }
+        }
+
+        if (needsUpdate) {
+          if (restoreOverride) await storage.updateApAgingOverrideDate(entry.id, restoreOverride);
+          if (restoreCategory) await storage.updateApAgingCategory(entry.id, restoreCategory);
           overridesRestored++;
         }
       }
