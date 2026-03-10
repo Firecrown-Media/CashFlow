@@ -21,6 +21,8 @@ export default function Forecast() {
   const [balanceInput, setBalanceInput] = useState("");
   const [editingApId, setEditingApId] = useState<number | null>(null);
   const [overrideDateInput, setOverrideDateInput] = useState("");
+  const [editingCategoryApId, setEditingCategoryApId] = useState<number | null>(null);
+  const [categoryInput, setCategoryInput] = useState("");
   const [viewMode, setViewMode] = useState<"weekly" | "monthly">("weekly");
   const apFileRef = useRef<HTMLInputElement>(null);
   const arFileRef = useRef<HTMLInputElement>(null);
@@ -130,6 +132,30 @@ export default function Forecast() {
     },
   });
 
+  const categoryMutation = useMutation({
+    mutationFn: async ({ id, category }: { id: number; category: string | null }) => {
+      const res = await apiRequest("PATCH", `/api/ap-aging/${id}/category`, { category });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      setEditingCategoryApId(null);
+      setCategoryInput("");
+      toast({ title: "Category updated" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update category", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const apCategories = useMemo(() => {
+    const cats = new Set<string>();
+    apAgingData.forEach(ap => {
+      if (ap.category) cats.add(ap.category);
+    });
+    return Array.from(cats).sort();
+  }, [apAgingData]);
+
   const customerHistoryMap = useMemo(() => {
     const map = new Map<string, number>();
     customerHistory.forEach(ch => {
@@ -153,7 +179,7 @@ export default function Forecast() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const events: Array<{ date: Date; arIn: number; apOut: number }> = [];
+    const events: Array<{ date: Date; arIn: number; apOut: number; apCategory?: string }> = [];
 
     arWithProjectedDates.forEach(ar => {
       const collDate = new Date(ar.projectedCollectionDate);
@@ -164,7 +190,7 @@ export default function Forecast() {
     apAgingData.forEach(ap => {
       const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount) });
+      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), apCategory: ap.category || "Uncategorized" });
     });
 
     return events;
@@ -174,7 +200,7 @@ export default function Forecast() {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
     if (forecastEvents.length === 0) return [];
 
-    const periodMap = new Map<string, { periodStart: Date; arIn: number; apOut: number }>();
+    const periodMap = new Map<string, { periodStart: Date; arIn: number; apOut: number; apByCategory: Record<string, number> }>();
 
     forecastEvents.forEach(event => {
       let periodKey: string;
@@ -193,11 +219,14 @@ export default function Forecast() {
       }
 
       if (!periodMap.has(periodKey)) {
-        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0 });
+        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0, apByCategory: {} });
       }
       const period = periodMap.get(periodKey)!;
       period.arIn += event.arIn;
       period.apOut += event.apOut;
+      if (event.apOut > 0 && event.apCategory) {
+        period.apByCategory[event.apCategory] = (period.apByCategory[event.apCategory] || 0) + event.apOut;
+      }
     });
 
     const sortedPeriods = Array.from(periodMap.entries()).sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
@@ -206,12 +235,17 @@ export default function Forecast() {
     return sortedPeriods.map(([, period]) => {
       const net = period.arIn - period.apOut;
       runningBalance += net;
+      const apByCategory: Record<string, number> = {};
+      for (const [cat, amt] of Object.entries(period.apByCategory)) {
+        apByCategory[cat] = parseFloat(amt.toFixed(2));
+      }
       return {
         periodLabel: viewMode === "monthly"
           ? format(period.periodStart, "MMM yyyy")
           : format(period.periodStart, "MMM dd"),
         arIn: parseFloat(period.arIn.toFixed(2)),
         apOut: parseFloat(period.apOut.toFixed(2)),
+        apByCategory,
         net: parseFloat(net.toFixed(2)),
         balance: parseFloat(runningBalance.toFixed(2)),
       };
@@ -426,12 +460,20 @@ export default function Forecast() {
           <Card className="p-6">
             <h3 className="text-lg font-semibold mb-4">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
             <div className="border rounded-lg overflow-hidden">
+              {(() => {
+                const allCategories = Array.from(
+                  new Set(forecastData.flatMap(p => Object.keys(p.apByCategory)))
+                ).sort((a, b) => a === "Uncategorized" ? 1 : b === "Uncategorized" ? -1 : a.localeCompare(b));
+                return (
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>{viewMode === "monthly" ? "Month" : "Week Of"}</TableHead>
                     <TableHead className="text-right">AR Collections</TableHead>
-                    <TableHead className="text-right">AP Payments</TableHead>
+                    <TableHead className="text-right">AP Total</TableHead>
+                    {allCategories.map(cat => (
+                      <TableHead key={cat} className="text-right text-xs">AP: {cat}</TableHead>
+                    ))}
                     <TableHead className="text-right">Net</TableHead>
                     <TableHead className="text-right">Running Balance</TableHead>
                   </TableRow>
@@ -446,6 +488,13 @@ export default function Forecast() {
                       <TableCell className="text-right font-mono text-destructive">
                         ${period.apOut.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
+                      {allCategories.map(cat => (
+                        <TableCell key={cat} className="text-right font-mono text-destructive text-sm">
+                          {period.apByCategory[cat]
+                            ? `$${period.apByCategory[cat].toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                            : "-"}
+                        </TableCell>
+                      ))}
                       <TableCell className={`text-right font-mono ${period.net >= 0 ? "text-foreground" : "text-destructive"}`}>
                         ${period.net.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
@@ -456,6 +505,8 @@ export default function Forecast() {
                   ))}
                 </TableBody>
               </Table>
+                );
+              })()}
             </div>
           </Card>
         )}
@@ -505,7 +556,7 @@ export default function Forecast() {
             <div className="text-center py-8 text-muted-foreground">
               <FileSpreadsheet className="w-10 h-10 mx-auto mb-2 opacity-50" />
               <p>No AP aging data. Import a CSV to get started.</p>
-              <p className="text-xs mt-1">Expected columns: Vendor Name, Invoice Number, Invoice Date, Due Date, Amount</p>
+              <p className="text-xs mt-1">Expected columns: Vendor Name, Invoice Number, Invoice Date, Due Date, Amount, Category (optional)</p>
             </div>
           ) : (
             <ScrollArea className="h-[400px]">
@@ -514,6 +565,7 @@ export default function Forecast() {
                   <TableRow>
                     <TableHead>Vendor</TableHead>
                     <TableHead>Invoice #</TableHead>
+                    <TableHead>Category</TableHead>
                     <TableHead>Invoice Date</TableHead>
                     <TableHead>Due Date</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
@@ -525,6 +577,61 @@ export default function Forecast() {
                     <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`}>
                       <TableCell className="font-medium">{ap.vendorName}</TableCell>
                       <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
+                      <TableCell>
+                        {editingCategoryApId === ap.id ? (
+                          <div className="flex items-center gap-1">
+                            <Input
+                              type="text"
+                              list="ap-categories"
+                              value={categoryInput}
+                              onChange={(e) => setCategoryInput(e.target.value)}
+                              className="h-8 w-32"
+                              placeholder="Category"
+                              data-testid={`input-category-${ap.id}`}
+                              autoFocus
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") categoryMutation.mutate({ id: ap.id, category: categoryInput || null });
+                                if (e.key === "Escape") setEditingCategoryApId(null);
+                              }}
+                            />
+                            <Button
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => categoryMutation.mutate({ id: ap.id, category: categoryInput || null })}
+                              data-testid={`button-save-category-${ap.id}`}
+                            >
+                              <Check className="w-3 h-3" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8"
+                              onClick={() => setEditingCategoryApId(null)}
+                              data-testid={`button-cancel-category-${ap.id}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <span className={ap.category ? "text-foreground" : "text-muted-foreground text-xs italic"}>
+                              {ap.category || "—"}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-6 w-6"
+                              onClick={() => {
+                                setEditingCategoryApId(ap.id);
+                                setCategoryInput(ap.category || "");
+                              }}
+                              data-testid={`button-edit-category-${ap.id}`}
+                            >
+                              <Edit2 className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell className="font-mono text-muted-foreground">
                         {format(new Date(ap.invoiceDate), "MM/dd/yyyy")}
                       </TableCell>
@@ -601,6 +708,11 @@ export default function Forecast() {
                   ))}
                 </TableBody>
               </Table>
+              <datalist id="ap-categories">
+                {apCategories.map(cat => (
+                  <option key={cat} value={cat} />
+                ))}
+              </datalist>
             </ScrollArea>
           )}
           {apAgingData.length > 0 && (

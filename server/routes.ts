@@ -702,11 +702,16 @@ export async function registerRoutes(
       }
 
       const existingAp = await storage.getApAging();
-      const overrideMap = new Map<string, Date>();
+      const overrideMap = new Map<string, { overridePayDate?: Date; category?: string }>();
       existingAp.forEach(ap => {
-        if (ap.overridePayDate && ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
+        if (ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
           const key = `${ap.vendorName}||${ap.invoiceNumber}`;
-          overrideMap.set(key, new Date(ap.overridePayDate));
+          const saved: { overridePayDate?: Date; category?: string } = {};
+          if (ap.overridePayDate) saved.overridePayDate = new Date(ap.overridePayDate);
+          if (ap.category) saved.category = ap.category;
+          if (saved.overridePayDate || saved.category) {
+            overrideMap.set(key, saved);
+          }
         }
       });
 
@@ -724,6 +729,7 @@ export async function registerRoutes(
           const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Date"] || "";
           const dueDateStr = row["Due Date"] || row["due_date"] || row["Due"] || "";
           const amountStr = row["Amount"] || row["amount"] || row["Balance"] || row["Open Balance"] || "";
+          const category = row["Category"] || row["category"] || row["Type"] || row["type"] || "";
 
           if (!vendorName.trim()) {
             errors.push({ row: i + 2, reason: "Missing vendor name" });
@@ -753,6 +759,7 @@ export async function registerRoutes(
             invoiceDate,
             dueDate,
             amount: String(Math.abs(amount)),
+            category: category.trim() || null,
             status: "pending",
             importBatchId: batchId,
           });
@@ -767,9 +774,14 @@ export async function registerRoutes(
       for (const entry of created) {
         if (entry.invoiceNumber === "N/A") continue;
         const key = `${entry.vendorName}||${entry.invoiceNumber}`;
-        const savedOverride = overrideMap.get(key);
-        if (savedOverride) {
-          await storage.updateApAgingOverrideDate(entry.id, savedOverride);
+        const saved = overrideMap.get(key);
+        if (saved) {
+          if (saved.overridePayDate) {
+            await storage.updateApAgingOverrideDate(entry.id, saved.overridePayDate);
+          }
+          if (saved.category && !entry.category) {
+            await storage.updateApAgingCategory(entry.id, saved.category);
+          }
           overridesRestored++;
         }
       }
@@ -801,6 +813,23 @@ export async function registerRoutes(
       res.json(updated);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to update override date" });
+    }
+  });
+
+  app.patch("/api/ap-aging/:id/category", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { category } = req.body;
+      const updated = await storage.updateApAgingCategory(
+        id,
+        category || null
+      );
+      if (!updated) {
+        return res.status(404).json({ message: "AP aging entry not found" });
+      }
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update category" });
     }
   });
 

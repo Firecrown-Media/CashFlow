@@ -43,7 +43,7 @@ Core tables include:
 - `rules` - Keyword-based auto-categorization rules
 - `allowed_users` - Email whitelist for access control
 - `users` / `sessions` - Authentication state (required for Replit Auth)
-- `ap_aging` - Accounts Payable aging detail with override pay dates for manual scheduling; overrides are preserved across CSV re-imports by matching on vendor name + invoice number
+- `ap_aging` - Accounts Payable aging detail with override pay dates for manual scheduling and optional category field; overrides and categories are preserved across CSV re-imports by matching on vendor name + invoice number; forecast breakdown table shows AP totals broken down by category
 - `ar_aging` - Accounts Receivable aging detail for collection forecasting
 - Cash forecast supports weekly and monthly views via toggle
 - `bank_balance` - Current bank balance (single row, updated in place)

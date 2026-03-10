@@ -160,6 +160,7 @@ export const apAging = pgTable("ap_aging", {
   invoiceDate: timestamp("invoice_date").notNull(),
   dueDate: timestamp("due_date").notNull(),
   amount: numeric("amount").notNull(),
+  category: text("category"),
   overridePayDate: timestamp("override_pay_date"),
   status: text("status").notNull().default("pending"),
   importBatchId: text("import_batch_id"),
