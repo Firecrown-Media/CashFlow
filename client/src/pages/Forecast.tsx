@@ -11,9 +11,10 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3 } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
-import type { ApAging, ArAging, BankBalance, ArCustomerHistory } from "@shared/schema";
+import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow } from "@shared/schema";
 
 export default function Forecast() {
   const { toast } = useToast();
@@ -24,6 +25,12 @@ export default function Forecast() {
   const [editingCategoryApId, setEditingCategoryApId] = useState<number | null>(null);
   const [categoryInput, setCategoryInput] = useState("");
   const [viewMode, setViewMode] = useState<"weekly" | "monthly">("weekly");
+  const [showAddOutflow, setShowAddOutflow] = useState(false);
+  const [outflowName, setOutflowName] = useState("");
+  const [outflowAmount, setOutflowAmount] = useState("");
+  const [outflowFrequency, setOutflowFrequency] = useState("once");
+  const [outflowStartDate, setOutflowStartDate] = useState("");
+  const [outflowEndDate, setOutflowEndDate] = useState("");
   const apFileRef = useRef<HTMLInputElement>(null);
   const arFileRef = useRef<HTMLInputElement>(null);
 
@@ -41,6 +48,10 @@ export default function Forecast() {
 
   const { data: customerHistory = [] } = useQuery<ArCustomerHistory[]>({
     queryKey: ["/api/ar-customer-history"],
+  });
+
+  const { data: manualOutflowsData = [] } = useQuery<ManualOutflow[]>({
+    queryKey: ["/api/manual-outflows"],
   });
 
   const updateBalanceMutation = useMutation({
@@ -148,6 +159,37 @@ export default function Forecast() {
     },
   });
 
+  const addOutflowMutation = useMutation({
+    mutationFn: async (data: { name: string; amount: string; frequency: string; startDate: string; endDate?: string }) => {
+      const res = await apiRequest("POST", "/api/manual-outflows", data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/manual-outflows"] });
+      setShowAddOutflow(false);
+      setOutflowName("");
+      setOutflowAmount("");
+      setOutflowFrequency("once");
+      setOutflowStartDate("");
+      setOutflowEndDate("");
+      toast({ title: "Manual outflow added" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to add outflow", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteOutflowMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("DELETE", `/api/manual-outflows/${id}`);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/manual-outflows"] });
+      toast({ title: "Manual outflow removed" });
+    },
+  });
+
   const apCategories = useMemo(() => {
     const cats = new Set<string>();
     apAgingData.forEach(ap => {
@@ -174,33 +216,61 @@ export default function Forecast() {
   }, [arAgingData, customerHistoryMap]);
 
   const forecastEvents = useMemo(() => {
-    if (apAgingData.length === 0 && arWithProjectedDates.length === 0) return [];
+    if (apAgingData.length === 0 && arWithProjectedDates.length === 0 && manualOutflowsData.length === 0) return [];
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const events: Array<{ date: Date; arIn: number; apOut: number; apCategory?: string }> = [];
+    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; apCategory?: string; manualCategory?: string }> = [];
 
     arWithProjectedDates.forEach(ar => {
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
-      events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0 });
+      events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0 });
     });
 
     apAgingData.forEach(ap => {
       const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), apCategory: ap.category || "Uncategorized" });
+      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, apCategory: ap.category || "Uncategorized" });
+    });
+
+    manualOutflowsData.forEach(outflow => {
+      const amount = Number(outflow.amount);
+      const start = new Date(outflow.startDate);
+      if (start < today) start.setTime(today.getTime());
+
+      if (outflow.frequency === "once") {
+        events.push({ date: start, arIn: 0, apOut: 0, manualOut: amount, manualCategory: outflow.name });
+      } else if (["weekly", "biweekly", "monthly"].includes(outflow.frequency)) {
+        const end = outflow.endDate ? new Date(outflow.endDate) : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
+        let current = new Date(start);
+        let safetyCounter = 0;
+        while (current <= end && safetyCounter < 200) {
+          events.push({ date: new Date(current), arIn: 0, apOut: 0, manualOut: amount, manualCategory: outflow.name });
+          if (outflow.frequency === "weekly") {
+            current.setDate(current.getDate() + 7);
+          } else if (outflow.frequency === "biweekly") {
+            current.setDate(current.getDate() + 14);
+          } else if (outflow.frequency === "monthly") {
+            current.setMonth(current.getMonth() + 1);
+          }
+          safetyCounter++;
+        }
+      }
     });
 
     return events;
-  }, [apAgingData, arWithProjectedDates]);
+  }, [apAgingData, arWithProjectedDates, manualOutflowsData]);
 
   const forecastData = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
     if (forecastEvents.length === 0) return [];
 
-    const periodMap = new Map<string, { periodStart: Date; arIn: number; apOut: number; apByCategory: Record<string, number> }>();
+    const periodMap = new Map<string, {
+      periodStart: Date; arIn: number; apOut: number; manualOut: number;
+      apByCategory: Record<string, number>; manualByCategory: Record<string, number>;
+    }>();
 
     forecastEvents.forEach(event => {
       let periodKey: string;
@@ -219,13 +289,17 @@ export default function Forecast() {
       }
 
       if (!periodMap.has(periodKey)) {
-        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0, apByCategory: {} });
+        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, apByCategory: {}, manualByCategory: {} });
       }
       const period = periodMap.get(periodKey)!;
       period.arIn += event.arIn;
       period.apOut += event.apOut;
+      period.manualOut += event.manualOut;
       if (event.apOut > 0 && event.apCategory) {
         period.apByCategory[event.apCategory] = (period.apByCategory[event.apCategory] || 0) + event.apOut;
+      }
+      if (event.manualOut > 0 && event.manualCategory) {
+        period.manualByCategory[event.manualCategory] = (period.manualByCategory[event.manualCategory] || 0) + event.manualOut;
       }
     });
 
@@ -233,21 +307,30 @@ export default function Forecast() {
 
     let runningBalance = currentBalance;
     return sortedPeriods.map(([, period]) => {
-      const net = period.arIn - period.apOut;
+      const totalOut = period.apOut + period.manualOut;
+      const net = period.arIn - totalOut;
+      const beginningBalance = runningBalance;
       runningBalance += net;
       const apByCategory: Record<string, number> = {};
       for (const [cat, amt] of Object.entries(period.apByCategory)) {
         apByCategory[cat] = parseFloat(amt.toFixed(2));
       }
+      const manualByCategory: Record<string, number> = {};
+      for (const [cat, amt] of Object.entries(period.manualByCategory)) {
+        manualByCategory[cat] = parseFloat(amt.toFixed(2));
+      }
       return {
         periodLabel: viewMode === "monthly"
           ? format(period.periodStart, "MMM yyyy")
           : format(period.periodStart, "MMM dd"),
+        beginningBalance: parseFloat(beginningBalance.toFixed(2)),
         arIn: parseFloat(period.arIn.toFixed(2)),
         apOut: parseFloat(period.apOut.toFixed(2)),
+        manualOut: parseFloat(period.manualOut.toFixed(2)),
         apByCategory,
+        manualByCategory,
         net: parseFloat(net.toFixed(2)),
-        balance: parseFloat(runningBalance.toFixed(2)),
+        endingBalance: parseFloat(runningBalance.toFixed(2)),
       };
     });
   }, [bankBalanceData, forecastEvents, viewMode]);
@@ -256,8 +339,8 @@ export default function Forecast() {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
     const totalAR = arAgingData.reduce((sum, ar) => sum + Number(ar.amount), 0);
     const totalAP = apAgingData.reduce((sum, ap) => sum + Number(ap.amount), 0);
-    const projectedBalance = forecastData.length > 0 ? forecastData[forecastData.length - 1].balance : currentBalance;
-    const lowPoint = forecastData.length > 0 ? Math.min(currentBalance, ...forecastData.map(d => d.balance)) : currentBalance;
+    const projectedBalance = forecastData.length > 0 ? forecastData[forecastData.length - 1].endingBalance : currentBalance;
+    const lowPoint = forecastData.length > 0 ? Math.min(currentBalance, ...forecastData.map(d => d.endingBalance)) : currentBalance;
     return { currentBalance, totalAR, totalAP, projectedBalance, lowPoint };
   }, [bankBalanceData, arAgingData, apAgingData, forecastData]);
 
@@ -443,7 +526,7 @@ export default function Forecast() {
                   <ReferenceLine y={0} stroke="hsl(var(--destructive))" strokeDasharray="3 3" label="Zero" />
                   <Line
                     type="monotone"
-                    dataKey="balance"
+                    dataKey="endingBalance"
                     name="Projected Balance"
                     stroke="hsl(var(--primary))"
                     strokeWidth={2}
@@ -455,59 +538,106 @@ export default function Forecast() {
           </Card>
         )}
 
-        {/* Forecast Breakdown Table */}
+        {/* Forecast Breakdown Table - Transposed (rows = categories, columns = periods) */}
         {forecastData.length > 0 && (
           <Card className="p-6">
-            <h3 className="text-lg font-semibold mb-4">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
-            <div className="border rounded-lg overflow-hidden">
+            <h3 className="text-lg font-semibold mb-4" data-testid="text-breakdown-title">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
+            <ScrollArea className="w-full">
               {(() => {
-                const allCategories = Array.from(
+                const fmt = (v: number) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+                const allApCats = Array.from(
                   new Set(forecastData.flatMap(p => Object.keys(p.apByCategory)))
                 ).sort((a, b) => a === "Uncategorized" ? 1 : b === "Uncategorized" ? -1 : a.localeCompare(b));
+                const allManualCats = Array.from(
+                  new Set(forecastData.flatMap(p => Object.keys(p.manualByCategory)))
+                ).sort();
                 return (
+              <div className="border rounded-lg overflow-hidden">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>{viewMode === "monthly" ? "Month" : "Week Of"}</TableHead>
-                    <TableHead className="text-right">AR Collections</TableHead>
-                    <TableHead className="text-right">AP Total</TableHead>
-                    {allCategories.map(cat => (
-                      <TableHead key={cat} className="text-right text-xs">AP: {cat}</TableHead>
+                    <TableHead className="sticky left-0 bg-background z-10 min-w-[200px]">Category</TableHead>
+                    {forecastData.map((p, i) => (
+                      <TableHead key={i} className="text-right min-w-[120px]">{p.periodLabel}</TableHead>
                     ))}
-                    <TableHead className="text-right">Net</TableHead>
-                    <TableHead className="text-right">Running Balance</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {forecastData.map((period, i) => (
-                    <TableRow key={i} data-testid={`forecast-row-${i}`}>
-                      <TableCell className="font-medium">{period.periodLabel}</TableCell>
-                      <TableCell className="text-right font-mono text-foreground">
-                        ${period.arIn.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  <TableRow className="bg-muted/30 font-semibold" data-testid="row-beginning-balance">
+                    <TableCell className="sticky left-0 bg-muted/30 z-10">Beginning Balance</TableCell>
+                    {forecastData.map((p, i) => (
+                      <TableCell key={i} className={`text-right font-mono ${p.beginningBalance >= 0 ? "text-foreground" : "text-destructive"}`}>
+                        {fmt(p.beginningBalance)}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-destructive">
-                        ${period.apOut.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ))}
+                  </TableRow>
+
+                  <TableRow className="border-t-2" data-testid="row-ar-collections">
+                    <TableCell className="sticky left-0 bg-background z-10 text-foreground font-medium">+ AR Collections</TableCell>
+                    {forecastData.map((p, i) => (
+                      <TableCell key={i} className="text-right font-mono text-foreground">
+                        {p.arIn > 0 ? fmt(p.arIn) : "-"}
                       </TableCell>
-                      {allCategories.map(cat => (
-                        <TableCell key={cat} className="text-right font-mono text-destructive text-sm">
-                          {period.apByCategory[cat]
-                            ? `$${period.apByCategory[cat].toLocaleString(undefined, { minimumFractionDigits: 2 })}`
-                            : "-"}
+                    ))}
+                  </TableRow>
+
+                  <TableRow className="border-t-2 bg-muted/20" data-testid="row-ap-total">
+                    <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">- AP Aging Total</TableCell>
+                    {forecastData.map((p, i) => (
+                      <TableCell key={i} className="text-right font-mono text-destructive font-medium">
+                        {p.apOut > 0 ? fmt(p.apOut) : "-"}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+
+                  {allApCats.map(cat => (
+                    <TableRow key={`ap-${cat}`} data-testid={`row-ap-cat-${cat}`}>
+                      <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
+                      {forecastData.map((p, i) => (
+                        <TableCell key={i} className="text-right font-mono text-destructive text-sm">
+                          {p.apByCategory[cat] ? fmt(p.apByCategory[cat]) : "-"}
                         </TableCell>
                       ))}
-                      <TableCell className={`text-right font-mono ${period.net >= 0 ? "text-foreground" : "text-destructive"}`}>
-                        ${period.net.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                      </TableCell>
-                      <TableCell className={`text-right font-mono font-semibold ${period.balance >= 0 ? "text-foreground" : "text-destructive"}`}>
-                        ${period.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                      </TableCell>
                     </TableRow>
                   ))}
+
+                  {allManualCats.length > 0 && (
+                    <>
+                      <TableRow className="border-t-2 bg-muted/20" data-testid="row-manual-total">
+                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">- Other Outflows Total</TableCell>
+                        {forecastData.map((p, i) => (
+                          <TableCell key={i} className="text-right font-mono text-destructive font-medium">
+                            {p.manualOut > 0 ? fmt(p.manualOut) : "-"}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                      {allManualCats.map(cat => (
+                        <TableRow key={`manual-${cat}`} data-testid={`row-manual-cat-${cat}`}>
+                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
+                          {forecastData.map((p, i) => (
+                            <TableCell key={i} className="text-right font-mono text-destructive text-sm">
+                              {p.manualByCategory[cat] ? fmt(p.manualByCategory[cat]) : "-"}
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))}
+                    </>
+                  )}
+
+                  <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-ending-balance">
+                    <TableCell className="sticky left-0 bg-muted/30 z-10">Ending Balance</TableCell>
+                    {forecastData.map((p, i) => (
+                      <TableCell key={i} className={`text-right font-mono font-bold ${p.endingBalance >= 0 ? "text-foreground" : "text-destructive"}`}>
+                        {fmt(p.endingBalance)}
+                      </TableCell>
+                    ))}
+                  </TableRow>
                 </TableBody>
               </Table>
+              </div>
                 );
               })()}
-            </div>
+            </ScrollArea>
           </Card>
         )}
 
@@ -723,6 +853,155 @@ export default function Forecast() {
             </div>
           )}
         </Card>
+
+        {/* Manual Outflows Section */}
+        <Card className="p-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="text-lg font-semibold">Other Outflows</h3>
+              <p className="text-sm text-muted-foreground">Add recurring or one-time outflows not in AP (Payroll, Credit Cards, etc.)</p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowAddOutflow(true)}
+              data-testid="button-add-outflow"
+            >
+              <Plus className="w-4 h-4 mr-2" />
+              Add Outflow
+            </Button>
+          </div>
+
+          {manualOutflowsData.length === 0 ? (
+            <div className="text-center py-6 text-muted-foreground">
+              <DollarSign className="w-10 h-10 mx-auto mb-2 opacity-50" />
+              <p>No manual outflows. Add items like Payroll or Credit Card payments.</p>
+            </div>
+          ) : (
+            <div className="border rounded-lg overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                    <TableHead>Frequency</TableHead>
+                    <TableHead>Start Date</TableHead>
+                    <TableHead>End Date</TableHead>
+                    <TableHead className="w-10"></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {manualOutflowsData.map((outflow) => (
+                    <TableRow key={outflow.id} data-testid={`outflow-row-${outflow.id}`}>
+                      <TableCell className="font-medium">{outflow.name}</TableCell>
+                      <TableCell className="text-right font-mono text-destructive">
+                        ${Number(outflow.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </TableCell>
+                      <TableCell className="capitalize">{outflow.frequency}</TableCell>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {format(new Date(outflow.startDate), "MM/dd/yyyy")}
+                      </TableCell>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {outflow.endDate ? format(new Date(outflow.endDate), "MM/dd/yyyy") : "—"}
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-destructive"
+                          onClick={() => deleteOutflowMutation.mutate(outflow.id)}
+                          data-testid={`button-delete-outflow-${outflow.id}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </Card>
+
+        {/* Add Manual Outflow Dialog */}
+        <Dialog open={showAddOutflow} onOpenChange={setShowAddOutflow}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Add Manual Outflow</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div>
+                <Label>Name</Label>
+                <Input
+                  value={outflowName}
+                  onChange={(e) => setOutflowName(e.target.value)}
+                  placeholder="e.g., Payroll, Credit Card Payment"
+                  data-testid="input-outflow-name"
+                />
+              </div>
+              <div>
+                <Label>Amount</Label>
+                <Input
+                  type="number"
+                  value={outflowAmount}
+                  onChange={(e) => setOutflowAmount(e.target.value)}
+                  placeholder="0.00"
+                  data-testid="input-outflow-amount"
+                />
+              </div>
+              <div>
+                <Label>Frequency</Label>
+                <Select value={outflowFrequency} onValueChange={setOutflowFrequency}>
+                  <SelectTrigger data-testid="select-outflow-frequency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="once">One-time</SelectItem>
+                    <SelectItem value="weekly">Weekly</SelectItem>
+                    <SelectItem value="biweekly">Bi-weekly</SelectItem>
+                    <SelectItem value="monthly">Monthly</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>{outflowFrequency === "once" ? "Date" : "Start Date"}</Label>
+                <Input
+                  type="date"
+                  value={outflowStartDate}
+                  onChange={(e) => setOutflowStartDate(e.target.value)}
+                  data-testid="input-outflow-start-date"
+                />
+              </div>
+              {outflowFrequency !== "once" && (
+                <div>
+                  <Label>End Date (optional)</Label>
+                  <Input
+                    type="date"
+                    value={outflowEndDate}
+                    onChange={(e) => setOutflowEndDate(e.target.value)}
+                    data-testid="input-outflow-end-date"
+                  />
+                </div>
+              )}
+              <Button
+                className="w-full"
+                disabled={!outflowName || !outflowAmount || !outflowStartDate || addOutflowMutation.isPending}
+                onClick={() => {
+                  addOutflowMutation.mutate({
+                    name: outflowName,
+                    amount: outflowAmount,
+                    frequency: outflowFrequency,
+                    startDate: outflowStartDate,
+                    endDate: outflowEndDate || undefined,
+                  });
+                }}
+                data-testid="button-submit-outflow"
+              >
+                {addOutflowMutation.isPending ? "Adding..." : "Add Outflow"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         {/* AR Aging Section */}
         <Card className="p-6">

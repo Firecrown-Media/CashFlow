@@ -45,7 +45,9 @@ Core tables include:
 - `users` / `sessions` - Authentication state (required for Replit Auth)
 - `ap_aging` - Accounts Payable aging detail with override pay dates for manual scheduling and optional category field; overrides and categories are preserved across CSV re-imports by matching on vendor name + invoice number; forecast breakdown table shows AP totals broken down by category
 - `ar_aging` - Accounts Receivable aging detail for collection forecasting
+- `manual_outflows` - Manual cash outflows not in AP (Payroll, Credit Cards, etc.); supports one-time, weekly, biweekly, monthly frequencies with optional end date
 - Cash forecast supports weekly and monthly views via toggle
+- Cash forecast breakdown table is transposed: rows = categories (Beginning Balance, AR Collections, AP by category, Other Outflows by name, Ending Balance), columns = periods
 - `bank_balance` - Current bank balance (single row, updated in place)
 - `ar_customer_history` - Customer average days to pay (derived from AR data, default net 30)
 - `cash_forecasts` / `cash_forecast_adjustments` - Legacy forecast scenarios with manual adjustments

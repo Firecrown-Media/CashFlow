@@ -11,6 +11,7 @@ import {
   arAging,
   bankBalance,
   arCustomerHistory,
+  manualOutflows,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -32,6 +33,8 @@ import {
   type InsertBankBalance,
   type ArCustomerHistory,
   type InsertArCustomerHistory,
+  type ManualOutflow,
+  type InsertManualOutflow,
 } from "@shared/schema";
 import { eq, isNull, inArray } from "drizzle-orm";
 import bcrypt from "bcrypt";
@@ -105,6 +108,11 @@ export interface IStorage {
   // AR Customer History
   getArCustomerHistory(): Promise<ArCustomerHistory[]>;
   upsertArCustomerHistory(customerName: string, avgDaysToPay: number, invoiceCount: number): Promise<ArCustomerHistory>;
+
+  // Manual Outflows
+  getManualOutflows(): Promise<ManualOutflow[]>;
+  createManualOutflow(outflow: InsertManualOutflow): Promise<ManualOutflow>;
+  deleteManualOutflow(id: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -427,6 +435,19 @@ export class DatabaseStorage implements IStorage {
       .values({ customerName, avgDaysToPay, invoiceCount })
       .returning();
     return created;
+  }
+
+  async getManualOutflows(): Promise<ManualOutflow[]> {
+    return await db.select().from(manualOutflows).orderBy(manualOutflows.startDate);
+  }
+
+  async createManualOutflow(outflow: InsertManualOutflow): Promise<ManualOutflow> {
+    const [created] = await db.insert(manualOutflows).values(outflow).returning();
+    return created;
+  }
+
+  async deleteManualOutflow(id: number): Promise<void> {
+    await db.delete(manualOutflows).where(eq(manualOutflows.id, id));
   }
 }
 

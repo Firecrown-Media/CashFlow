@@ -197,6 +197,17 @@ export const arCustomerHistory = pgTable("ar_customer_history", {
   lastUpdated: timestamp("last_updated").defaultNow(),
 });
 
+// Manual Cash Outflows (Payroll, Credit Cards, etc.)
+export const manualOutflows = pgTable("manual_outflows", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  amount: numeric("amount").notNull(),
+  frequency: text("frequency").notNull().default("once"),
+  startDate: timestamp("start_date").notNull(),
+  endDate: timestamp("end_date"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // AP/AR Schemas
 export const insertApAgingSchema = createInsertSchema(apAging).omit({ id: true, createdAt: true }).extend({
   amount: z.string().or(z.number()).transform(val => val.toString()),
@@ -220,6 +231,12 @@ export const insertArCustomerHistorySchema = createInsertSchema(arCustomerHistor
   invoiceCount: z.number().int().min(0),
 });
 
+export const insertManualOutflowSchema = createInsertSchema(manualOutflows).omit({ id: true, createdAt: true }).extend({
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+  startDate: z.string().or(z.date()).transform(val => new Date(val)),
+  endDate: z.string().or(z.date()).transform(val => new Date(val)).nullable().optional(),
+});
+
 // AP/AR Types
 export type ApAging = typeof apAging.$inferSelect;
 export type InsertApAging = z.infer<typeof insertApAgingSchema>;
@@ -229,3 +246,5 @@ export type BankBalance = typeof bankBalance.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
 export type ArCustomerHistory = typeof arCustomerHistory.$inferSelect;
 export type InsertArCustomerHistory = z.infer<typeof insertArCustomerHistorySchema>;
+export type ManualOutflow = typeof manualOutflows.$inferSelect;
+export type InsertManualOutflow = z.infer<typeof insertManualOutflowSchema>;

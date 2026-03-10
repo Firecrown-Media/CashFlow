@@ -966,6 +966,42 @@ export async function registerRoutes(
     }
   });
 
+  // Manual Outflows routes
+  app.get("/api/manual-outflows", async (req, res) => {
+    const outflows = await storage.getManualOutflows();
+    res.json(outflows);
+  });
+
+  app.post("/api/manual-outflows", async (req, res) => {
+    try {
+      const { name, amount, frequency, startDate, endDate } = req.body;
+      if (!name || !amount || !startDate) {
+        return res.status(400).json({ message: "Name, amount, and start date are required" });
+      }
+      const validFrequencies = ["once", "weekly", "biweekly", "monthly"];
+      const freq = frequency || "once";
+      if (!validFrequencies.includes(freq)) {
+        return res.status(400).json({ message: `Invalid frequency. Must be one of: ${validFrequencies.join(", ")}` });
+      }
+      const outflow = await storage.createManualOutflow({
+        name: name.trim(),
+        amount: String(Math.abs(parseFloat(String(amount).replace(/[,$]/g, "")))),
+        frequency: freq,
+        startDate: new Date(startDate),
+        endDate: endDate ? new Date(endDate) : null,
+      });
+      res.json(outflow);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to create manual outflow" });
+    }
+  });
+
+  app.delete("/api/manual-outflows/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    await storage.deleteManualOutflow(id);
+    res.json({ message: "Manual outflow deleted" });
+  });
+
   // Seed Data
   await seedDatabase();
 
