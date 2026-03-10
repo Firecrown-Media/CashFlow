@@ -43,6 +43,11 @@ Core tables include:
 - `rules` - Keyword-based auto-categorization rules
 - `allowed_users` - Email whitelist for access control
 - `users` / `sessions` - Authentication state (required for Replit Auth)
+- `ap_aging` - Accounts Payable aging detail with override pay dates for manual scheduling
+- `ar_aging` - Accounts Receivable aging detail for collection forecasting
+- `bank_balance` - Current bank balance (single row, updated in place)
+- `ar_customer_history` - Customer average days to pay (derived from AR data, default net 30)
+- `cash_forecasts` / `cash_forecast_adjustments` - Legacy forecast scenarios with manual adjustments
 
 ### Shared Code
 The `shared/` directory contains code used by both frontend and backend:

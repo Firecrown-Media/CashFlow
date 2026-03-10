@@ -1,605 +1,725 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { format, addWeeks, startOfWeek, subWeeks } from "date-fns";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, BarChart, Bar, ReferenceLine } from "recharts";
-import { Plus, Trash2, TrendingUp, DollarSign, Calendar, Settings, ArrowLeft } from "lucide-react";
+import { format, addDays } from "date-fns";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3 } from "lucide-react";
 import { Link } from "wouter";
-import type { CashForecast, CashForecastAdjustment, Transaction, Category } from "@shared/schema";
-import { api } from "@shared/routes";
+import type { ApAging, ArAging, BankBalance, ArCustomerHistory } from "@shared/schema";
 
 export default function Forecast() {
   const { toast } = useToast();
-  const [selectedForecastId, setSelectedForecastId] = useState<number | null>(null);
-  const [showNewForecast, setShowNewForecast] = useState(false);
-  const [showNewAdjustment, setShowNewAdjustment] = useState(false);
-  const [newForecastName, setNewForecastName] = useState("");
-  const [newOpeningBalance, setNewOpeningBalance] = useState("");
-  const [newHorizonWeeks, setNewHorizonWeeks] = useState("12");
-  const [newLookbackWeeks, setNewLookbackWeeks] = useState("12");
-  const [adjLabel, setAdjLabel] = useState("");
-  const [adjAmount, setAdjAmount] = useState("");
-  const [adjDate, setAdjDate] = useState(format(new Date(), "yyyy-MM-dd"));
-  const [adjRecurrence, setAdjRecurrence] = useState("once");
-  const [adjRecurrenceCount, setAdjRecurrenceCount] = useState("1");
+  const [editingBalance, setEditingBalance] = useState(false);
+  const [balanceInput, setBalanceInput] = useState("");
+  const [editingApId, setEditingApId] = useState<number | null>(null);
+  const [overrideDateInput, setOverrideDateInput] = useState("");
+  const apFileRef = useRef<HTMLInputElement>(null);
+  const arFileRef = useRef<HTMLInputElement>(null);
 
-  const { data: forecasts = [] } = useQuery<CashForecast[]>({
-    queryKey: ["/api/forecasts"],
+  const { data: bankBalanceData } = useQuery<BankBalance>({
+    queryKey: ["/api/bank-balance"],
   });
 
-  const { data: transactions = [] } = useQuery<Transaction[]>({
-    queryKey: [api.transactions.list.path],
+  const { data: apAgingData = [] } = useQuery<ApAging[]>({
+    queryKey: ["/api/ap-aging"],
   });
 
-  const { data: categories = [] } = useQuery<Category[]>({
-    queryKey: [api.categories.list.path],
+  const { data: arAgingData = [] } = useQuery<ArAging[]>({
+    queryKey: ["/api/ar-aging"],
   });
 
-  const selectedForecast = forecasts.find(f => f.id === selectedForecastId);
-
-  const { data: adjustments = [] } = useQuery<CashForecastAdjustment[]>({
-    queryKey: [`/api/forecasts/${selectedForecastId}/adjustments`],
-    enabled: !!selectedForecastId,
+  const { data: customerHistory = [] } = useQuery<ArCustomerHistory[]>({
+    queryKey: ["/api/ar-customer-history"],
   });
 
-  useEffect(() => {
-    if (forecasts.length > 0 && selectedForecastId === null) {
-      setSelectedForecastId(forecasts[0].id);
-    }
-  }, [forecasts, selectedForecastId]);
-
-  const createForecastMutation = useMutation({
-    mutationFn: async (data: { name: string; openingBalance: string; horizonWeeks: number; lookbackWeeks: number; startDate: string }) => {
-      const res = await apiRequest("POST", "/api/forecasts", data);
+  const updateBalanceMutation = useMutation({
+    mutationFn: async (amount: string) => {
+      const res = await apiRequest("PUT", "/api/bank-balance", { amount });
       return res.json();
     },
-    onSuccess: (newForecast: CashForecast) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/forecasts"] });
-      setSelectedForecastId(newForecast.id);
-      setShowNewForecast(false);
-      setNewForecastName("");
-      setNewOpeningBalance("");
-      toast({ title: "Forecast created successfully" });
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/bank-balance"] });
+      setEditingBalance(false);
+      toast({ title: "Bank balance updated" });
     },
     onError: (error: any) => {
-      toast({ title: "Failed to create forecast", description: error.message, variant: "destructive" });
+      toast({ title: "Failed to update balance", description: error.message, variant: "destructive" });
     },
   });
 
-  const deleteForecastMutation = useMutation({
-    mutationFn: async (id: number) => {
-      return apiRequest("DELETE", `/api/forecasts/${id}`);
+  const importApMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/ap-aging/import", { method: "POST", body: formData });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/forecasts"] });
-      setSelectedForecastId(null);
-      toast({ title: "Forecast deleted" });
-    },
-  });
-
-  const createAdjustmentMutation = useMutation({
-    mutationFn: async (data: { forecastId: number; label: string; amount: string; effectiveDate: string; recurrence: string; recurrenceCount: number }) => {
-      return apiRequest("POST", `/api/forecasts/${data.forecastId}/adjustments`, data);
-    },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: [`/api/forecasts/${variables.forecastId}/adjustments`] });
-      setShowNewAdjustment(false);
-      setAdjLabel("");
-      setAdjAmount("");
-      toast({ title: "Adjustment added" });
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      toast({ title: `AP Aging imported: ${data.importedCount} entries${data.skippedCount ? `, ${data.skippedCount} skipped` : ""}` });
     },
     onError: (error: any) => {
-      toast({ title: "Failed to add adjustment", description: error.message, variant: "destructive" });
+      toast({ title: "Failed to import AP Aging", description: error.message, variant: "destructive" });
     },
   });
 
-  const deleteAdjustmentMutation = useMutation({
-    mutationFn: async (id: number) => {
-      return apiRequest("DELETE", `/api/forecasts/adjustments/${id}`);
+  const importArMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/ar-aging/import", { method: "POST", body: formData });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [`/api/forecasts/${selectedForecastId}/adjustments`] });
-      toast({ title: "Adjustment deleted" });
-    },
-  });
-
-  const projectionData = useMemo(() => {
-    if (!selectedForecast || !transactions.length) return [];
-
-    const horizonWeeks = selectedForecast.horizonWeeks || 12;
-    const lookbackWeeks = selectedForecast.lookbackWeeks || 12;
-    const openingBalance = Number(selectedForecast.openingBalance) || 0;
-    const startDate = new Date(selectedForecast.startDate);
-
-    const lookbackStart = subWeeks(startDate, lookbackWeeks);
-    const internalCategoryId = categories.find(c => c.name.toLowerCase() === "internal")?.id;
-
-    const historicalWeeklyFlows = new Map<string, { inflow: number; outflow: number }>();
-    
-    transactions.forEach(t => {
-      const tDate = new Date(t.date);
-      if (tDate < lookbackStart || tDate > startDate) return;
-      if (t.categoryId === internalCategoryId) return;
-
-      const weekStart = startOfWeek(tDate);
-      const weekKey = format(weekStart, "yyyy-MM-dd");
-      
-      if (!historicalWeeklyFlows.has(weekKey)) {
-        historicalWeeklyFlows.set(weekKey, { inflow: 0, outflow: 0 });
-      }
-      
-      const week = historicalWeeklyFlows.get(weekKey)!;
-      const amount = Number(t.amount);
-      if (amount >= 0) {
-        week.inflow += amount;
-      } else {
-        week.outflow += Math.abs(amount);
-      }
-    });
-
-    const weekCount = historicalWeeklyFlows.size || 1;
-    let totalInflow = 0;
-    let totalOutflow = 0;
-    
-    historicalWeeklyFlows.forEach(week => {
-      totalInflow += week.inflow;
-      totalOutflow += week.outflow;
-    });
-
-    const avgWeeklyInflow = totalInflow / weekCount;
-    const avgWeeklyOutflow = totalOutflow / weekCount;
-    const avgWeeklyNet = avgWeeklyInflow - avgWeeklyOutflow;
-
-    const adjustmentsByWeek = new Map<string, number>();
-    adjustments.forEach(adj => {
-      if (!adj.isActive) return;
-      const amount = Number(adj.amount);
-      const effectiveDate = new Date(adj.effectiveDate);
-      
-      if (adj.recurrence === "once") {
-        const weekKey = format(startOfWeek(effectiveDate), "yyyy-MM-dd");
-        adjustmentsByWeek.set(weekKey, (adjustmentsByWeek.get(weekKey) || 0) + amount);
-      } else if (adj.recurrence === "weekly") {
-        const count = adj.recurrenceCount || 1;
-        for (let i = 0; i < count; i++) {
-          const weekDate = addWeeks(effectiveDate, i);
-          const weekKey = format(startOfWeek(weekDate), "yyyy-MM-dd");
-          adjustmentsByWeek.set(weekKey, (adjustmentsByWeek.get(weekKey) || 0) + amount);
-        }
-      } else if (adj.recurrence === "monthly") {
-        const count = adj.recurrenceCount || 1;
-        for (let i = 0; i < count; i++) {
-          const monthDate = new Date(effectiveDate);
-          monthDate.setMonth(monthDate.getMonth() + i);
-          const weekKey = format(startOfWeek(monthDate), "yyyy-MM-dd");
-          adjustmentsByWeek.set(weekKey, (adjustmentsByWeek.get(weekKey) || 0) + amount);
-        }
-      }
-    });
-
-    const projection: Array<{
-      week: string;
-      weekLabel: string;
-      balance: number;
-      baselineBalance: number;
-      inflow: number;
-      outflow: number;
-      adjustment: number;
-    }> = [];
-
-    let runningBalance = openingBalance;
-    let baselineBalance = openingBalance;
-
-    for (let i = 0; i < horizonWeeks; i++) {
-      const weekDate = addWeeks(startDate, i);
-      const weekKey = format(startOfWeek(weekDate), "yyyy-MM-dd");
-      const weekLabel = format(weekDate, "MMM dd");
-      
-      const adjustment = adjustmentsByWeek.get(weekKey) || 0;
-      const weeklyNet = avgWeeklyNet + adjustment;
-      
-      runningBalance += weeklyNet;
-      baselineBalance += avgWeeklyNet;
-
-      projection.push({
-        week: weekKey,
-        weekLabel,
-        balance: parseFloat(runningBalance.toFixed(2)),
-        baselineBalance: parseFloat(baselineBalance.toFixed(2)),
-        inflow: parseFloat(avgWeeklyInflow.toFixed(2)),
-        outflow: parseFloat(avgWeeklyOutflow.toFixed(2)),
-        adjustment: parseFloat(adjustment.toFixed(2)),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ar-aging"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ar-customer-history"] });
+      fetch("/api/ar-customer-history/calculate", { method: "POST" }).then(() => {
+        queryClient.invalidateQueries({ queryKey: ["/api/ar-customer-history"] });
       });
-    }
+      toast({ title: `AR Aging imported: ${data.importedCount} entries${data.skippedCount ? `, ${data.skippedCount} skipped` : ""}` });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to import AR Aging", description: error.message, variant: "destructive" });
+    },
+  });
 
-    return projection;
-  }, [selectedForecast, transactions, adjustments, categories]);
+  const clearApMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("DELETE", "/api/ap-aging");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      toast({ title: "AP Aging data cleared" });
+    },
+  });
+
+  const clearArMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("DELETE", "/api/ar-aging");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ar-aging"] });
+      toast({ title: "AR Aging data cleared" });
+    },
+  });
+
+  const overrideDateMutation = useMutation({
+    mutationFn: async ({ id, overridePayDate }: { id: number; overridePayDate: string | null }) => {
+      const res = await apiRequest("PATCH", `/api/ap-aging/${id}/override-date`, { overridePayDate });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      setEditingApId(null);
+      setOverrideDateInput("");
+      toast({ title: "Payment date updated" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update payment date", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const customerHistoryMap = useMemo(() => {
+    const map = new Map<string, number>();
+    customerHistory.forEach(ch => {
+      map.set(ch.customerName, ch.avgDaysToPay);
+    });
+    return map;
+  }, [customerHistory]);
+
+  const arWithProjectedDates = useMemo(() => {
+    return arAgingData.map(ar => {
+      const avgDays = customerHistoryMap.get(ar.customerName) ?? 30;
+      const invoiceDate = new Date(ar.invoiceDate);
+      const projectedCollectionDate = addDays(invoiceDate, avgDays);
+      return { ...ar, projectedCollectionDate, avgDaysToPay: avgDays };
+    });
+  }, [arAgingData, customerHistoryMap]);
+
+  const forecastData = useMemo(() => {
+    const currentBalance = Number(bankBalanceData?.amount) || 0;
+    if (apAgingData.length === 0 && arWithProjectedDates.length === 0) return [];
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const events: Array<{ date: Date; arIn: number; apOut: number; label: string }> = [];
+
+    arWithProjectedDates.forEach(ar => {
+      const collDate = new Date(ar.projectedCollectionDate);
+      if (collDate < today) collDate.setTime(today.getTime());
+      events.push({
+        date: collDate,
+        arIn: Number(ar.amount),
+        apOut: 0,
+        label: `AR: ${ar.customerName}`,
+      });
+    });
+
+    apAgingData.forEach(ap => {
+      const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
+      if (payDate < today) payDate.setTime(today.getTime());
+      events.push({
+        date: payDate,
+        arIn: 0,
+        apOut: Number(ap.amount),
+        label: `AP: ${ap.vendorName}`,
+      });
+    });
+
+    events.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+    if (events.length === 0) return [];
+
+    const weeklyMap = new Map<string, { weekStart: Date; arIn: number; apOut: number }>();
+
+    events.forEach(event => {
+      const d = new Date(event.date);
+      const day = d.getDay();
+      const diff = d.getDate() - day;
+      const weekStart = new Date(d.setDate(diff));
+      weekStart.setHours(0, 0, 0, 0);
+      const weekKey = format(weekStart, "yyyy-MM-dd");
+
+      if (!weeklyMap.has(weekKey)) {
+        weeklyMap.set(weekKey, { weekStart: new Date(weekStart), arIn: 0, apOut: 0 });
+      }
+      const week = weeklyMap.get(weekKey)!;
+      week.arIn += event.arIn;
+      week.apOut += event.apOut;
+    });
+
+    const sortedWeeks = Array.from(weeklyMap.entries()).sort((a, b) => a[1].weekStart.getTime() - b[1].weekStart.getTime());
+
+    let runningBalance = currentBalance;
+    return sortedWeeks.map(([, week]) => {
+      const net = week.arIn - week.apOut;
+      runningBalance += net;
+      return {
+        weekLabel: format(week.weekStart, "MMM dd"),
+        arIn: parseFloat(week.arIn.toFixed(2)),
+        apOut: parseFloat(week.apOut.toFixed(2)),
+        net: parseFloat(net.toFixed(2)),
+        balance: parseFloat(runningBalance.toFixed(2)),
+      };
+    });
+  }, [bankBalanceData, apAgingData, arWithProjectedDates]);
 
   const summaryMetrics = useMemo(() => {
-    if (!projectionData.length) return { currentBalance: 0, projectedBalance: 0, avgWeeklyNet: 0, lowPoint: 0 };
-    
-    const currentBalance = Number(selectedForecast?.openingBalance) || 0;
-    const projectedBalance = projectionData[projectionData.length - 1]?.balance || 0;
-    const avgWeeklyNet = projectionData.length > 0 
-      ? (projectedBalance - currentBalance) / projectionData.length 
-      : 0;
-    const lowPoint = Math.min(...projectionData.map(p => p.balance));
+    const currentBalance = Number(bankBalanceData?.amount) || 0;
+    const totalAR = arAgingData.reduce((sum, ar) => sum + Number(ar.amount), 0);
+    const totalAP = apAgingData.reduce((sum, ap) => sum + Number(ap.amount), 0);
+    const projectedBalance = forecastData.length > 0 ? forecastData[forecastData.length - 1].balance : currentBalance;
+    const lowPoint = forecastData.length > 0 ? Math.min(currentBalance, ...forecastData.map(d => d.balance)) : currentBalance;
+    return { currentBalance, totalAR, totalAP, projectedBalance, lowPoint };
+  }, [bankBalanceData, arAgingData, apAgingData, forecastData]);
 
-    return { currentBalance, projectedBalance, avgWeeklyNet, lowPoint };
-  }, [projectionData, selectedForecast]);
-
-  const handleCreateForecast = () => {
-    createForecastMutation.mutate({
-      name: newForecastName,
-      openingBalance: newOpeningBalance,
-      horizonWeeks: parseInt(newHorizonWeeks),
-      lookbackWeeks: parseInt(newLookbackWeeks),
-      startDate: format(new Date(), "yyyy-MM-dd"),
-    });
+  const handleApFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      importApMutation.mutate(file);
+      e.target.value = "";
+    }
   };
 
-  const handleCreateAdjustment = () => {
-    if (!selectedForecastId) return;
-    createAdjustmentMutation.mutate({
-      forecastId: selectedForecastId,
-      label: adjLabel,
-      amount: adjAmount,
-      effectiveDate: adjDate,
-      recurrence: adjRecurrence,
-      recurrenceCount: parseInt(adjRecurrenceCount),
-    });
+  const handleArFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      importArMutation.mutate(file);
+      e.target.value = "";
+    }
   };
 
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b bg-card px-6 py-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Link href="/">
-              <Button variant="ghost" size="icon" data-testid="button-back">
-                <ArrowLeft className="w-4 h-4" />
-              </Button>
-            </Link>
-            <div>
-              <h1 className="text-2xl font-bold text-foreground">Cash Forecast</h1>
-              <p className="text-sm text-muted-foreground">Predict future cash flow based on historical patterns</p>
-            </div>
+        <div className="flex items-center gap-4">
+          <Link href="/">
+            <Button variant="ghost" size="icon" data-testid="button-back">
+              <ArrowLeft className="w-4 h-4" />
+            </Button>
+          </Link>
+          <div>
+            <h1 className="text-2xl font-bold text-foreground">Cash Forecast</h1>
+            <p className="text-sm text-muted-foreground">AP/AR-driven cash flow projection</p>
           </div>
-          <Dialog open={showNewForecast} onOpenChange={setShowNewForecast}>
-            <DialogTrigger asChild>
-              <Button data-testid="button-new-forecast">
-                <Plus className="w-4 h-4 mr-2" />
-                New Forecast
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create New Forecast</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 pt-4">
-                <div>
-                  <Label>Forecast Name</Label>
-                  <Input 
-                    value={newForecastName} 
-                    onChange={(e) => setNewForecastName(e.target.value)}
-                    placeholder="e.g., Q1 2026 Forecast"
-                    data-testid="input-forecast-name"
-                  />
-                </div>
-                <div>
-                  <Label>Opening Balance ($)</Label>
-                  <Input 
-                    type="number"
-                    value={newOpeningBalance} 
-                    onChange={(e) => setNewOpeningBalance(e.target.value)}
-                    placeholder="Current cash balance"
-                    data-testid="input-opening-balance"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <Label>Forecast Horizon (weeks)</Label>
-                    <Input 
-                      type="number"
-                      value={newHorizonWeeks} 
-                      onChange={(e) => setNewHorizonWeeks(e.target.value)}
-                      data-testid="input-horizon-weeks"
-                    />
-                  </div>
-                  <div>
-                    <Label>Lookback Period (weeks)</Label>
-                    <Input 
-                      type="number"
-                      value={newLookbackWeeks} 
-                      onChange={(e) => setNewLookbackWeeks(e.target.value)}
-                      data-testid="input-lookback-weeks"
-                    />
-                  </div>
-                </div>
-                <Button 
-                  className="w-full" 
-                  onClick={handleCreateForecast}
-                  disabled={!newForecastName || !newOpeningBalance || createForecastMutation.isPending}
-                  data-testid="button-create-forecast"
-                >
-                  {createForecastMutation.isPending ? "Creating..." : "Create Forecast"}
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
         </div>
       </header>
 
-      <main className="p-6">
-        {forecasts.length === 0 ? (
-          <Card className="p-12 text-center">
-            <TrendingUp className="w-12 h-12 mx-auto text-muted-foreground mb-4" />
-            <h2 className="text-xl font-semibold mb-2">No Forecasts Yet</h2>
-            <p className="text-muted-foreground mb-4">
-              Create your first cash forecast to predict future cash flow based on your transaction history.
-            </p>
-            <Button onClick={() => setShowNewForecast(true)} data-testid="button-create-first-forecast">
-              <Plus className="w-4 h-4 mr-2" />
-              Create Your First Forecast
-            </Button>
-          </Card>
-        ) : (
-          <div className="space-y-6">
-            <div className="flex items-center gap-4">
-              <Label>Select Forecast:</Label>
-              <Select 
-                value={selectedForecastId?.toString() || ""} 
-                onValueChange={(v) => setSelectedForecastId(parseInt(v))}
-              >
-                <SelectTrigger className="w-64" data-testid="select-forecast">
-                  <SelectValue placeholder="Choose a forecast" />
-                </SelectTrigger>
-                <SelectContent>
-                  {forecasts.map(f => (
-                    <SelectItem key={f.id} value={f.id.toString()}>
-                      {f.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {selectedForecast && (
-                <Button 
-                  variant="destructive" 
-                  size="sm"
-                  onClick={() => deleteForecastMutation.mutate(selectedForecast.id)}
-                  data-testid="button-delete-forecast"
+      <main className="p-6 space-y-6">
+        {/* Bank Balance + Summary Row */}
+        <div className="grid gap-4 md:grid-cols-4">
+          <Card className="p-4">
+            <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <DollarSign className="w-4 h-4" />
+                <span className="text-sm">Current Bank Balance</span>
+              </div>
+              {!editingBalance && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6"
+                  onClick={() => {
+                    setEditingBalance(true);
+                    setBalanceInput(bankBalanceData?.amount || "0");
+                  }}
+                  data-testid="button-edit-balance"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Edit2 className="w-3 h-3" />
                 </Button>
               )}
             </div>
-
-            {selectedForecast && (
+            {editingBalance ? (
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  value={balanceInput}
+                  onChange={(e) => setBalanceInput(e.target.value)}
+                  className="h-8 text-lg font-bold"
+                  data-testid="input-bank-balance"
+                  autoFocus
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") updateBalanceMutation.mutate(balanceInput);
+                    if (e.key === "Escape") setEditingBalance(false);
+                  }}
+                />
+                <Button size="icon" className="h-8 w-8" onClick={() => updateBalanceMutation.mutate(balanceInput)} data-testid="button-save-balance">
+                  <Check className="w-4 h-4" />
+                </Button>
+                <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setEditingBalance(false)} data-testid="button-cancel-balance">
+                  <X className="w-4 h-4" />
+                </Button>
+              </div>
+            ) : (
               <>
-                <div className="grid gap-4 md:grid-cols-4">
-                  <Card className="p-4">
-                    <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                      <DollarSign className="w-4 h-4" />
-                      <span className="text-sm">Opening Balance</span>
-                    </div>
-                    <p className="text-2xl font-bold text-foreground">
-                      ${summaryMetrics.currentBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                    </p>
-                  </Card>
-                  <Card className="p-4">
-                    <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                      <TrendingUp className="w-4 h-4" />
-                      <span className="text-sm">Projected Balance</span>
-                    </div>
-                    <p className={`text-2xl font-bold ${summaryMetrics.projectedBalance >= 0 ? "text-foreground" : "text-destructive"}`}>
-                      ${summaryMetrics.projectedBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                    </p>
-                  </Card>
-                  <Card className="p-4">
-                    <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                      <Calendar className="w-4 h-4" />
-                      <span className="text-sm">Avg Weekly Net</span>
-                    </div>
-                    <p className={`text-2xl font-bold ${summaryMetrics.avgWeeklyNet >= 0 ? "text-foreground" : "text-destructive"}`}>
-                      ${summaryMetrics.avgWeeklyNet.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                    </p>
-                  </Card>
-                  <Card className="p-4">
-                    <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                      <Settings className="w-4 h-4" />
-                      <span className="text-sm">Lowest Point</span>
-                    </div>
-                    <p className={`text-2xl font-bold ${summaryMetrics.lowPoint >= 0 ? "text-foreground" : "text-destructive"}`}>
-                      ${summaryMetrics.lowPoint.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                    </p>
-                  </Card>
-                </div>
-
-                <Card className="p-6">
-                  <h3 className="text-lg font-semibold mb-4">Projected Cash Balance</h3>
-                  <div className="h-80">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={projectionData}>
-                        <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                        <XAxis dataKey="weekLabel" className="text-xs" />
-                        <YAxis tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} className="text-xs" />
-                        <Tooltip 
-                          formatter={(value: number) => [`$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, ""]}
-                          contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))" }}
-                        />
-                        <Legend />
-                        <ReferenceLine y={0} stroke="hsl(var(--destructive))" strokeDasharray="3 3" />
-                        <Line 
-                          type="monotone" 
-                          dataKey="balance" 
-                          name="With Adjustments"
-                          stroke="hsl(var(--primary))" 
-                          strokeWidth={2}
-                          dot={false}
-                        />
-                        <Line 
-                          type="monotone" 
-                          dataKey="baselineBalance" 
-                          name="Baseline"
-                          stroke="hsl(var(--muted-foreground))" 
-                          strokeWidth={1}
-                          strokeDasharray="5 5"
-                          dot={false}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </Card>
-
-                <Card className="p-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-semibold">Weekly Breakdown</h3>
-                  </div>
-                  <div className="h-64">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={projectionData}>
-                        <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                        <XAxis dataKey="weekLabel" className="text-xs" />
-                        <YAxis tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} className="text-xs" />
-                        <Tooltip 
-                          formatter={(value: number) => [`$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`, ""]}
-                          contentStyle={{ backgroundColor: "hsl(var(--card))", border: "1px solid hsl(var(--border))" }}
-                        />
-                        <Legend />
-                        <Bar dataKey="inflow" name="Avg Inflow" fill="hsl(142 76% 36%)" />
-                        <Bar dataKey="outflow" name="Avg Outflow" fill="hsl(var(--destructive))" />
-                        <Bar dataKey="adjustment" name="Adjustment" fill="hsl(var(--primary))" />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </Card>
-
-                <Card className="p-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-semibold">Manual Adjustments</h3>
-                    <Dialog open={showNewAdjustment} onOpenChange={setShowNewAdjustment}>
-                      <DialogTrigger asChild>
-                        <Button size="sm" data-testid="button-add-adjustment">
-                          <Plus className="w-4 h-4 mr-2" />
-                          Add Adjustment
-                        </Button>
-                      </DialogTrigger>
-                      <DialogContent>
-                        <DialogHeader>
-                          <DialogTitle>Add Manual Adjustment</DialogTitle>
-                        </DialogHeader>
-                        <div className="space-y-4 pt-4">
-                          <div>
-                            <Label>Description</Label>
-                            <Input 
-                              value={adjLabel} 
-                              onChange={(e) => setAdjLabel(e.target.value)}
-                              placeholder="e.g., Expected tax refund"
-                              data-testid="input-adjustment-label"
-                            />
-                          </div>
-                          <div>
-                            <Label>Amount (+ for inflow, - for outflow)</Label>
-                            <Input 
-                              type="number"
-                              value={adjAmount} 
-                              onChange={(e) => setAdjAmount(e.target.value)}
-                              placeholder="e.g., 5000 or -2000"
-                              data-testid="input-adjustment-amount"
-                            />
-                          </div>
-                          <div>
-                            <Label>Effective Date</Label>
-                            <Input 
-                              type="date"
-                              value={adjDate} 
-                              onChange={(e) => setAdjDate(e.target.value)}
-                              data-testid="input-adjustment-date"
-                            />
-                          </div>
-                          <div className="grid grid-cols-2 gap-4">
-                            <div>
-                              <Label>Recurrence</Label>
-                              <Select value={adjRecurrence} onValueChange={setAdjRecurrence}>
-                                <SelectTrigger data-testid="select-recurrence">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="once">One-time</SelectItem>
-                                  <SelectItem value="weekly">Weekly</SelectItem>
-                                  <SelectItem value="monthly">Monthly</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-                            {adjRecurrence !== "once" && (
-                              <div>
-                                <Label>Occurrences</Label>
-                                <Input 
-                                  type="number"
-                                  value={adjRecurrenceCount} 
-                                  onChange={(e) => setAdjRecurrenceCount(e.target.value)}
-                                  min="1"
-                                  data-testid="input-recurrence-count"
-                                />
-                              </div>
-                            )}
-                          </div>
-                          <Button 
-                            className="w-full" 
-                            onClick={handleCreateAdjustment}
-                            disabled={!adjLabel || !adjAmount || !selectedForecastId || createAdjustmentMutation.isPending}
-                            data-testid="button-save-adjustment"
-                          >
-                            {createAdjustmentMutation.isPending ? "Saving..." : "Add Adjustment"}
-                          </Button>
-                        </div>
-                      </DialogContent>
-                    </Dialog>
-                  </div>
-                  
-                  {adjustments.length === 0 ? (
-                    <p className="text-muted-foreground text-center py-8">
-                      No adjustments yet. Add expected income or expenses to refine your forecast.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {adjustments.map(adj => (
-                        <div key={adj.id} className="flex items-center justify-between p-3 bg-secondary/30 rounded-lg">
-                          <div>
-                            <p className="font-medium">{adj.label}</p>
-                            <p className="text-sm text-muted-foreground">
-                              {format(new Date(adj.effectiveDate), "MMM dd, yyyy")}
-                              {adj.recurrence !== "once" && ` (${adj.recurrence}, ${adj.recurrenceCount}x)`}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-4">
-                            <p className={`font-bold ${Number(adj.amount) >= 0 ? "text-foreground" : "text-destructive"}`}>
-                              ${Number(adj.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                            </p>
-                            <Button 
-                              variant="ghost" 
-                              size="sm"
-                              onClick={() => deleteAdjustmentMutation.mutate(adj.id)}
-                              data-testid={`button-delete-adjustment-${adj.id}`}
-                            >
-                              <Trash2 className="w-4 h-4 text-destructive" />
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </Card>
+                <p className="text-2xl font-bold text-foreground" data-testid="text-bank-balance">
+                  ${Number(bankBalanceData?.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </p>
+                {bankBalanceData?.updatedAt && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Updated {format(new Date(bankBalanceData.updatedAt), "MMM d, yyyy h:mm a")}
+                  </p>
+                )}
               </>
             )}
+          </Card>
+
+          <Card className="p-4">
+            <div className="flex items-center gap-2 text-muted-foreground mb-1">
+              <FileSpreadsheet className="w-4 h-4" />
+              <span className="text-sm">Total AR Outstanding</span>
+            </div>
+            <p className="text-2xl font-bold text-foreground" data-testid="text-total-ar">
+              ${summaryMetrics.totalAR.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">{arAgingData.length} invoices</p>
+          </Card>
+
+          <Card className="p-4">
+            <div className="flex items-center gap-2 text-muted-foreground mb-1">
+              <CalendarDays className="w-4 h-4" />
+              <span className="text-sm">Total AP Outstanding</span>
+            </div>
+            <p className="text-2xl font-bold text-destructive" data-testid="text-total-ap">
+              ${summaryMetrics.totalAP.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">{apAgingData.length} bills</p>
+          </Card>
+
+          <Card className="p-4">
+            <div className="flex items-center gap-2 text-muted-foreground mb-1">
+              <TrendingUp className="w-4 h-4" />
+              <span className="text-sm">Projected End Balance</span>
+            </div>
+            <p className={`text-2xl font-bold ${summaryMetrics.projectedBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid="text-projected-balance">
+              ${summaryMetrics.projectedBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            </p>
+            {forecastData.length > 0 && (
+              <p className={`text-xs mt-1 ${summaryMetrics.lowPoint >= 0 ? "text-muted-foreground" : "text-destructive"}`}>
+                Low: ${summaryMetrics.lowPoint.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              </p>
+            )}
+          </Card>
+        </div>
+
+        {/* Cash Forecast Chart */}
+        {forecastData.length > 0 && (
+          <Card className="p-6">
+            <div className="flex items-center gap-2 mb-4">
+              <BarChart3 className="w-5 h-5 text-muted-foreground" />
+              <h3 className="text-lg font-semibold">Cash Flow Projection</h3>
+            </div>
+            <div className="h-80">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={forecastData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis dataKey="weekLabel" stroke="hsl(var(--muted-foreground))" />
+                  <YAxis
+                    tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`}
+                    stroke="hsl(var(--muted-foreground))"
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
+                      borderRadius: "8px",
+                    }}
+                    formatter={(value: number, name: string) => [
+                      `$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+                      name,
+                    ]}
+                  />
+                  <Legend />
+                  <ReferenceLine y={0} stroke="hsl(var(--destructive))" strokeDasharray="3 3" label="Zero" />
+                  <Line
+                    type="monotone"
+                    dataKey="balance"
+                    name="Projected Balance"
+                    stroke="hsl(var(--primary))"
+                    strokeWidth={2}
+                    dot={{ r: 4 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+        )}
+
+        {/* Weekly Forecast Breakdown Table */}
+        {forecastData.length > 0 && (
+          <Card className="p-6">
+            <h3 className="text-lg font-semibold mb-4">Weekly Forecast Breakdown</h3>
+            <div className="border rounded-lg overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Week Of</TableHead>
+                    <TableHead className="text-right">AR Collections</TableHead>
+                    <TableHead className="text-right">AP Payments</TableHead>
+                    <TableHead className="text-right">Net</TableHead>
+                    <TableHead className="text-right">Running Balance</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {forecastData.map((week, i) => (
+                    <TableRow key={i} data-testid={`forecast-row-${i}`}>
+                      <TableCell className="font-medium">{week.weekLabel}</TableCell>
+                      <TableCell className="text-right font-mono text-foreground">
+                        ${week.arIn.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-destructive">
+                        ${week.apOut.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono ${week.net >= 0 ? "text-foreground" : "text-destructive"}`}>
+                        ${week.net.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono font-semibold ${week.balance >= 0 ? "text-foreground" : "text-destructive"}`}>
+                        ${week.balance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </Card>
+        )}
+
+        {/* AP Aging Section */}
+        <Card className="p-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="text-lg font-semibold">Accounts Payable Aging</h3>
+              <p className="text-sm text-muted-foreground">Import AP aging to schedule upcoming payments</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                ref={apFileRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                onChange={handleApFileChange}
+                data-testid="input-ap-file"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => apFileRef.current?.click()}
+                disabled={importApMutation.isPending}
+                data-testid="button-import-ap"
+              >
+                <Upload className="w-4 h-4 mr-2" />
+                {importApMutation.isPending ? "Importing..." : "Import CSV"}
+              </Button>
+              {apAgingData.length > 0 && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => clearApMutation.mutate()}
+                  disabled={clearApMutation.isPending}
+                  data-testid="button-clear-ap"
+                >
+                  <Trash2 className="w-4 h-4 mr-2" />
+                  Clear All
+                </Button>
+              )}
+            </div>
           </div>
+
+          {apAgingData.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              <FileSpreadsheet className="w-10 h-10 mx-auto mb-2 opacity-50" />
+              <p>No AP aging data. Import a CSV to get started.</p>
+              <p className="text-xs mt-1">Expected columns: Vendor Name, Invoice Number, Invoice Date, Due Date, Amount</p>
+            </div>
+          ) : (
+            <ScrollArea className="h-[400px]">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Vendor</TableHead>
+                    <TableHead>Invoice #</TableHead>
+                    <TableHead>Invoice Date</TableHead>
+                    <TableHead>Due Date</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                    <TableHead>Scheduled Pay Date</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {apAgingData.map((ap) => (
+                    <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`}>
+                      <TableCell className="font-medium">{ap.vendorName}</TableCell>
+                      <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {format(new Date(ap.invoiceDate), "MM/dd/yyyy")}
+                      </TableCell>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {format(new Date(ap.dueDate), "MM/dd/yyyy")}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-destructive">
+                        ${Number(ap.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </TableCell>
+                      <TableCell>
+                        {editingApId === ap.id ? (
+                          <div className="flex items-center gap-1">
+                            <Input
+                              type="date"
+                              value={overrideDateInput}
+                              onChange={(e) => setOverrideDateInput(e.target.value)}
+                              className="h-8 w-40"
+                              data-testid={`input-override-date-${ap.id}`}
+                            />
+                            <Button
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => {
+                                overrideDateMutation.mutate({
+                                  id: ap.id,
+                                  overridePayDate: overrideDateInput || null,
+                                });
+                              }}
+                              data-testid={`button-save-override-${ap.id}`}
+                            >
+                              <Check className="w-3 h-3" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8"
+                              onClick={() => {
+                                if (ap.overridePayDate) {
+                                  overrideDateMutation.mutate({ id: ap.id, overridePayDate: null });
+                                }
+                                setEditingApId(null);
+                              }}
+                              data-testid={`button-cancel-override-${ap.id}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className={`font-mono ${ap.overridePayDate ? "text-primary font-semibold" : "text-muted-foreground"}`}>
+                              {format(new Date(ap.overridePayDate || ap.dueDate), "MM/dd/yyyy")}
+                            </span>
+                            {ap.overridePayDate && (
+                              <span className="text-xs text-primary">(manual)</span>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-6 w-6"
+                              onClick={() => {
+                                setEditingApId(ap.id);
+                                setOverrideDateInput(
+                                  format(new Date(ap.overridePayDate || ap.dueDate), "yyyy-MM-dd")
+                                );
+                              }}
+                              data-testid={`button-edit-pay-date-${ap.id}`}
+                            >
+                              <Edit2 className="w-3 h-3" />
+                            </Button>
+                          </div>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollArea>
+          )}
+          {apAgingData.length > 0 && (
+            <div className="mt-3 flex justify-end text-sm text-muted-foreground">
+              Total: <span className="font-semibold text-destructive ml-1" data-testid="text-ap-total">
+                ${apAgingData.reduce((sum, ap) => sum + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+          )}
+        </Card>
+
+        {/* AR Aging Section */}
+        <Card className="p-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="text-lg font-semibold">Accounts Receivable Aging</h3>
+              <p className="text-sm text-muted-foreground">Import AR aging to forecast collections (net 30 default)</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                ref={arFileRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                onChange={handleArFileChange}
+                data-testid="input-ar-file"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => arFileRef.current?.click()}
+                disabled={importArMutation.isPending}
+                data-testid="button-import-ar"
+              >
+                <Upload className="w-4 h-4 mr-2" />
+                {importArMutation.isPending ? "Importing..." : "Import CSV"}
+              </Button>
+              {arAgingData.length > 0 && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => clearArMutation.mutate()}
+                  disabled={clearArMutation.isPending}
+                  data-testid="button-clear-ar"
+                >
+                  <Trash2 className="w-4 h-4 mr-2" />
+                  Clear All
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {arAgingData.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              <FileSpreadsheet className="w-10 h-10 mx-auto mb-2 opacity-50" />
+              <p>No AR aging data. Import a CSV to get started.</p>
+              <p className="text-xs mt-1">Expected columns: Customer Name, Invoice Number, Invoice Date, Due Date, Amount</p>
+            </div>
+          ) : (
+            <ScrollArea className="h-[400px]">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Customer</TableHead>
+                    <TableHead>Invoice #</TableHead>
+                    <TableHead>Invoice Date</TableHead>
+                    <TableHead>Due Date</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                    <TableHead>Days Past Due</TableHead>
+                    <TableHead>Avg Days to Pay</TableHead>
+                    <TableHead>Projected Collection</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {arWithProjectedDates.map((ar) => (
+                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`}>
+                      <TableCell className="font-medium">{ar.customerName}</TableCell>
+                      <TableCell className="text-muted-foreground">{ar.invoiceNumber}</TableCell>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {format(new Date(ar.invoiceDate), "MM/dd/yyyy")}
+                      </TableCell>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {format(new Date(ar.dueDate), "MM/dd/yyyy")}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-foreground">
+                        ${Number(ar.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </TableCell>
+                      <TableCell className={`font-mono ${(ar.daysPastDue || 0) > 0 ? "text-destructive" : "text-muted-foreground"}`}>
+                        {ar.daysPastDue || 0}
+                      </TableCell>
+                      <TableCell className="font-mono text-muted-foreground">
+                        {ar.avgDaysToPay}
+                        {!customerHistoryMap.has(ar.customerName) && (
+                          <span className="text-xs ml-1">(default)</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="font-mono font-semibold text-primary">
+                        {format(ar.projectedCollectionDate, "MM/dd/yyyy")}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </ScrollArea>
+          )}
+          {arAgingData.length > 0 && (
+            <div className="mt-3 flex justify-end text-sm text-muted-foreground">
+              Total: <span className="font-semibold text-foreground ml-1" data-testid="text-ar-total">
+                ${arAgingData.reduce((sum, ar) => sum + Number(ar.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+          )}
+        </Card>
+
+        {/* Customer Payment History */}
+        {customerHistory.length > 0 && (
+          <Card className="p-6">
+            <h3 className="text-lg font-semibold mb-4">Customer Payment History</h3>
+            <p className="text-sm text-muted-foreground mb-3">Average days to pay calculated from AR aging data</p>
+            <div className="border rounded-lg overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Customer</TableHead>
+                    <TableHead className="text-right">Avg Days to Pay</TableHead>
+                    <TableHead className="text-right">Invoice Count</TableHead>
+                    <TableHead>Last Updated</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {customerHistory.map((ch) => (
+                    <TableRow key={ch.id} data-testid={`customer-history-row-${ch.id}`}>
+                      <TableCell className="font-medium">{ch.customerName}</TableCell>
+                      <TableCell className="text-right font-mono">{ch.avgDaysToPay}</TableCell>
+                      <TableCell className="text-right font-mono">{ch.invoiceCount}</TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {ch.lastUpdated ? format(new Date(ch.lastUpdated), "MMM d, yyyy") : "—"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </Card>
         )}
       </main>
     </div>

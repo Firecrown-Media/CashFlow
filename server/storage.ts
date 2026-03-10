@@ -7,6 +7,10 @@ import {
   cashForecasts,
   cashForecastAdjustments,
   users,
+  apAging,
+  arAging,
+  bankBalance,
+  arCustomerHistory,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -19,7 +23,15 @@ import {
   type InsertCashForecast,
   type CashForecastAdjustment,
   type InsertCashForecastAdjustment,
-  type User
+  type User,
+  type ApAging,
+  type InsertApAging,
+  type ArAging,
+  type InsertArAging,
+  type BankBalance,
+  type InsertBankBalance,
+  type ArCustomerHistory,
+  type InsertArCustomerHistory,
 } from "@shared/schema";
 import { eq, isNull, inArray } from "drizzle-orm";
 import bcrypt from "bcrypt";
@@ -72,6 +84,26 @@ export interface IStorage {
   createCashForecastAdjustment(adjustment: InsertCashForecastAdjustment): Promise<CashForecastAdjustment>;
   updateCashForecastAdjustment(id: number, adjustment: Partial<InsertCashForecastAdjustment>): Promise<CashForecastAdjustment | undefined>;
   deleteCashForecastAdjustment(id: number): Promise<boolean>;
+
+  // Bank Balance
+  getBankBalance(): Promise<BankBalance | undefined>;
+  upsertBankBalance(amount: string): Promise<BankBalance>;
+
+  // AP Aging
+  getApAging(): Promise<ApAging[]>;
+  createApAgingBatch(items: InsertApAging[]): Promise<ApAging[]>;
+  updateApAgingOverrideDate(id: number, overridePayDate: Date | null): Promise<ApAging | undefined>;
+  clearApAging(): Promise<void>;
+
+  // AR Aging
+  getArAging(): Promise<ArAging[]>;
+  createArAgingBatch(items: InsertArAging[]): Promise<ArAging[]>;
+  clearArAging(): Promise<void>;
+  clearArCustomerHistory(): Promise<void>;
+
+  // AR Customer History
+  getArCustomerHistory(): Promise<ArCustomerHistory[]>;
+  upsertArCustomerHistory(customerName: string, avgDaysToPay: number, invoiceCount: number): Promise<ArCustomerHistory>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -297,6 +329,94 @@ export class DatabaseStorage implements IStorage {
   async deleteCashForecastAdjustment(id: number): Promise<boolean> {
     await db.delete(cashForecastAdjustments).where(eq(cashForecastAdjustments.id, id));
     return true;
+  }
+
+  // Bank Balance methods
+  async getBankBalance(): Promise<BankBalance | undefined> {
+    const [balance] = await db.select().from(bankBalance).limit(1);
+    return balance;
+  }
+
+  async upsertBankBalance(amount: string): Promise<BankBalance> {
+    const existing = await this.getBankBalance();
+    if (existing) {
+      const [updated] = await db
+        .update(bankBalance)
+        .set({ amount, updatedAt: new Date() })
+        .where(eq(bankBalance.id, existing.id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db
+      .insert(bankBalance)
+      .values({ amount })
+      .returning();
+    return created;
+  }
+
+  // AP Aging methods
+  async getApAging(): Promise<ApAging[]> {
+    return await db.select().from(apAging).orderBy(apAging.dueDate);
+  }
+
+  async createApAgingBatch(items: InsertApAging[]): Promise<ApAging[]> {
+    if (items.length === 0) return [];
+    const created = await db.insert(apAging).values(items).returning();
+    return created;
+  }
+
+  async updateApAgingOverrideDate(id: number, overridePayDate: Date | null): Promise<ApAging | undefined> {
+    const [updated] = await db
+      .update(apAging)
+      .set({ overridePayDate })
+      .where(eq(apAging.id, id))
+      .returning();
+    return updated;
+  }
+
+  async clearApAging(): Promise<void> {
+    await db.delete(apAging);
+  }
+
+  // AR Aging methods
+  async getArAging(): Promise<ArAging[]> {
+    return await db.select().from(arAging).orderBy(arAging.dueDate);
+  }
+
+  async createArAgingBatch(items: InsertArAging[]): Promise<ArAging[]> {
+    if (items.length === 0) return [];
+    const created = await db.insert(arAging).values(items).returning();
+    return created;
+  }
+
+  async clearArAging(): Promise<void> {
+    await db.delete(arAging);
+  }
+
+  async clearArCustomerHistory(): Promise<void> {
+    await db.delete(arCustomerHistory);
+  }
+
+  // AR Customer History methods
+  async getArCustomerHistory(): Promise<ArCustomerHistory[]> {
+    return await db.select().from(arCustomerHistory).orderBy(arCustomerHistory.customerName);
+  }
+
+  async upsertArCustomerHistory(customerName: string, avgDaysToPay: number, invoiceCount: number): Promise<ArCustomerHistory> {
+    const [existing] = await db.select().from(arCustomerHistory).where(eq(arCustomerHistory.customerName, customerName));
+    if (existing) {
+      const [updated] = await db
+        .update(arCustomerHistory)
+        .set({ avgDaysToPay, invoiceCount, lastUpdated: new Date() })
+        .where(eq(arCustomerHistory.id, existing.id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db
+      .insert(arCustomerHistory)
+      .values({ customerName, avgDaysToPay, invoiceCount })
+      .returning();
+    return created;
   }
 }
 

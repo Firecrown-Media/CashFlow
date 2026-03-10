@@ -663,6 +663,258 @@ export async function registerRoutes(
     res.json({ message: "Adjustment deleted" });
   });
 
+  // Bank Balance routes
+  app.get("/api/bank-balance", async (req, res) => {
+    const balance = await storage.getBankBalance();
+    res.json(balance || { id: 0, amount: "0", updatedAt: new Date() });
+  });
+
+  app.put("/api/bank-balance", async (req, res) => {
+    try {
+      const { amount } = req.body;
+      if (amount === undefined || amount === null) {
+        return res.status(400).json({ message: "Amount is required" });
+      }
+      const balance = await storage.upsertBankBalance(String(amount));
+      res.json(balance);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update bank balance" });
+    }
+  });
+
+  // AP Aging routes
+  app.get("/api/ap-aging", async (req, res) => {
+    const items = await storage.getApAging();
+    res.json(items);
+  });
+
+  app.post("/api/ap-aging/import", upload.single("file"), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No file provided" });
+      }
+
+      const csvContent = req.file.buffer.toString("utf-8").replace(/^\uFEFF/, "");
+      const parsed = Papa.parse(csvContent, { header: true, skipEmptyLines: true });
+
+      if (!parsed.data || parsed.data.length === 0) {
+        return res.status(400).json({ message: "CSV file is empty or invalid" });
+      }
+
+      await storage.clearApAging();
+
+      const batchId = `ap_${Date.now()}`;
+      const items: any[] = [];
+      const errors: Array<{ row: number; reason: string }> = [];
+
+      for (let i = 0; i < (parsed.data as Record<string, string>[]).length; i++) {
+        const row = (parsed.data as Record<string, string>[])[i];
+        try {
+          const vendorName = row["Vendor Name"] || row["vendor_name"] || row["Vendor"] || row["Name"] || "";
+          const invoiceNumber = row["Invoice Number"] || row["invoice_number"] || row["Invoice #"] || row["Invoice"] || row["Num"] || "";
+          const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Date"] || "";
+          const dueDateStr = row["Due Date"] || row["due_date"] || row["Due"] || "";
+          const amountStr = row["Amount"] || row["amount"] || row["Balance"] || row["Open Balance"] || "";
+
+          if (!vendorName.trim()) {
+            errors.push({ row: i + 2, reason: "Missing vendor name" });
+            continue;
+          }
+
+          const invoiceDate = parseDate(invoiceDateStr);
+          const dueDate = parseDate(dueDateStr);
+          const amount = parseFloat(amountStr.replace(/[,$]/g, ""));
+
+          if (!invoiceDate) {
+            errors.push({ row: i + 2, reason: `Invalid invoice date "${invoiceDateStr}"` });
+            continue;
+          }
+          if (!dueDate) {
+            errors.push({ row: i + 2, reason: `Invalid due date "${dueDateStr}"` });
+            continue;
+          }
+          if (isNaN(amount)) {
+            errors.push({ row: i + 2, reason: `Invalid amount "${amountStr}"` });
+            continue;
+          }
+
+          items.push({
+            vendorName: vendorName.trim(),
+            invoiceNumber: invoiceNumber.trim() || "N/A",
+            invoiceDate,
+            dueDate,
+            amount: String(Math.abs(amount)),
+            status: "pending",
+            importBatchId: batchId,
+          });
+        } catch (err) {
+          errors.push({ row: i + 2, reason: err instanceof Error ? err.message : "Unknown error" });
+        }
+      }
+
+      const created = await storage.createApAgingBatch(items);
+      res.json({
+        message: "AP Aging import complete",
+        importedCount: created.length,
+        skippedCount: errors.length,
+        errors: errors.length > 0 ? errors : undefined,
+      });
+    } catch (err) {
+      console.error("AP Aging import error:", err);
+      res.status(400).json({ message: "Failed to parse CSV file" });
+    }
+  });
+
+  app.patch("/api/ap-aging/:id/override-date", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { overridePayDate } = req.body;
+      const updated = await storage.updateApAgingOverrideDate(
+        id,
+        overridePayDate ? new Date(overridePayDate) : null
+      );
+      if (!updated) {
+        return res.status(404).json({ message: "AP aging entry not found" });
+      }
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update override date" });
+    }
+  });
+
+  app.delete("/api/ap-aging", async (req, res) => {
+    await storage.clearApAging();
+    res.json({ message: "AP aging data cleared" });
+  });
+
+  // AR Aging routes
+  app.get("/api/ar-aging", async (req, res) => {
+    const items = await storage.getArAging();
+    res.json(items);
+  });
+
+  app.post("/api/ar-aging/import", upload.single("file"), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No file provided" });
+      }
+
+      const csvContent = req.file.buffer.toString("utf-8").replace(/^\uFEFF/, "");
+      const parsed = Papa.parse(csvContent, { header: true, skipEmptyLines: true });
+
+      if (!parsed.data || parsed.data.length === 0) {
+        return res.status(400).json({ message: "CSV file is empty or invalid" });
+      }
+
+      await storage.clearArAging();
+
+      const batchId = `ar_${Date.now()}`;
+      const items: any[] = [];
+      const errors: Array<{ row: number; reason: string }> = [];
+
+      for (let i = 0; i < (parsed.data as Record<string, string>[]).length; i++) {
+        const row = (parsed.data as Record<string, string>[])[i];
+        try {
+          const customerName = row["Customer Name"] || row["customer_name"] || row["Customer"] || row["Name"] || "";
+          const invoiceNumber = row["Invoice Number"] || row["invoice_number"] || row["Invoice #"] || row["Invoice"] || row["Num"] || "";
+          const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Date"] || "";
+          const dueDateStr = row["Due Date"] || row["due_date"] || row["Due"] || "";
+          const amountStr = row["Amount"] || row["amount"] || row["Balance"] || row["Open Balance"] || "";
+          const daysPastDueStr = row["Days Past Due"] || row["days_past_due"] || row["Past Due"] || "";
+
+          if (!customerName.trim()) {
+            errors.push({ row: i + 2, reason: "Missing customer name" });
+            continue;
+          }
+
+          const invoiceDate = parseDate(invoiceDateStr);
+          const dueDate = parseDate(dueDateStr);
+          const amount = parseFloat(amountStr.replace(/[,$]/g, ""));
+          const daysPastDue = daysPastDueStr ? parseInt(daysPastDueStr) : 0;
+
+          if (!invoiceDate) {
+            errors.push({ row: i + 2, reason: `Invalid invoice date "${invoiceDateStr}"` });
+            continue;
+          }
+          if (!dueDate) {
+            errors.push({ row: i + 2, reason: `Invalid due date "${dueDateStr}"` });
+            continue;
+          }
+          if (isNaN(amount)) {
+            errors.push({ row: i + 2, reason: `Invalid amount "${amountStr}"` });
+            continue;
+          }
+
+          items.push({
+            customerName: customerName.trim(),
+            invoiceNumber: invoiceNumber.trim() || "N/A",
+            invoiceDate,
+            dueDate,
+            amount: String(Math.abs(amount)),
+            daysPastDue: isNaN(daysPastDue) ? 0 : daysPastDue,
+            status: "open",
+            importBatchId: batchId,
+          });
+        } catch (err) {
+          errors.push({ row: i + 2, reason: err instanceof Error ? err.message : "Unknown error" });
+        }
+      }
+
+      const created = await storage.createArAgingBatch(items);
+      res.json({
+        message: "AR Aging import complete",
+        importedCount: created.length,
+        skippedCount: errors.length,
+        errors: errors.length > 0 ? errors : undefined,
+      });
+    } catch (err) {
+      console.error("AR Aging import error:", err);
+      res.status(400).json({ message: "Failed to parse CSV file" });
+    }
+  });
+
+  app.delete("/api/ar-aging", async (req, res) => {
+    await storage.clearArAging();
+    await storage.clearArCustomerHistory();
+    res.json({ message: "AR aging data cleared" });
+  });
+
+  // AR Customer History routes
+  app.get("/api/ar-customer-history", async (req, res) => {
+    const history = await storage.getArCustomerHistory();
+    res.json(history);
+  });
+
+  app.post("/api/ar-customer-history/calculate", async (req, res) => {
+    try {
+      const arItems = await storage.getArAging();
+      const customerInvoices = new Map<string, { totalDays: number; count: number }>();
+
+      for (const item of arItems) {
+        const invoiceDate = new Date(item.invoiceDate);
+        const dueDate = new Date(item.dueDate);
+        const daysToPay = Math.max(0, Math.round((dueDate.getTime() - invoiceDate.getTime()) / (1000 * 60 * 60 * 24)));
+        const actualDays = item.daysPastDue ? daysToPay + item.daysPastDue : daysToPay;
+
+        const existing = customerInvoices.get(item.customerName) || { totalDays: 0, count: 0 };
+        existing.totalDays += actualDays;
+        existing.count += 1;
+        customerInvoices.set(item.customerName, existing);
+      }
+
+      const results: any[] = [];
+      for (const [customerName, data] of customerInvoices.entries()) {
+        const avgDaysToPay = Math.round(data.totalDays / data.count);
+        const result = await storage.upsertArCustomerHistory(customerName, avgDaysToPay, data.count);
+        results.push(result);
+      }
+
+      res.json({ message: "Customer history calculated", customersUpdated: results.length, history: results });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to calculate customer history" });
+    }
+  });
+
   // Seed Data
   await seedDatabase();
 

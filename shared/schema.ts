@@ -151,3 +151,80 @@ export type CashForecast = typeof cashForecasts.$inferSelect;
 export type InsertCashForecast = z.infer<typeof insertCashForecastSchema>;
 export type CashForecastAdjustment = typeof cashForecastAdjustments.$inferSelect;
 export type InsertCashForecastAdjustment = z.infer<typeof insertCashForecastAdjustmentSchema>;
+
+// AP Aging table
+export const apAging = pgTable("ap_aging", {
+  id: serial("id").primaryKey(),
+  vendorName: text("vendor_name").notNull(),
+  invoiceNumber: text("invoice_number").notNull(),
+  invoiceDate: timestamp("invoice_date").notNull(),
+  dueDate: timestamp("due_date").notNull(),
+  amount: numeric("amount").notNull(),
+  overridePayDate: timestamp("override_pay_date"),
+  status: text("status").notNull().default("pending"),
+  importBatchId: text("import_batch_id"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// AR Aging table
+export const arAging = pgTable("ar_aging", {
+  id: serial("id").primaryKey(),
+  customerName: text("customer_name").notNull(),
+  invoiceNumber: text("invoice_number").notNull(),
+  invoiceDate: timestamp("invoice_date").notNull(),
+  dueDate: timestamp("due_date").notNull(),
+  amount: numeric("amount").notNull(),
+  daysPastDue: integer("days_past_due").default(0),
+  status: text("status").notNull().default("open"),
+  importBatchId: text("import_batch_id"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Bank Balance table (single row, updated in place)
+export const bankBalance = pgTable("bank_balance", {
+  id: serial("id").primaryKey(),
+  amount: numeric("amount").notNull().default("0"),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// AR Customer History table (avg days to pay per customer)
+export const arCustomerHistory = pgTable("ar_customer_history", {
+  id: serial("id").primaryKey(),
+  customerName: text("customer_name").notNull().unique(),
+  avgDaysToPay: integer("avg_days_to_pay").notNull().default(30),
+  invoiceCount: integer("invoice_count").notNull().default(0),
+  lastUpdated: timestamp("last_updated").defaultNow(),
+});
+
+// AP/AR Schemas
+export const insertApAgingSchema = createInsertSchema(apAging).omit({ id: true, createdAt: true }).extend({
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+  invoiceDate: z.string().or(z.date()).transform(val => new Date(val)),
+  dueDate: z.string().or(z.date()).transform(val => new Date(val)),
+  overridePayDate: z.string().or(z.date()).transform(val => new Date(val)).nullable().optional(),
+});
+
+export const insertArAgingSchema = createInsertSchema(arAging).omit({ id: true, createdAt: true }).extend({
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+  invoiceDate: z.string().or(z.date()).transform(val => new Date(val)),
+  dueDate: z.string().or(z.date()).transform(val => new Date(val)),
+});
+
+export const insertBankBalanceSchema = createInsertSchema(bankBalance).omit({ id: true, updatedAt: true }).extend({
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+});
+
+export const insertArCustomerHistorySchema = createInsertSchema(arCustomerHistory).omit({ id: true, lastUpdated: true }).extend({
+  avgDaysToPay: z.number().int().min(0),
+  invoiceCount: z.number().int().min(0),
+});
+
+// AP/AR Types
+export type ApAging = typeof apAging.$inferSelect;
+export type InsertApAging = z.infer<typeof insertApAgingSchema>;
+export type ArAging = typeof arAging.$inferSelect;
+export type InsertArAging = z.infer<typeof insertArAgingSchema>;
+export type BankBalance = typeof bankBalance.$inferSelect;
+export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
+export type ArCustomerHistory = typeof arCustomerHistory.$inferSelect;
+export type InsertArCustomerHistory = z.infer<typeof insertArCustomerHistorySchema>;
