@@ -343,7 +343,7 @@ export async function registerRoutes(
           const amountStr = row.amount || row.Amount || "";
           const description = row.description || row.Description || "";
           const categoryStr = row.category || row.Category || "";
-          const subsidiaryStr = row.subsidiary || row.Subsidiary || "";
+          const subsidiaryStr = row.subsidiary || row.Subsidiary || row.entity || row.Entity || row["Company"] || row["company"] || row["Legal Entity"] || row["legal_entity"] || "";
 
           // Validate fields
           const validationErrors: string[] = [];
@@ -386,12 +386,19 @@ export async function registerRoutes(
             categoryId = categoryMap.get(categoryStr.toLowerCase());
           }
 
-          // Try to match subsidiary if provided
           let subsidiaryId: number | null = null;
           if (subsidiaryStr && subsidiaryStr.trim() !== "") {
-            const matchedId = subsidiaryMap.get(subsidiaryStr.toLowerCase());
-            if (matchedId) {
-              subsidiaryId = matchedId;
+            const subLower = subsidiaryStr.trim().toLowerCase();
+            const exactMatch = subsidiaryMap.get(subLower);
+            if (exactMatch) {
+              subsidiaryId = exactMatch;
+            } else {
+              for (const [subName, subId] of subsidiaryMap.entries()) {
+                if (subLower.includes(subName) || subName.includes(subLower)) {
+                  subsidiaryId = subId;
+                  break;
+                }
+              }
             }
           }
 
