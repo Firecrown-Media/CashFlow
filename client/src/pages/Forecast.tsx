@@ -280,7 +280,7 @@ export default function Forecast() {
 
       if (outflow.frequency === "once") {
         events.push({ date: start, arIn: 0, apOut: 0, manualOut: amount, manualCategory: outflow.name });
-      } else if (["weekly", "biweekly", "monthly"].includes(outflow.frequency)) {
+      } else if (["weekly", "biweekly", "bimonthly", "monthly"].includes(outflow.frequency)) {
         const end = outflow.endDate ? new Date(outflow.endDate) : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
         let current = new Date(start);
         let safetyCounter = 0;
@@ -290,6 +290,8 @@ export default function Forecast() {
             current.setDate(current.getDate() + 7);
           } else if (outflow.frequency === "biweekly") {
             current.setDate(current.getDate() + 14);
+          } else if (outflow.frequency === "bimonthly") {
+            current.setMonth(current.getMonth() + 2);
           } else if (outflow.frequency === "monthly") {
             current.setMonth(current.getMonth() + 1);
           }
@@ -1284,6 +1286,7 @@ export default function Forecast() {
                     <SelectItem value="once">One-time</SelectItem>
                     <SelectItem value="weekly">Weekly</SelectItem>
                     <SelectItem value="biweekly">Bi-weekly</SelectItem>
+                    <SelectItem value="bimonthly">Bi-monthly</SelectItem>
                     <SelectItem value="monthly">Monthly</SelectItem>
                   </SelectContent>
                 </Select>
