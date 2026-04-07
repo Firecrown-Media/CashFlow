@@ -739,7 +739,7 @@ export async function registerRoutes(
           const invoiceNumber = row["Invoice Number"] || row["invoice_number"] || row["Invoice #"] || row["Invoice"] || row["Num"] || "";
           const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Bill Date"] || row["Date"] || "";
           const dueDateStr = row["Due Date"] || row["due_date"] || row["Bill Due At"] || row["Due"] || "";
-          const amountStr = row["Amount"] || row["amount"] || row["Balance"] || row["Open Balance"] || "";
+          const amountStr = row["Amount"] || row["amount"] || row["Total Due"] || row["total_due"] || row["Total"] || row["Balance"] || row["Open Balance"] || row["Subtotal"] || "";
           const category = row["Category"] || row["category"] || row["Type"] || row["type"] || "";
 
           if (!vendorName.trim()) {
@@ -911,7 +911,7 @@ export async function registerRoutes(
           const invoiceNumber = row["Invoice Number"] || row["invoice_number"] || row["Invoice #"] || row["Invoice"] || row["Num"] || "";
           const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Bill Date"] || row["Date"] || "";
           const dueDateStr = row["Due Date"] || row["due_date"] || row["Bill Due At"] || row["Due"] || "";
-          const amountStr = row["Amount"] || row["amount"] || row["Balance"] || row["Open Balance"] || "";
+          const amountStr = row["Amount"] || row["amount"] || row["Total Due"] || row["total_due"] || row["Total"] || row["Balance"] || row["Open Balance"] || row["Subtotal"] || "";
           const daysPastDueStr = row["Days Past Due"] || row["days_past_due"] || row["Past Due"] || row["Days Outstanding"] || row["DPD"] || "";
 
           if (!customerName.trim()) {
