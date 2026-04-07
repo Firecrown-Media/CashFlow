@@ -11,7 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
@@ -36,6 +36,8 @@ export default function Forecast() {
   const [drilldownType, setDrilldownType] = useState<"ap" | "ar">("ap");
   const [drilldownEditId, setDrilldownEditId] = useState<number | null>(null);
   const [drilldownDateInput, setDrilldownDateInput] = useState("");
+  const [apSortField, setApSortField] = useState<"vendorName" | "invoiceNumber" | "category" | "invoiceDate" | "dueDate" | "amount" | "overridePayDate" | null>(null);
+  const [apSortDirection, setApSortDirection] = useState<"asc" | "desc">("asc");
   const [showAddOutflow, setShowAddOutflow] = useState(false);
   const [outflowName, setOutflowName] = useState("");
   const [outflowAmount, setOutflowAmount] = useState("");
@@ -222,6 +224,48 @@ export default function Forecast() {
       return true;
     });
   }, [apAgingData, apFilterVendor, apFilterCategory]);
+
+  const sortedApData = useMemo(() => {
+    if (!apSortField) return filteredApData;
+    return [...filteredApData].sort((a, b) => {
+      let aVal: string | number | null;
+      let bVal: string | number | null;
+      if (apSortField === "amount") {
+        aVal = Number(a.amount);
+        bVal = Number(b.amount);
+      } else if (apSortField === "invoiceDate" || apSortField === "dueDate") {
+        aVal = new Date(a[apSortField]).getTime();
+        bVal = new Date(b[apSortField]).getTime();
+      } else if (apSortField === "overridePayDate") {
+        aVal = a.overridePayDate ? new Date(a.overridePayDate).getTime() : null;
+        bVal = b.overridePayDate ? new Date(b.overridePayDate).getTime() : null;
+        if (aVal === null && bVal === null) return 0;
+        if (aVal === null) return 1;
+        if (bVal === null) return -1;
+      } else {
+        aVal = (a[apSortField] || "").toLowerCase();
+        bVal = (b[apSortField] || "").toLowerCase();
+      }
+      if (aVal < bVal) return apSortDirection === "asc" ? -1 : 1;
+      if (aVal > bVal) return apSortDirection === "asc" ? 1 : -1;
+      return 0;
+    });
+  }, [filteredApData, apSortField, apSortDirection]);
+
+  const handleApSort = (field: typeof apSortField) => {
+    if (apSortField === field) {
+      if (apSortDirection === "asc") setApSortDirection("desc");
+      else { setApSortField(null); setApSortDirection("asc"); }
+    } else {
+      setApSortField(field);
+      setApSortDirection("asc");
+    }
+  };
+
+  const SortIcon = ({ field }: { field: typeof apSortField }) => {
+    if (apSortField !== field) return <ArrowUpDown className="w-3 h-3 ml-1 opacity-40" />;
+    return apSortDirection === "asc" ? <ArrowUp className="w-3 h-3 ml-1" /> : <ArrowDown className="w-3 h-3 ml-1" />;
+  };
 
   const bulkOverrideMutation = useMutation({
     mutationFn: async ({ ids, overridePayDate }: { ids: number[]; overridePayDate: string | null }) => {
@@ -1003,17 +1047,31 @@ export default function Forecast() {
                         data-testid="checkbox-select-all"
                       />
                     </TableHead>
-                    <TableHead>Vendor</TableHead>
-                    <TableHead>Invoice #</TableHead>
-                    <TableHead>Category</TableHead>
-                    <TableHead>Invoice Date</TableHead>
-                    <TableHead>Due Date</TableHead>
-                    <TableHead className="text-right">Amount</TableHead>
-                    <TableHead>Scheduled Pay Date</TableHead>
+                    <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("vendorName")} data-testid="sort-vendor">
+                      <div className="flex items-center">Vendor<SortIcon field="vendorName" /></div>
+                    </TableHead>
+                    <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("invoiceNumber")} data-testid="sort-invoice">
+                      <div className="flex items-center">Invoice #<SortIcon field="invoiceNumber" /></div>
+                    </TableHead>
+                    <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("category")} data-testid="sort-category">
+                      <div className="flex items-center">Category<SortIcon field="category" /></div>
+                    </TableHead>
+                    <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("invoiceDate")} data-testid="sort-invoice-date">
+                      <div className="flex items-center">Invoice Date<SortIcon field="invoiceDate" /></div>
+                    </TableHead>
+                    <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("dueDate")} data-testid="sort-due-date">
+                      <div className="flex items-center">Due Date<SortIcon field="dueDate" /></div>
+                    </TableHead>
+                    <TableHead className="cursor-pointer select-none text-right" onClick={() => handleApSort("amount")} data-testid="sort-amount">
+                      <div className="flex items-center justify-end">Amount<SortIcon field="amount" /></div>
+                    </TableHead>
+                    <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("overridePayDate")} data-testid="sort-pay-date">
+                      <div className="flex items-center">Scheduled Pay Date<SortIcon field="overridePayDate" /></div>
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredApData.map((ap) => (
+                  {sortedApData.map((ap) => (
                     <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`} className={selectedApIds.has(ap.id) ? "bg-accent/50" : ""}>
                       <TableCell>
                         <Checkbox
