@@ -14,11 +14,13 @@ import {
   ArrowDown,
   Download,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Copy
 } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { StatsCard } from "@/components/StatsCard";
 import { TransactionForm } from "@/components/TransactionForm";
+import { FindDuplicatesDialog } from "@/components/FindDuplicatesDialog";
 import { useTransactions, useUpdateTransaction, useAutoCodeTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
 import { useRules } from "@/hooks/use-rules";
@@ -183,6 +185,7 @@ const TransactionRow = memo(function TransactionRow({
 export default function Dashboard() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [isFindDuplicatesOpen, setIsFindDuplicatesOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [uploadErrors, setUploadErrors] = useState<Array<{ row: number; description: string; reason: string }> | null>(null);
@@ -700,6 +703,16 @@ export default function Dashboard() {
               {isAutoCoding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
               Auto-Code
             </Button>
+
+            <Button
+              variant="secondary"
+              onClick={() => setIsFindDuplicatesOpen(true)}
+              className="gap-2"
+              data-testid="button-find-duplicates"
+            >
+              <Copy className="w-4 h-4" />
+              Find Duplicates
+            </Button>
             
             <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
               <DialogTrigger asChild>
@@ -1054,6 +1067,11 @@ export default function Dashboard() {
           </AlertDialogContent>
         </AlertDialog>
       )}
+
+      <FindDuplicatesDialog
+        open={isFindDuplicatesOpen}
+        onOpenChange={setIsFindDuplicatesOpen}
+      />
     </div>
   );
 }

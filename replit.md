@@ -49,6 +49,7 @@ Core tables include:
 - Cash forecast supports weekly and monthly views via toggle
 - Cash forecast breakdown table is transposed: rows = categories (Beginning Balance, AR Collections, AP by category, Other Outflows by name, Ending Balance), columns = periods
 - Analytics page includes an "All-Time Cash Activity" line chart that shows monthly inflows and outflows across the entire transaction history (independent of the page's date/category filters, but still excluding "internal" and "owners loan" categories)
+- Dashboard has a "Find Duplicates" tool that groups transactions by exact match on date + amount + normalized description, pre-selects all but the oldest copy in each group, and bulk-deletes the chosen rows via the existing batch delete endpoint
 - `bank_balance` - Current bank balance (single row, updated in place)
 - `ar_customer_history` - Customer average days to pay (derived from AR data, default net 30)
 - `cash_forecasts` / `cash_forecast_adjustments` - Legacy forecast scenarios with manual adjustments
