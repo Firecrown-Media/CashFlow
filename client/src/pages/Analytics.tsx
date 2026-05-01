@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, isAfter, startOfMonth, endOfMonth } from "date-fns";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
+import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
@@ -250,6 +250,49 @@ export default function Analytics() {
     };
   }, [filteredTransactions, categories, transactions]);
 
+  const allTimeMonthlyData = useMemo(() => {
+    if (!transactions || transactions.length === 0) return [];
+
+    const excludedCategories = ["internal", "owners loan"];
+    const monthMap = new Map<string, { inflow: number; outflow: number; date: Date }>();
+
+    transactions.forEach((t) => {
+      const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
+      if (categoryName && excludedCategories.includes(categoryName)) return;
+
+      const monthStart = startOfMonth(new Date(t.date));
+      const key = format(monthStart, "yyyy-MM");
+      if (!monthMap.has(key)) {
+        monthMap.set(key, { inflow: 0, outflow: 0, date: monthStart });
+      }
+      const entry = monthMap.get(key)!;
+      const amount = Number(t.amount);
+      if (amount >= 0) entry.inflow += amount;
+      else entry.outflow += Math.abs(amount);
+    });
+
+    if (monthMap.size === 0) return [];
+
+    const sortedEntries = Array.from(monthMap.values()).sort((a, b) => a.date.getTime() - b.date.getTime());
+    const firstMonth = startOfMonth(sortedEntries[0].date);
+    const lastMonth = startOfMonth(sortedEntries[sortedEntries.length - 1].date);
+
+    const filled: { month: string; inflow: number; outflow: number }[] = [];
+    const cursor = new Date(firstMonth);
+    while (cursor <= lastMonth) {
+      const key = format(cursor, "yyyy-MM");
+      const entry = monthMap.get(key);
+      filled.push({
+        month: format(cursor, "MMM yyyy"),
+        inflow: entry ? parseFloat(entry.inflow.toFixed(2)) : 0,
+        outflow: entry ? parseFloat(entry.outflow.toFixed(2)) : 0,
+      });
+      cursor.setMonth(cursor.getMonth() + 1);
+    }
+
+    return filled;
+  }, [transactions, categories]);
+
   const handleReset = () => {
     setStartDate("");
     setEndDate("");
@@ -465,6 +508,64 @@ export default function Analytics() {
                 />
               </BarChart>
             </ResponsiveContainer>
+          </Card>
+
+          <Card className="p-6" data-testid="card-all-time-cash">
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-foreground mb-2">All-Time Cash Activity</h3>
+              <p className="text-sm text-muted-foreground">Monthly inflows and outflows across the entire transaction history (ignores filters above)</p>
+            </div>
+            {allTimeMonthlyData.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground">
+                <p>No transaction data available yet.</p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={350}>
+                <LineChart data={allTimeMonthlyData} margin={{ top: 10, right: 30, left: 10, bottom: 40 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis
+                    dataKey="month"
+                    stroke="hsl(var(--muted-foreground))"
+                    angle={-45}
+                    textAnchor="end"
+                    height={70}
+                    interval="preserveStartEnd"
+                    tick={{ fontSize: 11 }}
+                  />
+                  <YAxis
+                    stroke="hsl(var(--muted-foreground))"
+                    tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
+                      borderRadius: "8px",
+                    }}
+                    formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+                  />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="inflow"
+                    stroke="hsl(142, 71%, 45%)"
+                    strokeWidth={2}
+                    name="Inflow ($)"
+                    dot={{ r: 3 }}
+                    activeDot={{ r: 5 }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="outflow"
+                    stroke="hsl(var(--destructive))"
+                    strokeWidth={2}
+                    name="Outflow ($)"
+                    dot={{ r: 3 }}
+                    activeDot={{ r: 5 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
           </Card>
 
           <Card className="p-6">

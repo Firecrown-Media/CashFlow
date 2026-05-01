@@ -48,6 +48,7 @@ Core tables include:
 - `manual_outflows` - Manual cash outflows not in AP (Payroll, Credit Cards, etc.); supports one-time, weekly, biweekly, monthly frequencies with optional end date
 - Cash forecast supports weekly and monthly views via toggle
 - Cash forecast breakdown table is transposed: rows = categories (Beginning Balance, AR Collections, AP by category, Other Outflows by name, Ending Balance), columns = periods
+- Analytics page includes an "All-Time Cash Activity" line chart that shows monthly inflows and outflows across the entire transaction history (independent of the page's date/category filters, but still excluding "internal" and "owners loan" categories)
 - `bank_balance` - Current bank balance (single row, updated in place)
 - `ar_customer_history` - Customer average days to pay (derived from AR data, default net 30)
 - `cash_forecasts` / `cash_forecast_adjustments` - Legacy forecast scenarios with manual adjustments
