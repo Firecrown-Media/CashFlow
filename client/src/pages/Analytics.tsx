@@ -15,6 +15,21 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { Subsidiary, Transaction } from "@shared/schema";
 
+type MonthlyCashPoint = {
+  month: string;
+  inflow: number;
+  outflow: number;
+  inflowTxns: Transaction[];
+  outflowTxns: Transaction[];
+};
+
+type MonthDotProps = {
+  cx?: number;
+  cy?: number;
+  index?: number;
+  payload?: MonthlyCashPoint;
+};
+
 export default function Analytics() {
   const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
@@ -254,7 +269,7 @@ export default function Analytics() {
     if (!transactions || transactions.length === 0) return [];
 
     const excludedCategories = ["internal", "owners loan"];
-    const monthMap = new Map<string, { inflow: number; outflow: number; date: Date }>();
+    const monthMap = new Map<string, { inflow: number; outflow: number; date: Date; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
 
     transactions.forEach((t) => {
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
@@ -263,12 +278,17 @@ export default function Analytics() {
       const monthStart = startOfMonth(new Date(t.date));
       const key = format(monthStart, "yyyy-MM");
       if (!monthMap.has(key)) {
-        monthMap.set(key, { inflow: 0, outflow: 0, date: monthStart });
+        monthMap.set(key, { inflow: 0, outflow: 0, date: monthStart, inflowTxns: [], outflowTxns: [] });
       }
       const entry = monthMap.get(key)!;
       const amount = Number(t.amount);
-      if (amount >= 0) entry.inflow += amount;
-      else entry.outflow += Math.abs(amount);
+      if (amount >= 0) {
+        entry.inflow += amount;
+        entry.inflowTxns.push(t);
+      } else {
+        entry.outflow += Math.abs(amount);
+        entry.outflowTxns.push(t);
+      }
     });
 
     if (monthMap.size === 0) return [];
@@ -277,7 +297,7 @@ export default function Analytics() {
     const firstMonth = startOfMonth(sortedEntries[0].date);
     const lastMonth = startOfMonth(sortedEntries[sortedEntries.length - 1].date);
 
-    const filled: { month: string; inflow: number; outflow: number }[] = [];
+    const filled: MonthlyCashPoint[] = [];
     const cursor = new Date(firstMonth);
     while (cursor <= lastMonth) {
       const key = format(cursor, "yyyy-MM");
@@ -286,6 +306,8 @@ export default function Analytics() {
         month: format(cursor, "MMM yyyy"),
         inflow: entry ? parseFloat(entry.inflow.toFixed(2)) : 0,
         outflow: entry ? parseFloat(entry.outflow.toFixed(2)) : 0,
+        inflowTxns: entry ? entry.inflowTxns : [],
+        outflowTxns: entry ? entry.outflowTxns : [],
       });
       cursor.setMonth(cursor.getMonth() + 1);
     }
@@ -298,6 +320,39 @@ export default function Analytics() {
     setEndDate("");
     setDatePreset("all");
     setSubsidiaryFilter("all");
+  };
+
+  const renderMonthDot = (
+    props: MonthDotProps,
+    direction: "inflow" | "outflow",
+    radius: number,
+  ) => {
+    const { cx, cy, payload, index } = props;
+    const color = direction === "inflow" ? "hsl(142, 71%, 45%)" : "hsl(var(--destructive))";
+    const txns = direction === "inflow" ? payload?.inflowTxns : payload?.outflowTxns;
+    const hasTxns = !!txns && txns.length > 0;
+    const key = `${direction}-dot-${index ?? "x"}-${radius}`;
+    if (cx == null || cy == null) {
+      return <g key={key} />;
+    }
+    return (
+      <circle
+        key={key}
+        cx={cx}
+        cy={cy}
+        r={radius}
+        fill={color}
+        stroke={color}
+        style={{ cursor: hasTxns ? "pointer" : "default" }}
+        data-testid={`dot-${direction}-${index ?? 0}`}
+        onClick={() => {
+          if (!payload || !txns || txns.length === 0) return;
+          setDrilldownTitle(`${direction === "inflow" ? "Inflows" : "Outflows"} - ${payload.month}`);
+          setDrilldownTransactions(txns);
+          setDrilldownOpen(true);
+        }}
+      />
+    );
   };
 
   const handleCustomDateChange = (type: "start" | "end", value: string) => {
@@ -513,7 +568,7 @@ export default function Analytics() {
           <Card className="p-6" data-testid="card-all-time-cash">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">All-Time Cash Activity</h3>
-              <p className="text-sm text-muted-foreground">Monthly inflows and outflows across the entire transaction history (ignores filters above)</p>
+              <p className="text-sm text-muted-foreground">Monthly inflows and outflows across the entire transaction history (click a dot to view transactions, ignores filters above)</p>
             </div>
             {allTimeMonthlyData.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
@@ -551,8 +606,8 @@ export default function Analytics() {
                     stroke="hsl(142, 71%, 45%)"
                     strokeWidth={2}
                     name="Inflow ($)"
-                    dot={{ r: 3 }}
-                    activeDot={{ r: 5 }}
+                    dot={(props: MonthDotProps) => renderMonthDot(props, "inflow", 5)}
+                    activeDot={(props: MonthDotProps) => renderMonthDot(props, "inflow", 8)}
                   />
                   <Line
                     type="monotone"
@@ -560,8 +615,8 @@ export default function Analytics() {
                     stroke="hsl(var(--destructive))"
                     strokeWidth={2}
                     name="Outflow ($)"
-                    dot={{ r: 3 }}
-                    activeDot={{ r: 5 }}
+                    dot={(props: MonthDotProps) => renderMonthDot(props, "outflow", 5)}
+                    activeDot={(props: MonthDotProps) => renderMonthDot(props, "outflow", 8)}
                   />
                 </LineChart>
               </ResponsiveContainer>
