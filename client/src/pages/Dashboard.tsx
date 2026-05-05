@@ -196,7 +196,7 @@ export default function Dashboard() {
   const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "subsidiary" | "status">("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
-  const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "last-30" | "last-90">("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "this-year" | "last-year" | "last-30" | "last-90">("all");
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 500;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -309,6 +309,17 @@ export default function Dashboard() {
             return txDate >= startDate && txDate <= endOfLastMonth;
           });
           break;
+        case "this-year":
+          startDate = new Date(now.getFullYear(), 0, 1);
+          break;
+        case "last-year":
+          startDate = new Date(now.getFullYear() - 1, 0, 1);
+          const endOfLastYear = new Date(now.getFullYear() - 1, 11, 31, 23, 59, 59, 999);
+          filtered = filtered.filter(t => {
+            const txDate = new Date(t.date);
+            return txDate >= startDate && txDate <= endOfLastYear;
+          });
+          break;
         case "last-30":
           startDate = new Date(now);
           startDate.setDate(now.getDate() - 30);
@@ -321,7 +332,7 @@ export default function Dashboard() {
           startDate = new Date(0);
       }
       
-      if (dateFilter !== "last-month" && dateFilter !== "last-week") {
+      if (dateFilter !== "last-month" && dateFilter !== "last-week" && dateFilter !== "last-year") {
         filtered = filtered.filter(t => new Date(t.date) >= startDate);
       }
     }
@@ -884,6 +895,8 @@ export default function Dashboard() {
                 <SelectItem value="last-week">Last Week</SelectItem>
                 <SelectItem value="this-month">This Month</SelectItem>
                 <SelectItem value="last-month">Last Month</SelectItem>
+                <SelectItem value="this-year">This Year</SelectItem>
+                <SelectItem value="last-year">Last Year</SelectItem>
                 <SelectItem value="last-30">Last 30 Days</SelectItem>
                 <SelectItem value="last-90">Last 90 Days</SelectItem>
               </SelectContent>
