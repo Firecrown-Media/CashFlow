@@ -7,7 +7,8 @@ import { useCategories } from "@/hooks/use-categories";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { api } from "@shared/routes";
-import type { Transaction, Category } from "@shared/schema";
+import { useQuery } from "@tanstack/react-query";
+import type { Transaction, Category, Subsidiary } from "@shared/schema";
 import {
   Dialog,
   DialogContent,
@@ -49,6 +50,7 @@ interface TransferPair {
   outflow: Transaction;
   inflow: Transaction;
   alreadyMatched: boolean;
+  eitherSideInternal: boolean;
 }
 
 const INTERNAL_CATEGORY_NAMES = new Set(["internal", "owners loan", "owner's loan"]);
@@ -70,6 +72,7 @@ function normalizeDate(d: string | Date | null | undefined): string {
 export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogProps) {
   const { data: transactions, isLoading, error: loadError } = useTransactions();
   const { data: categories } = useCategories();
+  const { data: subsidiaries } = useQuery<Subsidiary[]>({ queryKey: ["/api/subsidiaries"] });
   const { toast } = useToast();
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [targetCategoryId, setTargetCategoryId] = useState<string>("");
@@ -80,6 +83,12 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
     for (const c of categories ?? []) m.set(c.id, c);
     return m;
   }, [categories]);
+
+  const subsidiariesById = useMemo(() => {
+    const m = new Map<number, Subsidiary>();
+    for (const s of subsidiaries ?? []) m.set(s.id, s);
+    return m;
+  }, [subsidiaries]);
 
   const internalCategoryIds = useMemo(() => {
     const ids = new Set<number>();
@@ -111,11 +120,12 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
       for (let i = 0; i < count; i++) {
         const inflow = sortedPos[i];
         const outflow = sortedNeg[i];
+        const inflowInternal = inflow.categoryId != null && internalCategoryIds.has(inflow.categoryId);
+        const outflowInternal = outflow.categoryId != null && internalCategoryIds.has(outflow.categoryId);
         const alreadyMatched =
-          inflow.categoryId != null &&
-          outflow.categoryId != null &&
-          inflow.categoryId === outflow.categoryId &&
-          internalCategoryIds.has(inflow.categoryId);
+          inflowInternal &&
+          outflowInternal &&
+          inflow.categoryId === outflow.categoryId;
         out.push({
           key: `${key}|${outflow.id}|${inflow.id}`,
           date: normalizeDate(inflow.date),
@@ -123,6 +133,7 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
           outflow,
           inflow,
           alreadyMatched,
+          eitherSideInternal: inflowInternal || outflowInternal,
         });
       }
     }
@@ -142,12 +153,12 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
     else if (categories && categories.length > 0) setTargetCategoryId(String(categories[0].id));
   }, [open, categories, targetCategoryId]);
 
-  // Pre-select pairs that are not already matched.
+  // Pre-select pairs only when neither side is already in an internal/owners-loan category.
   useEffect(() => {
     if (!open) return;
     const initial = new Set<string>();
     for (const p of pairs) {
-      if (!p.alreadyMatched) initial.add(p.key);
+      if (!p.eitherSideInternal) initial.add(p.key);
     }
     setSelectedKeys(initial);
   }, [open, pairs]);
@@ -161,7 +172,7 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
     });
   };
 
-  const selectAll = () => setSelectedKeys(new Set(pairs.filter((p) => !p.alreadyMatched).map((p) => p.key)));
+  const selectAll = () => setSelectedKeys(new Set(pairs.map((p) => p.key)));
   const clearSelection = () => setSelectedKeys(new Set());
 
   const idsToUpdate = useMemo(() => {
@@ -203,7 +214,7 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
   const selectedCategoryName =
     categoriesById.get(Number(targetCategoryId))?.name ?? "selected category";
 
-  const unmatchedCount = pairs.filter((p) => !p.alreadyMatched).length;
+  const unmatchedCount = pairs.filter((p) => !p.eitherSideInternal).length;
 
   return (
     <>
@@ -287,6 +298,14 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
                     const inflowCat = pair.inflow.categoryId
                       ? categoriesById.get(pair.inflow.categoryId)?.name
                       : null;
+                    const outflowSub = pair.outflow.subsidiaryId
+                      ? subsidiariesById.get(pair.outflow.subsidiaryId)?.name
+                      : null;
+                    const inflowSub = pair.inflow.subsidiaryId
+                      ? subsidiariesById.get(pair.inflow.subsidiaryId)?.name
+                      : null;
+                    const outflowAmount = Number(pair.outflow.amount);
+                    const inflowAmount = Number(pair.inflow.amount);
                     return (
                       <div
                         key={pair.key}
@@ -318,15 +337,20 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
                           >
                             <ArrowUp className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-                                <span>Outflow</span>
-                                <span className="font-mono">#{pair.outflow.id}</span>
+                              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground mb-1">
+                                <div className="flex items-center gap-2">
+                                  <span>Outflow</span>
+                                  <span className="font-mono">#{pair.outflow.id}</span>
+                                </div>
+                                <span className="font-mono font-semibold text-rose-700 dark:text-rose-300">
+                                  ${outflowAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                </span>
                               </div>
                               <div className="text-sm text-foreground truncate">
                                 {pair.outflow.description}
                               </div>
                               <div className="text-xs text-muted-foreground mt-1">
-                                Category: {outflowCat ?? "—"}
+                                Category: {outflowCat ?? "—"} · Entity: {outflowSub ?? "—"}
                               </div>
                             </div>
                           </div>
@@ -336,15 +360,20 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
                           >
                             <ArrowDown className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-                                <span>Inflow</span>
-                                <span className="font-mono">#{pair.inflow.id}</span>
+                              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground mb-1">
+                                <div className="flex items-center gap-2">
+                                  <span>Inflow</span>
+                                  <span className="font-mono">#{pair.inflow.id}</span>
+                                </div>
+                                <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                                  ${inflowAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                </span>
                               </div>
                               <div className="text-sm text-foreground truncate">
                                 {pair.inflow.description}
                               </div>
                               <div className="text-xs text-muted-foreground mt-1">
-                                Category: {inflowCat ?? "—"}
+                                Category: {inflowCat ?? "—"} · Entity: {inflowSub ?? "—"}
                               </div>
                             </div>
                           </div>
