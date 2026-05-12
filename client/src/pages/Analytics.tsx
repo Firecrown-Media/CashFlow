@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, isAfter, startOfMonth, endOfMonth } from "date-fns";
+import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, isAfter, startOfMonth, endOfMonth, startOfYear } from "date-fns";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
@@ -120,6 +120,10 @@ export default function Analytics() {
         break;
       case "last-year":
         setStartDate(format(subMonths(now, 12), "yyyy-MM-dd"));
+        setEndDate(format(now, "yyyy-MM-dd"));
+        break;
+      case "this-year":
+        setStartDate(format(startOfYear(now), "yyyy-MM-dd"));
         setEndDate(format(now, "yyyy-MM-dd"));
         break;
       case "all":
@@ -509,6 +513,7 @@ export default function Analytics() {
                   <SelectItem value="last-month">Last Month</SelectItem>
                   <SelectItem value="last-30">Last 30 Days</SelectItem>
                   <SelectItem value="last-90">Last 90 Days</SelectItem>
+                  <SelectItem value="this-year">This Year</SelectItem>
                   <SelectItem value="last-year">Last Year</SelectItem>
                   <SelectItem value="custom">Custom Range</SelectItem>
                 </SelectContent>
