@@ -371,7 +371,6 @@ export default function Analytics() {
       spending: parseFloat((categoryMap.get(name)?.value || 0).toFixed(2)),
       incomeTxns: incomeCategoryMap.get(name)?.txns || [],
       spendingTxns: categoryMap.get(name)?.txns || [],
-      isOther: false as const,
       incomeBreakdown: undefined as undefined | Array<{ category: string; total: number; count: number }>,
       spendingBreakdown: undefined as undefined | Array<{ category: string; total: number; count: number }>,
     }))
@@ -412,7 +411,6 @@ export default function Analytics() {
         spending: 0,
         incomeTxns: otherIncomeTxns,
         spendingTxns: [],
-        isOther: false,
         incomeBreakdown: otherIncomeBreakdown,
         spendingBreakdown: undefined,
       });
@@ -424,7 +422,6 @@ export default function Analytics() {
         spending: parseFloat(otherSpending.toFixed(2)),
         incomeTxns: [],
         spendingTxns: otherSpendingTxns,
-        isOther: false,
         incomeBreakdown: undefined,
         spendingBreakdown: otherSpendingBreakdown,
       });
