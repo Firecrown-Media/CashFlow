@@ -160,50 +160,46 @@ export default function Analytics() {
       );
       if (cards.length === 0) return;
 
-      const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
+      const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
       const pageWidth = pdf.internal.pageSize.getWidth();
       const pageHeight = pdf.internal.pageSize.getHeight();
-      const margin = 24;
+      const margin = 32;
       const contentWidth = pageWidth - margin * 2;
 
-      const today = format(new Date(), "MMMM d, yyyy");
-      const rangeLabel = buildRangeLabel();
-
-      // Cover page
-      pdf.setFontSize(22);
-      pdf.text("CashTrack — Analytics Report", margin, margin + 8);
-      pdf.setFontSize(11);
+      pdf.setFontSize(18);
+      pdf.text("CashTrack — Analytics Report", margin, margin + 4);
+      pdf.setFontSize(10);
       pdf.setTextColor(120);
-      pdf.text(`Generated ${today}  •  ${rangeLabel}`, margin, margin + 30);
+      const today = format(new Date(), "MMMM d, yyyy");
+      pdf.text(`Generated ${today}  •  ${buildRangeLabel()}`, margin, margin + 22);
       pdf.setTextColor(0);
 
-      for (let i = 0; i < cards.length; i += 1) {
-        const card = cards[i];
+      let cursorY = margin + 44;
+
+      for (const card of cards) {
         const canvas = await html2canvas(card, {
           backgroundColor: "#ffffff",
           scale: 2,
           useCORS: true,
           ignoreElements: (el) => el instanceof HTMLElement && el.hasAttribute("data-pdf-hide"),
         });
-        const imgData = canvas.toDataURL("image/jpeg", 0.9);
-
-        pdf.addPage();
-        const headerY = margin + 4;
-        pdf.setFontSize(11);
-        pdf.setTextColor(120);
-        pdf.text(`${rangeLabel}  •  Page ${i + 2}`, margin, headerY);
-        pdf.setTextColor(0);
-
-        const cursorY = margin + 18;
-        const availableH = pageHeight - cursorY - margin;
+        const imgData = canvas.toDataURL("image/jpeg", 0.85);
         let imgWidth = contentWidth;
         let imgHeight = (canvas.height * imgWidth) / canvas.width;
-        if (imgHeight > availableH) {
-          imgHeight = availableH;
+        const maxHeightOnPage = pageHeight - margin * 2;
+
+        if (cursorY + imgHeight > pageHeight - margin) {
+          pdf.addPage();
+          cursorY = margin;
+        }
+        if (imgHeight > maxHeightOnPage) {
+          imgHeight = maxHeightOnPage;
           imgWidth = (canvas.width * imgHeight) / canvas.height;
         }
         const imgX = margin + (contentWidth - imgWidth) / 2;
+
         pdf.addImage(imgData, "JPEG", imgX, cursorY, imgWidth, imgHeight);
+        cursorY += imgHeight + 16;
       }
 
       const filename = `cashtrack-analytics-${format(new Date(), "yyyy-MM-dd")}.pdf`;
