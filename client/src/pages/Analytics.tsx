@@ -130,6 +130,20 @@ export default function Analytics() {
     }
   };
 
+  const lineOfCreditCategoryIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const c of categories ?? []) {
+      const norm = c.name.toLowerCase().replace(/[\s'\-_]+/g, "");
+      if (norm === "lineofcredit" || norm === "loc") ids.add(c.id);
+    }
+    return ids;
+  }, [categories]);
+
+  const isLineOfCreditInflow = (t: Transaction) =>
+    t.categoryId != null &&
+    lineOfCreditCategoryIds.has(t.categoryId) &&
+    Number(t.amount) >= 0;
+
   const filteredTransactions = useMemo(() => {
     if (!transactions) return [];
     
@@ -141,6 +155,8 @@ export default function Analytics() {
       // Exclude transactions categorized as "internal" or "owners loan"
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName === "internal" || categoryName === "owners loan") return false;
+      // Exclude inflows (positive amounts) from the line of credit category
+      if (isLineOfCreditInflow(t)) return false;
       // Filter by subsidiary
       if (subsidiaryFilter !== "all") {
         if (subsidiaryFilter === "none") {
@@ -151,7 +167,7 @@ export default function Analytics() {
       }
       return true;
     });
-  }, [transactions, startDate, endDate, categories, subsidiaryFilter]);
+  }, [transactions, startDate, endDate, categories, subsidiaryFilter, lineOfCreditCategoryIds]);
 
   const weeklyData = useMemo(() => {
     if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], incomeBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0 };
@@ -278,6 +294,7 @@ export default function Analytics() {
       if (!isAfter(tDate, fourWeeksAgo)) return false;
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName === "internal") return false;
+      if (isLineOfCreditInflow(t)) return false;
       return true;
     });
     
@@ -315,6 +332,7 @@ export default function Analytics() {
     transactions.forEach((t) => {
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName && excludedCategories.includes(categoryName)) return;
+      if (isLineOfCreditInflow(t)) return;
 
       const monthStart = startOfMonth(new Date(t.date));
       const key = format(monthStart, "yyyy-MM");
@@ -355,6 +373,50 @@ export default function Analytics() {
 
     return filled;
   }, [transactions, categories]);
+
+  const locMonthlyData = useMemo(() => {
+    if (!transactions || transactions.length === 0) return [];
+
+    const monthMap = new Map<string, { proceeds: number; date: Date; txns: Transaction[] }>();
+    transactions.forEach((t) => {
+      if (!isLineOfCreditInflow(t)) return;
+      const monthStart = startOfMonth(new Date(t.date));
+      const key = format(monthStart, "yyyy-MM");
+      if (!monthMap.has(key)) {
+        monthMap.set(key, { proceeds: 0, date: monthStart, txns: [] });
+      }
+      const entry = monthMap.get(key)!;
+      entry.proceeds += Number(t.amount);
+      entry.txns.push(t);
+    });
+
+    if (monthMap.size === 0) return [];
+
+    const sortedEntries = Array.from(monthMap.values()).sort((a, b) => a.date.getTime() - b.date.getTime());
+    const firstMonth = startOfMonth(sortedEntries[0].date);
+    const lastMonth = startOfMonth(sortedEntries[sortedEntries.length - 1].date);
+
+    const filled: Array<{ month: string; proceeds: number; txns: Transaction[]; date: Date }> = [];
+    const cursor = new Date(firstMonth);
+    while (cursor <= lastMonth) {
+      const key = format(cursor, "yyyy-MM");
+      const entry = monthMap.get(key);
+      filled.push({
+        month: format(cursor, "MMM yyyy"),
+        proceeds: entry ? parseFloat(entry.proceeds.toFixed(2)) : 0,
+        txns: entry ? entry.txns : [],
+        date: new Date(cursor),
+      });
+      cursor.setMonth(cursor.getMonth() + 1);
+    }
+
+    return filled;
+  }, [transactions, lineOfCreditCategoryIds]);
+
+  const locTotalProceeds = useMemo(
+    () => locMonthlyData.reduce((sum, m) => sum + m.proceeds, 0),
+    [locMonthlyData],
+  );
 
   const handleReset = () => {
     setStartDate("");
@@ -660,6 +722,66 @@ export default function Analytics() {
                     activeDot={(props: MonthDotProps) => renderMonthDot(props, "outflow", 8)}
                   />
                 </LineChart>
+              </ResponsiveContainer>
+            )}
+          </Card>
+
+          <Card className="p-6" data-testid="card-line-of-credit-proceeds">
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-foreground mb-2">Line of Credit Proceeds</h3>
+              <p className="text-sm text-muted-foreground">
+                Monthly inflows drawn from the line of credit, shown separately from the other charts.
+                {locMonthlyData.length > 0 && (
+                  <> Total drawn: <span className="font-semibold text-foreground">${locTotalProceeds.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>.</>
+                )}
+              </p>
+            </div>
+            {locMonthlyData.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground">
+                <p>No line of credit draws recorded yet.</p>
+                <p className="text-xs mt-1">Categorize the relevant inflows as "Line of Credit" to see them here.</p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={locMonthlyData} margin={{ top: 10, right: 30, left: 10, bottom: 40 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis
+                    dataKey="month"
+                    stroke="hsl(var(--muted-foreground))"
+                    angle={-45}
+                    textAnchor="end"
+                    height={70}
+                    interval="preserveStartEnd"
+                    tick={{ fontSize: 11 }}
+                  />
+                  <YAxis
+                    stroke="hsl(var(--muted-foreground))"
+                    tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
+                      borderRadius: "8px",
+                    }}
+                    formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+                  />
+                  <Legend />
+                  <Bar
+                    dataKey="proceeds"
+                    fill="hsl(217, 91%, 60%)"
+                    name="LOC Proceeds ($)"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(data: { month?: string; txns?: Transaction[] }) => {
+                      if (data && data.txns && data.txns.length > 0) {
+                        setDrilldownTitle(`Line of Credit Proceeds - ${data.month}`);
+                        setDrilldownTransactions(data.txns);
+                        setDrilldownOpen(true);
+                      }
+                    }}
+                  />
+                </BarChart>
               </ResponsiveContainer>
             )}
           </Card>

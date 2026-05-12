@@ -49,6 +49,7 @@ Core tables include:
 - Cash forecast supports weekly and monthly views via toggle
 - Cash forecast breakdown table is transposed: rows = categories (Beginning Balance, AR Collections, AP by category, Other Outflows by name, Ending Balance), columns = periods
 - Analytics page includes an "All-Time Cash Activity" line chart that shows monthly inflows and outflows across the entire transaction history (independent of the page's date/category filters, but still excluding "internal" and "owners loan" categories)
+- Analytics page excludes inflows (positive amounts) from the "Line of Credit" category from every other chart and summary, and shows them separately in a dedicated "Line of Credit Proceeds" monthly bar chart with click-through drilldown. Outflows in the LOC category (paydowns) are still included in the regular charts.
 - Dashboard has a "Find Duplicates" tool that groups transactions by exact match on date + amount + normalized description, pre-selects all but the oldest copy in each group, and bulk-deletes the chosen rows via the existing batch delete endpoint
 - Dashboard has a "Find Transfers" tool that detects probable internal transfers by pairing positive and negative amounts that match in absolute value on the same calendar day, lets the user pick a category (defaults to the existing "internal" category), and bulk-applies it to both sides of every selected pair via the existing batch update endpoint
 - `bank_balance` - Current bank balance (single row, updated in place)
