@@ -53,7 +53,11 @@ interface TransferPair {
   eitherSideInternal: boolean;
 }
 
-const INTERNAL_CATEGORY_NAMES = new Set(["internal", "owners loan", "owner's loan"]);
+const INTERNAL_CATEGORY_NAMES = new Set(["internal", "ownersloan"]);
+
+function normalizeCategoryName(name: string): string {
+  return name.toLowerCase().replace(/[\s'\-_]+/g, "");
+}
 
 function normalizeAmount(a: string | number | null | undefined): string {
   const n = Number(a ?? 0);
@@ -93,7 +97,7 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
   const internalCategoryIds = useMemo(() => {
     const ids = new Set<number>();
     for (const c of categories ?? []) {
-      if (INTERNAL_CATEGORY_NAMES.has(c.name.trim().toLowerCase())) ids.add(c.id);
+      if (INTERNAL_CATEGORY_NAMES.has(normalizeCategoryName(c.name))) ids.add(c.id);
     }
     return ids;
   }, [categories]);
@@ -147,7 +151,7 @@ export function FindTransfersDialog({ open, onOpenChange }: FindTransfersDialogP
     if (!open) return;
     if (targetCategoryId) return;
     const internal = (categories ?? []).find((c) =>
-      INTERNAL_CATEGORY_NAMES.has(c.name.trim().toLowerCase()),
+      INTERNAL_CATEGORY_NAMES.has(normalizeCategoryName(c.name)),
     );
     if (internal) setTargetCategoryId(String(internal.id));
     else if (categories && categories.length > 0) setTargetCategoryId(String(categories[0].id));
