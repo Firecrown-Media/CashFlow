@@ -274,7 +274,8 @@ export default function Analytics() {
       spendingTxns: categoryMap.get(name)?.txns || [],
     }))
     .filter(item => item.income > 5000 || item.spending > 5000)
-    .sort((a, b) => (b.income + b.spending) - (a.income + a.spending));
+    .sort((a, b) => (b.income + b.spending) - (a.income + a.spending))
+    .slice(0, 10);
 
     // Calculate totals based on amount sign: positive = inflow, negative = outflow
     const totalOutflow = filteredTransactions.reduce((sum, t) => {
@@ -789,23 +790,23 @@ export default function Analytics() {
           <Card className="p-6">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Income & Spending by Category</h3>
-              <p className="text-sm text-muted-foreground">Comparison of income and expenses per category (click bars to view transactions)</p>
+              <p className="text-sm text-muted-foreground">Top 10 categories by combined income and spending (click bars to view transactions)</p>
             </div>
-            <ResponsiveContainer width="100%" height={400}>
-              <BarChart data={weeklyData.combinedCategoryBreakdown} layout="horizontal">
+            <ResponsiveContainer width="100%" height={500}>
+              <BarChart data={weeklyData.combinedCategoryBreakdown} layout="vertical" margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis 
-                  dataKey="name" 
-                  stroke="hsl(var(--muted-foreground))" 
-                  angle={-45}
-                  textAnchor="end"
-                  height={100}
-                  interval={0}
-                  tick={{ fontSize: 11 }}
-                />
-                <YAxis 
-                  stroke="hsl(var(--muted-foreground))" 
+                <XAxis
+                  type="number"
+                  stroke="hsl(var(--muted-foreground))"
                   tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="name"
+                  stroke="hsl(var(--muted-foreground))"
+                  width={160}
+                  tick={{ fontSize: 12 }}
+                  interval={0}
                 />
                 <Tooltip 
                   contentStyle={{
@@ -820,7 +821,7 @@ export default function Analytics() {
                   dataKey="income" 
                   fill="hsl(var(--muted-foreground))" 
                   name="Income ($)" 
-                  radius={[4, 4, 0, 0]} 
+                  radius={[0, 4, 4, 0]} 
                   cursor="pointer"
                   onClick={(data) => {
                     if (data && data.incomeTxns && data.incomeTxns.length > 0) {
@@ -834,7 +835,7 @@ export default function Analytics() {
                   dataKey="spending" 
                   fill="hsl(var(--destructive))" 
                   name="Spending ($)" 
-                  radius={[4, 4, 0, 0]} 
+                  radius={[0, 4, 4, 0]} 
                   cursor="pointer"
                   onClick={(data) => {
                     if (data && data.spendingTxns && data.spendingTxns.length > 0) {
