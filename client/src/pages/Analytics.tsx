@@ -72,6 +72,84 @@ export default function Analytics() {
   };
   const reportRef = useRef<HTMLDivElement>(null);
 
+  const [exportingCardKey, setExportingCardKey] = useState<string | null>(null);
+
+  const buildRangeLabel = () =>
+    startDate && endDate
+      ? `Range: ${startDate} to ${endDate}`
+      : startDate
+        ? `Range: from ${startDate}`
+        : endDate
+          ? `Range: until ${endDate}`
+          : "Range: All time";
+
+  const exportCardAsPdf = async (
+    e: React.MouseEvent<HTMLButtonElement>,
+    title: string,
+    key: string,
+  ) => {
+    if (exportingCardKey || isExportingPdf) return;
+    const cardEl = (e.currentTarget.closest("[data-pdf-card]") as HTMLElement | null);
+    if (!cardEl) return;
+    setExportingCardKey(key);
+    try {
+      const canvas = await html2canvas(cardEl, {
+        backgroundColor: "#ffffff",
+        scale: 2,
+        useCORS: true,
+      });
+      const orientation = canvas.width > canvas.height ? "landscape" : "portrait";
+      const pdf = new jsPDF({ orientation, unit: "pt", format: "a4" });
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 32;
+      const contentWidth = pageWidth - margin * 2;
+
+      pdf.setFontSize(16);
+      pdf.text(`CashTrack — ${title}`, margin, margin + 4);
+      pdf.setFontSize(10);
+      pdf.setTextColor(120);
+      const today = format(new Date(), "MMMM d, yyyy");
+      pdf.text(`Generated ${today}  •  ${buildRangeLabel()}`, margin, margin + 22);
+      pdf.setTextColor(0);
+
+      const cursorY = margin + 44;
+      const availableH = pageHeight - cursorY - margin;
+      let imgWidth = contentWidth;
+      let imgHeight = (canvas.height * imgWidth) / canvas.width;
+      if (imgHeight > availableH) {
+        imgHeight = availableH;
+        imgWidth = (canvas.width * imgHeight) / canvas.height;
+      }
+      const imgX = margin + (contentWidth - imgWidth) / 2;
+      pdf.addImage(canvas.toDataURL("image/png"), "PNG", imgX, cursorY, imgWidth, imgHeight);
+
+      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      pdf.save(`cashtrack-${slug}-${format(new Date(), "yyyy-MM-dd")}.pdf`);
+    } catch (err) {
+      console.error("Single-card PDF export failed:", err);
+    } finally {
+      setExportingCardKey(null);
+    }
+  };
+
+  const renderCardPdfButton = (title: string, key: string) => (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={(e) => exportCardAsPdf(e, title, key)}
+      disabled={exportingCardKey !== null || isExportingPdf}
+      data-testid={`button-export-${key}`}
+      title={`Download ${title} as PDF`}
+    >
+      {exportingCardKey === key ? (
+        <Loader2 className="w-4 h-4 animate-spin" />
+      ) : (
+        <Download className="w-4 h-4" />
+      )}
+    </Button>
+  );
+
   const handleExportPdf = async () => {
     if (!reportRef.current || isExportingPdf) return;
     setIsExportingPdf(true);
@@ -732,9 +810,12 @@ export default function Analytics() {
 
         <div ref={reportRef} className="grid gap-6 mb-8">
           <Card data-pdf-card className="p-6">
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Trailing 4 Weeks Report</h3>
-              <p className="text-sm text-muted-foreground">Inflows and outflows for the past 4 weeks (always current)</p>
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Trailing 4 Weeks Report</h3>
+                <p className="text-sm text-muted-foreground">Inflows and outflows for the past 4 weeks (always current)</p>
+              </div>
+              {renderCardPdfButton("Trailing 4 Weeks Report", "trailing-4-weeks")}
             </div>
             <div className="grid gap-4 md:grid-cols-3">
               <div className="p-4 bg-secondary/30 rounded-lg">
@@ -755,17 +836,20 @@ export default function Analytics() {
           </Card>
 
           <Card data-pdf-card className="p-6">
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Period Summary</h3>
-              <p className="text-sm text-muted-foreground">
-                {startDate && endDate 
-                  ? `Inflows and outflows from ${startDate} to ${endDate}` 
-                  : startDate 
-                    ? `Inflows and outflows from ${startDate}` 
-                    : endDate 
-                      ? `Inflows and outflows until ${endDate}`
-                      : "Inflows and outflows for all time (use filters above to change)"}
-              </p>
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Period Summary</h3>
+                <p className="text-sm text-muted-foreground">
+                  {startDate && endDate 
+                    ? `Inflows and outflows from ${startDate} to ${endDate}` 
+                    : startDate 
+                      ? `Inflows and outflows from ${startDate}` 
+                      : endDate 
+                        ? `Inflows and outflows until ${endDate}`
+                        : "Inflows and outflows for all time (use filters above to change)"}
+                </p>
+              </div>
+              {renderCardPdfButton("Period Summary", "period-summary")}
             </div>
             <div className="grid gap-4 md:grid-cols-4">
               <div className="p-4 bg-secondary/30 rounded-lg">
@@ -790,9 +874,12 @@ export default function Analytics() {
           </Card>
 
           <Card data-pdf-card className="p-6">
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Inflows & Outflows</h3>
-              <p className="text-sm text-muted-foreground">Income and spending by week (click bars to view transactions)</p>
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Inflows & Outflows</h3>
+                <p className="text-sm text-muted-foreground">Income and spending by week (click bars to view transactions)</p>
+              </div>
+              {renderCardPdfButton("Weekly Inflows & Outflows", "weekly-inflows-outflows")}
             </div>
             <ResponsiveContainer width="100%" height={300}>
               <BarChart data={weeklyData.weekly}>
@@ -839,9 +926,12 @@ export default function Analytics() {
           </Card>
 
           <Card data-pdf-card className="p-6" data-testid="card-all-time-cash">
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">All-Time Cash Activity</h3>
-              <p className="text-sm text-muted-foreground">Monthly inflows and outflows across the entire transaction history (click a dot to view transactions, ignores filters above)</p>
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">All-Time Cash Activity</h3>
+                <p className="text-sm text-muted-foreground">Monthly inflows and outflows across the entire transaction history (click a dot to view transactions, ignores filters above)</p>
+              </div>
+              {renderCardPdfButton("All-Time Cash Activity", "all-time-cash")}
             </div>
             {allTimeMonthlyData.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
@@ -897,14 +987,17 @@ export default function Analytics() {
           </Card>
 
           <Card data-pdf-card className="p-6" data-testid="card-line-of-credit-proceeds">
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Line of Credit Proceeds</h3>
-              <p className="text-sm text-muted-foreground">
-                Monthly inflows drawn from the line of credit, shown separately from the other charts.
-                {locMonthlyData.length > 0 && (
-                  <> Total drawn: <span className="font-semibold text-foreground">${locTotalProceeds.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>.</>
-                )}
-              </p>
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Line of Credit Proceeds</h3>
+                <p className="text-sm text-muted-foreground">
+                  Monthly inflows drawn from the line of credit, shown separately from the other charts.
+                  {locMonthlyData.length > 0 && (
+                    <> Total drawn: <span className="font-semibold text-foreground">${locTotalProceeds.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>.</>
+                  )}
+                </p>
+              </div>
+              {renderCardPdfButton("Line of Credit Proceeds", "line-of-credit-proceeds")}
             </div>
             {locMonthlyData.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
@@ -957,9 +1050,12 @@ export default function Analytics() {
           </Card>
 
           <Card data-pdf-card className="p-6">
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-foreground mb-2">Income & Spending by Category</h3>
-              <p className="text-sm text-muted-foreground">Top 10 categories by combined income and spending (click bars to view transactions)</p>
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Income & Spending by Category</h3>
+                <p className="text-sm text-muted-foreground">Top 10 categories by combined income and spending (click bars to view transactions)</p>
+              </div>
+              {renderCardPdfButton("Income & Spending by Category", "income-spending-category")}
             </div>
             <ResponsiveContainer width="100%" height={500}>
               <BarChart data={weeklyData.combinedCategoryBreakdown} layout="vertical" margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
