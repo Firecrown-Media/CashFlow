@@ -97,6 +97,7 @@ export default function Analytics() {
         backgroundColor: "#ffffff",
         scale: 2,
         useCORS: true,
+        ignoreElements: (el) => el instanceof HTMLElement && el.hasAttribute("data-pdf-hide"),
       });
       const orientation = canvas.width > canvas.height ? "landscape" : "portrait";
       const pdf = new jsPDF({ orientation, unit: "pt", format: "a4" });
@@ -140,6 +141,7 @@ export default function Analytics() {
       onClick={(e) => exportCardAsPdf(e, title, key)}
       disabled={exportingCardKey !== null || isExportingPdf}
       data-testid={`button-export-${key}`}
+      data-pdf-hide
       title={`Download ${title} as PDF`}
     >
       {exportingCardKey === key ? (
@@ -188,17 +190,24 @@ export default function Analytics() {
           backgroundColor: "#ffffff",
           scale: 2,
           useCORS: true,
+          ignoreElements: (el) => el instanceof HTMLElement && el.hasAttribute("data-pdf-hide"),
         });
         const imgData = canvas.toDataURL("image/png");
-        const imgWidth = contentWidth;
-        const imgHeight = (canvas.height * imgWidth) / canvas.width;
+        let imgWidth = contentWidth;
+        let imgHeight = (canvas.height * imgWidth) / canvas.width;
+        const maxHeightOnPage = pageHeight - margin * 2;
 
         if (cursorY + imgHeight > pageHeight - margin) {
           pdf.addPage();
           cursorY = margin;
         }
+        if (imgHeight > maxHeightOnPage) {
+          imgHeight = maxHeightOnPage;
+          imgWidth = (canvas.width * imgHeight) / canvas.height;
+        }
+        const imgX = margin + (contentWidth - imgWidth) / 2;
 
-        pdf.addImage(imgData, "PNG", margin, cursorY, imgWidth, imgHeight);
+        pdf.addImage(imgData, "PNG", imgX, cursorY, imgWidth, imgHeight);
         cursorY += imgHeight + 16;
       }
 
