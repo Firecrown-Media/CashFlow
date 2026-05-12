@@ -1,11 +1,13 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
+import jsPDF from "jspdf";
+import html2canvas from "html2canvas";
 import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, isAfter, startOfMonth, endOfMonth, startOfYear } from "date-fns";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
+import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown, Download } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -45,6 +47,69 @@ export default function Analytics() {
   const [drilldownTransactions, setDrilldownTransactions] = useState<Transaction[]>([]);
   const [drilldownSortField, setDrilldownSortField] = useState<"date" | "amount" | "description" | "category">("date");
   const [drilldownSortDirection, setDrilldownSortDirection] = useState<"asc" | "desc">("desc");
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const reportRef = useRef<HTMLDivElement>(null);
+
+  const handleExportPdf = async () => {
+    if (!reportRef.current || isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const cards = Array.from(
+        reportRef.current.querySelectorAll<HTMLElement>("[data-pdf-card]"),
+      );
+      if (cards.length === 0) return;
+
+      const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 32;
+      const contentWidth = pageWidth - margin * 2;
+
+      pdf.setFontSize(18);
+      pdf.text("CashTrack — Analytics Report", margin, margin + 4);
+      pdf.setFontSize(10);
+      pdf.setTextColor(120);
+      const today = format(new Date(), "MMMM d, yyyy");
+      const rangeLabel =
+        startDate && endDate
+          ? `Range: ${startDate} to ${endDate}`
+          : startDate
+            ? `Range: from ${startDate}`
+            : endDate
+              ? `Range: until ${endDate}`
+              : "Range: All time";
+      pdf.text(`Generated ${today}  •  ${rangeLabel}`, margin, margin + 22);
+      pdf.setTextColor(0);
+
+      let cursorY = margin + 44;
+
+      for (const card of cards) {
+        const canvas = await html2canvas(card, {
+          backgroundColor: "#ffffff",
+          scale: 2,
+          useCORS: true,
+        });
+        const imgData = canvas.toDataURL("image/png");
+        const imgWidth = contentWidth;
+        const imgHeight = (canvas.height * imgWidth) / canvas.width;
+
+        if (cursorY + imgHeight > pageHeight - margin) {
+          pdf.addPage();
+          cursorY = margin;
+        }
+
+        pdf.addImage(imgData, "PNG", margin, cursorY, imgWidth, imgHeight);
+        cursorY += imgHeight + 16;
+      }
+
+      const filename = `cashtrack-analytics-${format(new Date(), "yyyy-MM-dd")}.pdf`;
+      pdf.save(filename);
+    } catch (err) {
+      console.error("PDF export failed:", err);
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
 
   const toggleDrilldownSort = (field: "date" | "amount" | "description" | "category") => {
     if (drilldownSortField === field) {
@@ -563,11 +628,29 @@ export default function Analytics() {
             >
               Reset
             </Button>
+            <Button
+              variant="default"
+              onClick={handleExportPdf}
+              disabled={isExportingPdf}
+              data-testid="button-export-pdf"
+            >
+              {isExportingPdf ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4 mr-2" />
+                  Export PDF
+                </>
+              )}
+            </Button>
           </div>
         </header>
 
-        <div className="grid gap-6 mb-8">
-          <Card className="p-6">
+        <div ref={reportRef} className="grid gap-6 mb-8">
+          <Card data-pdf-card className="p-6">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Trailing 4 Weeks Report</h3>
               <p className="text-sm text-muted-foreground">Inflows and outflows for the past 4 weeks (always current)</p>
@@ -590,7 +673,7 @@ export default function Analytics() {
             </div>
           </Card>
 
-          <Card className="p-6">
+          <Card data-pdf-card className="p-6">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Period Summary</h3>
               <p className="text-sm text-muted-foreground">
@@ -625,7 +708,7 @@ export default function Analytics() {
             </div>
           </Card>
 
-          <Card className="p-6">
+          <Card data-pdf-card className="p-6">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Weekly Inflows & Outflows</h3>
               <p className="text-sm text-muted-foreground">Income and spending by week (click bars to view transactions)</p>
@@ -674,7 +757,7 @@ export default function Analytics() {
             </ResponsiveContainer>
           </Card>
 
-          <Card className="p-6" data-testid="card-all-time-cash">
+          <Card data-pdf-card className="p-6" data-testid="card-all-time-cash">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">All-Time Cash Activity</h3>
               <p className="text-sm text-muted-foreground">Monthly inflows and outflows across the entire transaction history (click a dot to view transactions, ignores filters above)</p>
@@ -732,7 +815,7 @@ export default function Analytics() {
             )}
           </Card>
 
-          <Card className="p-6" data-testid="card-line-of-credit-proceeds">
+          <Card data-pdf-card className="p-6" data-testid="card-line-of-credit-proceeds">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Line of Credit Proceeds</h3>
               <p className="text-sm text-muted-foreground">
@@ -792,7 +875,7 @@ export default function Analytics() {
             )}
           </Card>
 
-          <Card className="p-6">
+          <Card data-pdf-card className="p-6">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground mb-2">Income & Spending by Category</h3>
               <p className="text-sm text-muted-foreground">Top 10 categories by combined income and spending (click bars to view transactions)</p>
