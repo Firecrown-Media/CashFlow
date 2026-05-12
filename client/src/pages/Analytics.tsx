@@ -5,7 +5,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, AlertCircle, X } from "lucide-react";
+import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,47 @@ export default function Analytics() {
   const [drilldownOpen, setDrilldownOpen] = useState(false);
   const [drilldownTitle, setDrilldownTitle] = useState("");
   const [drilldownTransactions, setDrilldownTransactions] = useState<Transaction[]>([]);
+  const [drilldownSortField, setDrilldownSortField] = useState<"date" | "amount" | "description" | "category">("date");
+  const [drilldownSortDirection, setDrilldownSortDirection] = useState<"asc" | "desc">("desc");
+
+  const toggleDrilldownSort = (field: "date" | "amount" | "description" | "category") => {
+    if (drilldownSortField === field) {
+      setDrilldownSortDirection(prev => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setDrilldownSortField(field);
+      setDrilldownSortDirection(field === "date" || field === "amount" ? "desc" : "asc");
+    }
+  };
+
+  const sortedDrilldownTransactions = useMemo(() => {
+    const arr = [...drilldownTransactions];
+    const dir = drilldownSortDirection === "asc" ? 1 : -1;
+    arr.sort((a, b) => {
+      switch (drilldownSortField) {
+        case "date":
+          return (new Date(a.date).getTime() - new Date(b.date).getTime()) * dir;
+        case "amount":
+          return (Math.abs(Number(a.amount)) - Math.abs(Number(b.amount))) * dir;
+        case "description":
+          return (a.description ?? "").localeCompare(b.description ?? "") * dir;
+        case "category": {
+          const an = categories?.find(c => c.id === a.categoryId)?.name ?? "Uncategorized";
+          const bn = categories?.find(c => c.id === b.categoryId)?.name ?? "Uncategorized";
+          return an.localeCompare(bn) * dir;
+        }
+        default:
+          return 0;
+      }
+    });
+    return arr;
+  }, [drilldownTransactions, drilldownSortField, drilldownSortDirection, categories]);
+
+  const renderSortIcon = (field: "date" | "amount" | "description" | "category") => {
+    if (drilldownSortField !== field) return <ArrowUpDown className="w-3 h-3 ml-1 opacity-40" />;
+    return drilldownSortDirection === "asc"
+      ? <ArrowUp className="w-3 h-3 ml-1" />
+      : <ArrowDown className="w-3 h-3 ml-1" />;
+  };
 
   const applyDatePreset = (preset: string) => {
     setDatePreset(preset);
@@ -704,15 +745,50 @@ export default function Analytics() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-[120px]">Date</TableHead>
-                  <TableHead>Description</TableHead>
-                  <TableHead className="w-[120px] text-right">Amount</TableHead>
-                  <TableHead className="w-[150px]">Category</TableHead>
+                  <TableHead className="w-[120px]">
+                    <button
+                      type="button"
+                      onClick={() => toggleDrilldownSort("date")}
+                      className="flex items-center hover:text-foreground transition-colors"
+                      data-testid="sort-drilldown-date"
+                    >
+                      Date {renderSortIcon("date")}
+                    </button>
+                  </TableHead>
+                  <TableHead>
+                    <button
+                      type="button"
+                      onClick={() => toggleDrilldownSort("description")}
+                      className="flex items-center hover:text-foreground transition-colors"
+                      data-testid="sort-drilldown-description"
+                    >
+                      Description {renderSortIcon("description")}
+                    </button>
+                  </TableHead>
+                  <TableHead className="w-[120px] text-right">
+                    <button
+                      type="button"
+                      onClick={() => toggleDrilldownSort("amount")}
+                      className="flex items-center justify-end ml-auto hover:text-foreground transition-colors"
+                      data-testid="sort-drilldown-amount"
+                    >
+                      Amount {renderSortIcon("amount")}
+                    </button>
+                  </TableHead>
+                  <TableHead className="w-[150px]">
+                    <button
+                      type="button"
+                      onClick={() => toggleDrilldownSort("category")}
+                      className="flex items-center hover:text-foreground transition-colors"
+                      data-testid="sort-drilldown-category"
+                    >
+                      Category {renderSortIcon("category")}
+                    </button>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {drilldownTransactions
-                  .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                {sortedDrilldownTransactions
                   .map((t) => (
                     <TableRow key={t.id} data-testid={`drilldown-row-${t.id}`}>
                       <TableCell className="font-mono text-muted-foreground">
