@@ -47,7 +47,29 @@ export default function Analytics() {
   const [drilldownTransactions, setDrilldownTransactions] = useState<Transaction[]>([]);
   const [drilldownSortField, setDrilldownSortField] = useState<"date" | "amount" | "description" | "category">("date");
   const [drilldownSortDirection, setDrilldownSortDirection] = useState<"asc" | "desc">("desc");
+  const [drilldownBreakdown, setDrilldownBreakdown] = useState<Array<{ category: string; total: number; count: number }> | null>(null);
+  const [drilldownCategoryFilter, setDrilldownCategoryFilter] = useState<string>("all");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  const openDrilldown = (
+    title: string,
+    txns: Transaction[],
+    breakdown?: Array<{ category: string; total: number; count: number }>,
+  ) => {
+    setDrilldownTitle(title);
+    setDrilldownTransactions(txns);
+    setDrilldownBreakdown(breakdown && breakdown.length > 0 ? breakdown : null);
+    setDrilldownCategoryFilter("all");
+    setDrilldownOpen(true);
+  };
+
+  const handleDrilldownOpenChange = (open: boolean) => {
+    setDrilldownOpen(open);
+    if (!open) {
+      setDrilldownCategoryFilter("all");
+      setDrilldownBreakdown(null);
+    }
+  };
   const reportRef = useRef<HTMLDivElement>(null);
 
   const handleExportPdf = async () => {
@@ -120,8 +142,16 @@ export default function Analytics() {
     }
   };
 
+  const filteredDrilldownTransactions = useMemo(() => {
+    if (!drilldownBreakdown || drilldownCategoryFilter === "all") return drilldownTransactions;
+    return drilldownTransactions.filter(t => {
+      const name = categories?.find(c => c.id === t.categoryId)?.name || "Uncategorized";
+      return name === drilldownCategoryFilter;
+    });
+  }, [drilldownTransactions, drilldownBreakdown, drilldownCategoryFilter, categories]);
+
   const sortedDrilldownTransactions = useMemo(() => {
-    const arr = [...drilldownTransactions];
+    const arr = [...filteredDrilldownTransactions];
     const dir = drilldownSortDirection === "asc" ? 1 : -1;
     arr.sort((a, b) => {
       switch (drilldownSortField) {
@@ -141,7 +171,7 @@ export default function Analytics() {
       }
     });
     return arr;
-  }, [drilldownTransactions, drilldownSortField, drilldownSortDirection, categories]);
+  }, [filteredDrilldownTransactions, drilldownSortField, drilldownSortDirection, categories]);
 
   const renderSortIcon = (field: "date" | "amount" | "description" | "category") => {
     if (drilldownSortField !== field) return <ArrowUpDown className="w-3 h-3 ml-1 opacity-40" />;
@@ -335,16 +365,70 @@ export default function Analytics() {
 
     // Combined category breakdown with both income and spending
     const allCategories = new Set([...Array.from(categoryMap.keys()), ...Array.from(incomeCategoryMap.keys())]);
-    const combinedCategoryBreakdown = Array.from(allCategories).map(name => ({
+    const allCombined = Array.from(allCategories).map(name => ({
       name,
       income: parseFloat((incomeCategoryMap.get(name)?.value || 0).toFixed(2)),
       spending: parseFloat((categoryMap.get(name)?.value || 0).toFixed(2)),
       incomeTxns: incomeCategoryMap.get(name)?.txns || [],
       spendingTxns: categoryMap.get(name)?.txns || [],
+      isOther: false as const,
+      incomeBreakdown: undefined as undefined | Array<{ category: string; total: number; count: number }>,
+      spendingBreakdown: undefined as undefined | Array<{ category: string; total: number; count: number }>,
     }))
-    .filter(item => item.income > 5000 || item.spending > 5000)
-    .sort((a, b) => (b.income + b.spending) - (a.income + a.spending))
-    .slice(0, 10);
+    .sort((a, b) => (b.income + b.spending) - (a.income + a.spending));
+
+    const visible = allCombined
+      .filter(item => item.income > 5000 || item.spending > 5000)
+      .slice(0, 10);
+    const visibleNames = new Set(visible.map(v => v.name));
+    const rest = allCombined.filter(item => !visibleNames.has(item.name));
+
+    let otherIncome = 0;
+    let otherSpending = 0;
+    const otherIncomeTxns: Transaction[] = [];
+    const otherSpendingTxns: Transaction[] = [];
+    const otherIncomeBreakdown: Array<{ category: string; total: number; count: number }> = [];
+    const otherSpendingBreakdown: Array<{ category: string; total: number; count: number }> = [];
+    for (const r of rest) {
+      if (r.income > 0) {
+        otherIncome += r.income;
+        otherIncomeTxns.push(...r.incomeTxns);
+        otherIncomeBreakdown.push({ category: r.name, total: r.income, count: r.incomeTxns.length });
+      }
+      if (r.spending > 0) {
+        otherSpending += r.spending;
+        otherSpendingTxns.push(...r.spendingTxns);
+        otherSpendingBreakdown.push({ category: r.name, total: r.spending, count: r.spendingTxns.length });
+      }
+    }
+    otherIncomeBreakdown.sort((a, b) => b.total - a.total);
+    otherSpendingBreakdown.sort((a, b) => b.total - a.total);
+
+    const combinedCategoryBreakdown: Array<typeof allCombined[number]> = [...visible];
+    if (otherIncome > 0) {
+      combinedCategoryBreakdown.push({
+        name: "Other Inflows",
+        income: parseFloat(otherIncome.toFixed(2)),
+        spending: 0,
+        incomeTxns: otherIncomeTxns,
+        spendingTxns: [],
+        isOther: false,
+        incomeBreakdown: otherIncomeBreakdown,
+        spendingBreakdown: undefined,
+      });
+    }
+    if (otherSpending > 0) {
+      combinedCategoryBreakdown.push({
+        name: "Other Expenses",
+        income: 0,
+        spending: parseFloat(otherSpending.toFixed(2)),
+        incomeTxns: [],
+        spendingTxns: otherSpendingTxns,
+        isOther: false,
+        incomeBreakdown: undefined,
+        spendingBreakdown: otherSpendingBreakdown,
+      });
+    }
 
     // Calculate totals based on amount sign: positive = inflow, negative = outflow
     const totalOutflow = filteredTransactions.reduce((sum, t) => {
@@ -913,9 +997,7 @@ export default function Analytics() {
                   cursor="pointer"
                   onClick={(data) => {
                     if (data && data.incomeTxns && data.incomeTxns.length > 0) {
-                      setDrilldownTitle(`Income - ${data.name}`);
-                      setDrilldownTransactions(data.incomeTxns);
-                      setDrilldownOpen(true);
+                      openDrilldown(`Income - ${data.name}`, data.incomeTxns, data.incomeBreakdown);
                     }
                   }}
                 />
@@ -927,9 +1009,7 @@ export default function Analytics() {
                   cursor="pointer"
                   onClick={(data) => {
                     if (data && data.spendingTxns && data.spendingTxns.length > 0) {
-                      setDrilldownTitle(`Spending - ${data.name}`);
-                      setDrilldownTransactions(data.spendingTxns);
-                      setDrilldownOpen(true);
+                      openDrilldown(`Spending - ${data.name}`, data.spendingTxns, data.spendingBreakdown);
                     }
                   }}
                 />
@@ -941,18 +1021,53 @@ export default function Analytics() {
       </main>
 
       {/* Drilldown Dialog for viewing transactions */}
-      <Dialog open={drilldownOpen} onOpenChange={setDrilldownOpen}>
-        <DialogContent className="max-w-4xl max-h-[80vh]">
+      <Dialog open={drilldownOpen} onOpenChange={handleDrilldownOpenChange}>
+        <DialogContent className="max-w-4xl max-h-[85vh]">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between">
               <span>{drilldownTitle}</span>
               <span className="text-sm font-normal text-muted-foreground">
-                {drilldownTransactions.length} transaction{drilldownTransactions.length !== 1 ? 's' : ''} • 
-                Total: ${Math.abs(drilldownTransactions.reduce((sum, t) => sum + Number(t.amount), 0)).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                {filteredDrilldownTransactions.length} transaction{filteredDrilldownTransactions.length !== 1 ? 's' : ''} • 
+                Total: ${Math.abs(filteredDrilldownTransactions.reduce((sum, t) => sum + Number(t.amount), 0)).toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </span>
             </DialogTitle>
           </DialogHeader>
-          <ScrollArea className="h-[60vh]">
+          {drilldownBreakdown && (
+            <div className="space-y-3 mb-2">
+              <div className="rounded-md border bg-secondary/30 p-3">
+                <p className="text-xs font-medium text-muted-foreground mb-2">Rolled-up categories</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 max-h-32 overflow-y-auto">
+                  {drilldownBreakdown.map(b => (
+                    <div
+                      key={b.category}
+                      className="flex justify-between text-xs"
+                      data-testid={`breakdown-row-${b.category}`}
+                    >
+                      <span className="truncate text-foreground">{b.category}</span>
+                      <span className="font-mono text-muted-foreground whitespace-nowrap ml-2">
+                        ${b.total.toLocaleString(undefined, { minimumFractionDigits: 2 })} ({b.count})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="text-sm text-muted-foreground">Filter by category:</label>
+                <Select value={drilldownCategoryFilter} onValueChange={setDrilldownCategoryFilter}>
+                  <SelectTrigger className="w-[240px]" data-testid="select-drilldown-category">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All categories</SelectItem>
+                    {drilldownBreakdown.map(b => (
+                      <SelectItem key={b.category} value={b.category}>{b.category}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+          <ScrollArea className="h-[55vh]">
             <Table>
               <TableHeader>
                 <TableRow>
