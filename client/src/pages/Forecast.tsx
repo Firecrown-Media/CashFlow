@@ -11,7 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
@@ -79,6 +79,21 @@ export default function Forecast() {
     },
     onError: (error: any) => {
       toast({ title: "Failed to update balance", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const syncRampApMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/ap-aging/sync-ramp");
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      const skippedNote = data?.skippedCount ? `, ${data.skippedCount} skipped (paid/canceled or missing fields)` : "";
+      toast({ title: `Synced ${data?.importedCount ?? 0} bills from Ramp${skippedNote}` });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to sync from Ramp", description: error.message, variant: "destructive" });
     },
   });
 
@@ -915,6 +930,17 @@ export default function Forecast() {
                 onChange={handleApFileChange}
                 data-testid="input-ap-file"
               />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => syncRampApMutation.mutate()}
+                disabled={syncRampApMutation.isPending}
+                data-testid="button-sync-ramp"
+                title="Replace AP aging with the latest open bills from Ramp"
+              >
+                <RefreshCw className={`w-4 h-4 mr-2 ${syncRampApMutation.isPending ? "animate-spin" : ""}`} />
+                {syncRampApMutation.isPending ? "Syncing..." : "Sync from Ramp"}
+              </Button>
               <Button
                 variant="outline"
                 size="sm"

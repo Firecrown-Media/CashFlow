@@ -10,6 +10,7 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { Pool } from "pg";
 import { Resend } from "resend";
+import { fetchRampBills } from "./ramp";
 
 // Extend express-session types
 declare module "express-session" {
@@ -877,6 +878,79 @@ export async function registerRoutes(
   app.delete("/api/ap-aging", async (req, res) => {
     await storage.clearApAging();
     res.json({ message: "AP aging data cleared" });
+  });
+
+  app.post("/api/ap-aging/sync-ramp", async (req, res) => {
+    try {
+      const { bills, skipped, rawCount } = await fetchRampBills();
+
+      const existingAp = await storage.getApAging();
+      const overrideMap = new Map<string, { overridePayDate?: Date; category?: string }>();
+      const vendorCategoryMap = new Map<string, string>();
+      existingAp.forEach((ap) => {
+        if (ap.category) vendorCategoryMap.set(ap.vendorName, ap.category);
+        if (ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
+          const key = `${ap.vendorName}||${ap.invoiceNumber}`;
+          const saved: { overridePayDate?: Date; category?: string } = {};
+          if (ap.overridePayDate) saved.overridePayDate = new Date(ap.overridePayDate);
+          if (ap.category) saved.category = ap.category;
+          if (saved.overridePayDate || saved.category) overrideMap.set(key, saved);
+        }
+      });
+
+      await storage.clearApAging();
+
+      const batchId = `ramp_${Date.now()}`;
+      const items = bills.map((b) => ({
+        vendorName: b.vendorName,
+        invoiceNumber: b.invoiceNumber || "N/A",
+        invoiceDate: b.invoiceDate,
+        dueDate: b.dueDate,
+        amount: String(b.amount),
+        category: null,
+        status: "pending",
+        importBatchId: batchId,
+      }));
+
+      const created = await storage.createApAgingBatch(items);
+
+      let overridesRestored = 0;
+      for (const entry of created) {
+        let restoreOverride: Date | null = null;
+        let restoreCategory: string | null = null;
+
+        if (entry.invoiceNumber !== "N/A") {
+          const key = `${entry.vendorName}||${entry.invoiceNumber}`;
+          const saved = overrideMap.get(key);
+          if (saved) {
+            if (saved.overridePayDate) restoreOverride = saved.overridePayDate;
+            if (saved.category && !entry.category) restoreCategory = saved.category;
+          }
+        }
+
+        if (!entry.category && !restoreCategory) {
+          const vendorCategory = vendorCategoryMap.get(entry.vendorName);
+          if (vendorCategory) restoreCategory = vendorCategory;
+        }
+
+        if (restoreOverride || restoreCategory) {
+          if (restoreOverride) await storage.updateApAgingOverrideDate(entry.id, restoreOverride);
+          if (restoreCategory) await storage.updateApAgingCategory(entry.id, restoreCategory);
+          overridesRestored++;
+        }
+      }
+
+      res.json({
+        message: "Ramp AP aging sync complete",
+        importedCount: created.length,
+        skippedCount: skipped,
+        rawCount,
+        overridesRestored,
+      });
+    } catch (err: any) {
+      console.error("Ramp AP sync error:", err);
+      res.status(500).json({ message: err?.message || "Failed to sync from Ramp" });
+    }
   });
 
   // AR Aging routes
