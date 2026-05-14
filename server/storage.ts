@@ -10,6 +10,7 @@ import {
   apAging,
   arAging,
   bankBalance,
+  monthlyCashBalances,
   arCustomerHistory,
   manualOutflows,
   type Transaction,
@@ -31,6 +32,7 @@ import {
   type InsertArAging,
   type BankBalance,
   type InsertBankBalance,
+  type MonthlyCashBalance,
   type ArCustomerHistory,
   type InsertArCustomerHistory,
   type ManualOutflow,
@@ -91,6 +93,10 @@ export interface IStorage {
   // Bank Balance
   getBankBalance(): Promise<BankBalance | undefined>;
   upsertBankBalance(amount: string): Promise<BankBalance>;
+
+  getMonthlyCashBalances(): Promise<MonthlyCashBalance[]>;
+  upsertMonthlyCashBalance(month: string, amount: string): Promise<MonthlyCashBalance>;
+  deleteMonthlyCashBalance(id: number): Promise<boolean>;
 
   // AP Aging
   getApAging(): Promise<ApAging[]>;
@@ -362,6 +368,33 @@ export class DatabaseStorage implements IStorage {
       .values({ amount })
       .returning();
     return created;
+  }
+
+  // Monthly Cash Balance methods
+  async getMonthlyCashBalances(): Promise<MonthlyCashBalance[]> {
+    return await db.select().from(monthlyCashBalances).orderBy(monthlyCashBalances.month);
+  }
+
+  async upsertMonthlyCashBalance(month: string, amount: string): Promise<MonthlyCashBalance> {
+    const [existing] = await db.select().from(monthlyCashBalances).where(eq(monthlyCashBalances.month, month)).limit(1);
+    if (existing) {
+      const [updated] = await db
+        .update(monthlyCashBalances)
+        .set({ amount, updatedAt: new Date() })
+        .where(eq(monthlyCashBalances.id, existing.id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db
+      .insert(monthlyCashBalances)
+      .values({ month, amount })
+      .returning();
+    return created;
+  }
+
+  async deleteMonthlyCashBalance(id: number): Promise<boolean> {
+    const result = await db.delete(monthlyCashBalances).where(eq(monthlyCashBalances.id, id));
+    return (result.rowCount ?? 0) > 0;
   }
 
   // AP Aging methods

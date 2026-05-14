@@ -188,6 +188,14 @@ export const bankBalance = pgTable("bank_balance", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+// Month-end cash balances (one row per month)
+export const monthlyCashBalances = pgTable("monthly_cash_balances", {
+  id: serial("id").primaryKey(),
+  month: text("month").notNull().unique(), // YYYY-MM
+  amount: numeric("amount").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 // AR Customer History table (avg days to pay per customer)
 export const arCustomerHistory = pgTable("ar_customer_history", {
   id: serial("id").primaryKey(),
@@ -226,6 +234,11 @@ export const insertBankBalanceSchema = createInsertSchema(bankBalance).omit({ id
   amount: z.string().or(z.number()).transform(val => val.toString()),
 });
 
+export const insertMonthlyCashBalanceSchema = createInsertSchema(monthlyCashBalances).omit({ id: true, updatedAt: true }).extend({
+  month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+});
+
 export const insertArCustomerHistorySchema = createInsertSchema(arCustomerHistory).omit({ id: true, lastUpdated: true }).extend({
   avgDaysToPay: z.number().int().min(0),
   invoiceCount: z.number().int().min(0),
@@ -244,6 +257,8 @@ export type ArAging = typeof arAging.$inferSelect;
 export type InsertArAging = z.infer<typeof insertArAgingSchema>;
 export type BankBalance = typeof bankBalance.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
+export type MonthlyCashBalance = typeof monthlyCashBalances.$inferSelect;
+export type InsertMonthlyCashBalance = z.infer<typeof insertMonthlyCashBalanceSchema>;
 export type ArCustomerHistory = typeof arCustomerHistory.$inferSelect;
 export type InsertArCustomerHistory = z.infer<typeof insertArCustomerHistorySchema>;
 export type ManualOutflow = typeof manualOutflows.$inferSelect;

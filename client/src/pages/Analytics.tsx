@@ -6,8 +6,10 @@ import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, L
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
-import { useQuery } from "@tanstack/react-query";
-import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown, Download } from "lucide-react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown, Download, Plus, Trash2, Pencil } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -15,12 +17,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { Subsidiary, Transaction } from "@shared/schema";
+import type { Subsidiary, Transaction, MonthlyCashBalance } from "@shared/schema";
 
 type MonthlyCashPoint = {
   month: string;
+  monthKey: string;
   inflow: number;
   outflow: number;
+  cashBalance: number | null;
   inflowTxns: Transaction[];
   outflowTxns: Transaction[];
 };
@@ -50,6 +54,62 @@ export default function Analytics() {
   const [drilldownBreakdown, setDrilldownBreakdown] = useState<Array<{ category: string; total: number; count: number }> | null>(null);
   const [drilldownCategoryFilter, setDrilldownCategoryFilter] = useState<string>("all");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  const { toast } = useToast();
+  const { data: monthlyBalances = [] } = useQuery<MonthlyCashBalance[]>({
+    queryKey: ["/api/monthly-cash-balances"],
+  });
+  const [balanceMonthInput, setBalanceMonthInput] = useState<string>(format(new Date(), "yyyy-MM"));
+  const [balanceAmountInput, setBalanceAmountInput] = useState<string>("");
+
+  const saveBalanceMutation = useMutation({
+    mutationFn: async (payload: { month: string; amount: string }) => {
+      const res = await apiRequest("POST", "/api/monthly-cash-balances", payload);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-cash-balances"] });
+      setBalanceAmountInput("");
+      toast({ title: "Month-end balance saved" });
+    },
+    onError: (err: any) => {
+      toast({ title: "Failed to save balance", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const deleteBalanceMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("DELETE", `/api/monthly-cash-balances/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-cash-balances"] });
+      toast({ title: "Balance removed" });
+    },
+  });
+
+  const handleSaveBalance = () => {
+    if (!/^\d{4}-\d{2}$/.test(balanceMonthInput)) {
+      toast({ title: "Invalid month", description: "Use the month picker", variant: "destructive" });
+      return;
+    }
+    const parsed = parseFloat(balanceAmountInput.replace(/[,$]/g, ""));
+    if (isNaN(parsed)) {
+      toast({ title: "Invalid amount", variant: "destructive" });
+      return;
+    }
+    saveBalanceMutation.mutate({ month: balanceMonthInput, amount: String(parsed) });
+  };
+
+  const balancesByMonth = useMemo(() => {
+    const map = new Map<string, MonthlyCashBalance>();
+    monthlyBalances.forEach((b) => map.set(b.month, b));
+    return map;
+  }, [monthlyBalances]);
+
+  const sortedBalances = useMemo(
+    () => [...monthlyBalances].sort((a, b) => b.month.localeCompare(a.month)),
+    [monthlyBalances],
+  );
 
   const openDrilldown = (
     title: string,
@@ -553,20 +613,20 @@ export default function Analytics() {
   }, [filteredTransactions, categories, transactions]);
 
   const allTimeMonthlyData = useMemo(() => {
-    if (!transactions || transactions.length === 0) return [];
-
     const excludedCategories = ["internal", "owners loan"];
-    const monthMap = new Map<string, { inflow: number; outflow: number; date: Date; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
+    const monthMap = new Map<string, { inflow: number; outflow: number; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
 
-    transactions.forEach((t) => {
+    (transactions ?? []).forEach((t) => {
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName && excludedCategories.includes(categoryName)) return;
       if (isLineOfCreditInflow(t)) return;
 
-      const monthStart = startOfMonth(new Date(t.date));
-      const key = format(monthStart, "yyyy-MM");
+      const d = new Date(t.date);
+      // Build month key in UTC so timestamps near month boundaries don't shift months
+      // when the user's local timezone differs from UTC.
+      const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
       if (!monthMap.has(key)) {
-        monthMap.set(key, { inflow: 0, outflow: 0, date: monthStart, inflowTxns: [], outflowTxns: [] });
+        monthMap.set(key, { inflow: 0, outflow: 0, inflowTxns: [], outflowTxns: [] });
       }
       const entry = monthMap.get(key)!;
       const amount = Number(t.amount);
@@ -579,29 +639,39 @@ export default function Analytics() {
       }
     });
 
-    if (monthMap.size === 0) return [];
+    // Combine transaction months + user-entered balance months so saved
+    // balances are always visible, even outside the transaction date range
+    // (or when there are no transactions at all).
+    const allKeys = new Set<string>([...monthMap.keys(), ...balancesByMonth.keys()]);
+    if (allKeys.size === 0) return [];
 
-    const sortedEntries = Array.from(monthMap.values()).sort((a, b) => a.date.getTime() - b.date.getTime());
-    const firstMonth = startOfMonth(sortedEntries[0].date);
-    const lastMonth = startOfMonth(sortedEntries[sortedEntries.length - 1].date);
+    const sortedKeys = Array.from(allKeys).sort();
+    const [firstYear, firstMonthNum] = sortedKeys[0].split("-").map(Number);
+    const [lastYear, lastMonthNum] = sortedKeys[sortedKeys.length - 1].split("-").map(Number);
 
     const filled: MonthlyCashPoint[] = [];
-    const cursor = new Date(firstMonth);
-    while (cursor <= lastMonth) {
-      const key = format(cursor, "yyyy-MM");
+    let y = firstYear;
+    let m = firstMonthNum; // 1-12
+    while (y < lastYear || (y === lastYear && m <= lastMonthNum)) {
+      const key = `${y}-${String(m).padStart(2, "0")}`;
       const entry = monthMap.get(key);
+      const balance = balancesByMonth.get(key);
+      const labelDate = new Date(Date.UTC(y, m - 1, 1));
       filled.push({
-        month: format(cursor, "MMM yyyy"),
+        month: labelDate.toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
+        monthKey: key,
         inflow: entry ? parseFloat(entry.inflow.toFixed(2)) : 0,
         outflow: entry ? parseFloat(entry.outflow.toFixed(2)) : 0,
+        cashBalance: balance ? parseFloat(Number(balance.amount).toFixed(2)) : null,
         inflowTxns: entry ? entry.inflowTxns : [],
         outflowTxns: entry ? entry.outflowTxns : [],
       });
-      cursor.setMonth(cursor.getMonth() + 1);
+      m += 1;
+      if (m > 12) { m = 1; y += 1; }
     }
 
     return filled;
-  }, [transactions, categories]);
+  }, [transactions, categories, balancesByMonth]);
 
   const locMonthlyData = useMemo(() => {
     if (!transactions || transactions.length === 0) return [];
@@ -981,9 +1051,113 @@ export default function Analytics() {
                     dot={(props: MonthDotProps) => renderMonthDot(props, "outflow", 5)}
                     activeDot={(props: MonthDotProps) => renderMonthDot(props, "outflow", 8)}
                   />
+                  <Line
+                    type="monotone"
+                    dataKey="cashBalance"
+                    stroke="hsl(217, 91%, 60%)"
+                    strokeWidth={2}
+                    strokeDasharray="5 4"
+                    name="Cash Balance ($)"
+                    connectNulls
+                    dot={{ r: 4, fill: "hsl(217, 91%, 60%)" }}
+                    activeDot={{ r: 6, fill: "hsl(217, 91%, 60%)" }}
+                  />
                 </LineChart>
               </ResponsiveContainer>
             )}
+
+            <div className="mt-6 pt-6 border-t border-border" data-pdf-hide>
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h4 className="text-sm font-semibold text-foreground">Month-End Cash Balances</h4>
+                  <p className="text-xs text-muted-foreground">Enter the cash balance at the end of each month to plot it on the chart above.</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-end gap-2 mb-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-muted-foreground">Month</label>
+                  <Input
+                    type="month"
+                    value={balanceMonthInput}
+                    onChange={(e) => setBalanceMonthInput(e.target.value)}
+                    className="h-9 w-40"
+                    data-testid="input-balance-month"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-muted-foreground">Ending Cash Balance ($)</label>
+                  <Input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="e.g. 125000.00"
+                    value={balanceAmountInput}
+                    onChange={(e) => setBalanceAmountInput(e.target.value)}
+                    className="h-9 w-48"
+                    data-testid="input-balance-amount"
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  onClick={handleSaveBalance}
+                  disabled={saveBalanceMutation.isPending || !balanceAmountInput}
+                  data-testid="button-save-balance"
+                >
+                  <Plus className="w-4 h-4 mr-1" />
+                  {balancesByMonth.has(balanceMonthInput) ? "Update" : "Add"}
+                </Button>
+              </div>
+              {sortedBalances.length === 0 ? (
+                <p className="text-xs text-muted-foreground italic">No month-end balances entered yet.</p>
+              ) : (
+                <div className="max-h-48 overflow-auto rounded-md border border-border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="h-8 text-xs">Month</TableHead>
+                        <TableHead className="h-8 text-xs text-right">Ending Balance</TableHead>
+                        <TableHead className="h-8 text-xs w-24"></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {sortedBalances.map((b) => (
+                        <TableRow key={b.id} data-testid={`row-balance-${b.month}`}>
+                          <TableCell className="py-2 text-sm">{format(new Date(`${b.month}-01T00:00:00`), "MMM yyyy")}</TableCell>
+                          <TableCell className="py-2 text-sm text-right font-mono">
+                            ${Number(b.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className="py-2 text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2"
+                                onClick={() => {
+                                  setBalanceMonthInput(b.month);
+                                  setBalanceAmountInput(String(Number(b.amount)));
+                                }}
+                                data-testid={`button-edit-balance-${b.month}`}
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-destructive hover:text-destructive"
+                                onClick={() => deleteBalanceMutation.mutate(b.id)}
+                                disabled={deleteBalanceMutation.isPending}
+                                data-testid={`button-delete-balance-${b.month}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
           </Card>
 
           <Card data-pdf-card className="p-6" data-testid="card-line-of-credit-proceeds">

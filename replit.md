@@ -54,6 +54,8 @@ Core tables include:
 - Dashboard has a "Find Duplicates" tool that groups transactions by exact match on date + amount + normalized description, pre-selects all but the oldest copy in each group, and bulk-deletes the chosen rows via the existing batch delete endpoint
 - Dashboard has a "Find Transfers" tool that detects probable internal transfers by pairing positive and negative amounts that match in absolute value on the same calendar day, lets the user pick a category (defaults to the existing "internal" category), and bulk-applies it to both sides of every selected pair via the existing batch update endpoint
 - `bank_balance` - Current bank balance (single row, updated in place)
+- `monthly_cash_balances` - User-entered month-end cash balances (one row per YYYY-MM); rendered as a third dashed line on the Analytics "All-Time Cash Activity" chart, managed via an inline form on that same card
+- AP Aging supports a "Sync from Ramp" button that pulls open bills from the Ramp Developer API (requires `RAMP_CLIENT_ID` / `RAMP_CLIENT_SECRET` secrets and the `bills:read` scope), replacing the current AP table while preserving user-set scheduled pay dates and categories on matching vendor + invoice number
 - `ar_customer_history` - Customer average days to pay (derived from AR data, default net 30)
 - `cash_forecasts` / `cash_forecast_adjustments` - Legacy forecast scenarios with manual adjustments
 

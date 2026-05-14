@@ -880,6 +880,38 @@ export async function registerRoutes(
     res.json({ message: "AP aging data cleared" });
   });
 
+  // Monthly cash balance routes
+  app.get("/api/monthly-cash-balances", async (_req, res) => {
+    const items = await storage.getMonthlyCashBalances();
+    res.json(items);
+  });
+
+  app.post("/api/monthly-cash-balances", async (req, res) => {
+    try {
+      const monthRaw = String(req.body?.month ?? "");
+      const amountRaw = req.body?.amount;
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthRaw)) {
+        return res.status(400).json({ message: "Month must be in YYYY-MM format (01-12)" });
+      }
+      const amount = parseFloat(String(amountRaw).replace(/[,$]/g, ""));
+      if (isNaN(amount)) {
+        return res.status(400).json({ message: "Amount must be a number" });
+      }
+      const saved = await storage.upsertMonthlyCashBalance(monthRaw, String(amount));
+      res.json(saved);
+    } catch (err: any) {
+      res.status(500).json({ message: err?.message || "Failed to save monthly cash balance" });
+    }
+  });
+
+  app.delete("/api/monthly-cash-balances/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    const ok = await storage.deleteMonthlyCashBalance(id);
+    if (!ok) return res.status(404).json({ message: "Not found" });
+    res.json({ message: "Deleted" });
+  });
+
   app.post("/api/ap-aging/sync-ramp", async (req, res) => {
     try {
       const { bills, skipped, rawCount } = await fetchRampBills();
