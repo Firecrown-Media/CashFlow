@@ -33,7 +33,7 @@ export default function Forecast() {
   const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
   const [bulkCategoryInput, setBulkCategoryInput] = useState("");
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
-  const [apCollapsed, setApCollapsed] = useState(false);
+  const [breakdownCollapsed, setBreakdownCollapsed] = useState(false);
   const [drilldownCategory, setDrilldownCategory] = useState<string | null>(null);
   const [drilldownPeriodIndex, setDrilldownPeriodIndex] = useState<number | null>(null);
   const [drilldownType, setDrilldownType] = useState<"ap" | "ar">("ap");
@@ -674,7 +674,19 @@ export default function Forecast() {
         {/* Forecast Breakdown Table - Transposed (rows = categories, columns = periods) */}
         {forecastData.length > 0 && (
           <Card className="p-6">
-            <h3 className="text-lg font-semibold mb-4" data-testid="text-breakdown-title">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
+            <div className="flex items-center gap-2 mb-4">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                onClick={() => setBreakdownCollapsed((c) => !c)}
+                aria-label={breakdownCollapsed ? "Expand breakdown" : "Collapse breakdown"}
+                data-testid="button-toggle-breakdown-collapse"
+              >
+                {breakdownCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </Button>
+              <h3 className="text-lg font-semibold" data-testid="text-breakdown-title">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
+            </div>
             <ScrollArea className="w-full">
               {(() => {
                 const fmt = (v: number) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
@@ -736,7 +748,7 @@ export default function Forecast() {
                     })}
                   </TableRow>
 
-                  {allApCats.map(cat => (
+                  {!breakdownCollapsed && allApCats.map(cat => (
                     <TableRow key={`ap-${cat}`} data-testid={`row-ap-cat-${cat}`}>
                       <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
                       {forecastData.map((p, i) => {
@@ -755,7 +767,7 @@ export default function Forecast() {
                     </TableRow>
                   ))}
 
-                  {allManualCats.length > 0 && (
+                  {!breakdownCollapsed && allManualCats.length > 0 && (
                     <>
                       <TableRow className="border-t-2 bg-muted/20" data-testid="row-manual-total">
                         <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">- Other Outflows Total</TableCell>
@@ -941,23 +953,9 @@ export default function Forecast() {
         {/* AP Aging Section */}
         <Card className="p-6">
           <div className="flex items-center justify-between mb-4">
-            <div className="flex items-start gap-2">
-              {apAgingData.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 mt-0.5"
-                  onClick={() => setApCollapsed((c) => !c)}
-                  aria-label={apCollapsed ? "Expand AP aging" : "Collapse AP aging"}
-                  data-testid="button-toggle-ap-collapse"
-                >
-                  {apCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                </Button>
-              )}
-              <div>
-                <h3 className="text-lg font-semibold">Accounts Payable Aging</h3>
-                <p className="text-sm text-muted-foreground">Import AP aging to schedule upcoming payments</p>
-              </div>
+            <div>
+              <h3 className="text-lg font-semibold">Accounts Payable Aging</h3>
+              <p className="text-sm text-muted-foreground">Import AP aging to schedule upcoming payments</p>
             </div>
             <div className="flex items-center gap-2">
               <input
@@ -1010,7 +1008,7 @@ export default function Forecast() {
               <p>No AP aging data. Import a CSV to get started.</p>
               <p className="text-xs mt-1">Expected columns: Vendor Name, Invoice Number, Invoice Date, Due Date, Amount, Category (optional)</p>
             </div>
-          ) : apCollapsed ? null : (
+          ) : (
             <>
               <div className="flex flex-wrap items-center gap-3 mb-3">
                 <div className="relative flex-1 min-w-[200px] max-w-[300px]">
