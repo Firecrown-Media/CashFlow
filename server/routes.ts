@@ -961,7 +961,7 @@ export async function registerRoutes(
 
   app.post("/api/ap-aging/sync-ramp", async (req, res) => {
     try {
-      const { bills, skipped, rawCount } = await fetchRampBills();
+      const { bills, skipped, rawCount, skipReasons } = await fetchRampBills();
 
       const existingAp = await storage.getApAging();
       const overrideMap = new Map<string, { overridePayDate?: Date; category?: string }>();
@@ -1027,6 +1027,7 @@ export async function registerRoutes(
         skippedCount: skipped,
         rawCount,
         overridesRestored,
+        skipReasons,
       });
     } catch (err: any) {
       console.error("Ramp AP sync error:", err);

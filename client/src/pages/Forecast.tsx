@@ -92,8 +92,14 @@ export default function Forecast() {
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
-      const skippedNote = data?.skippedCount ? `, ${data.skippedCount} skipped (paid/canceled or missing fields)` : "";
-      toast({ title: `Synced ${data?.importedCount ?? 0} bills from Ramp${skippedNote}` });
+      const skippedNote = data?.skippedCount ? `, ${data.skippedCount} skipped` : "";
+      const reasons = data?.skipReasons && Object.keys(data.skipReasons).length
+        ? ` (${Object.entries(data.skipReasons).map(([k, v]) => `${k}: ${v}`).join("; ")})`
+        : "";
+      toast({
+        title: `Synced ${data?.importedCount ?? 0} of ${data?.rawCount ?? 0} bills from Ramp${skippedNote}`,
+        description: reasons || undefined,
+      });
     },
     onError: (error: any) => {
       toast({ title: "Failed to sync from Ramp", description: error.message, variant: "destructive" });

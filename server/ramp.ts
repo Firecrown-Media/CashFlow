@@ -91,14 +91,19 @@ function parseDate(input: any): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
-export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: number; rawCount: number }> {
+export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: number; rawCount: number; skipReasons: Record<string, number>; sampleBill: any }> {
   const token = await getRampAccessToken();
   const bills: RampBill[] = [];
   let skipped = 0;
   let rawCount = 0;
+  const skipReasons: Record<string, number> = {};
+  let sampleBill: any = null;
 
   let url: string | null = `${RAMP_BASE_URL}/bills?page_size=100`;
+  let pageCount = 0;
   while (url) {
+    pageCount += 1;
+    console.log(`[ramp] fetching page ${pageCount}: ${url}`);
     const res: Response = await fetch(url, {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -114,12 +119,14 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
     const json = (await res.json()) as { data?: any[]; page?: { next?: string | null } };
     const items = Array.isArray(json.data) ? json.data : [];
     rawCount += items.length;
+    if (!sampleBill && items.length > 0) sampleBill = items[0];
+    console.log(`[ramp] page ${pageCount}: ${items.length} bills returned, next=${json.page?.next ?? "none"}`);
 
     for (const bill of items) {
       const status = pickString(bill?.payment_status, bill?.status).toUpperCase();
-      // Skip already-paid or canceled bills — they don't belong in AP aging.
       if (status === "PAID" || status === "CANCELED" || status === "CANCELLED") {
         skipped += 1;
+        skipReasons[`status:${status}`] = (skipReasons[`status:${status}`] || 0) + 1;
         continue;
       }
 
@@ -130,6 +137,13 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
 
       if (!vendorName || !invoiceDate || !dueDate || amount == null || isNaN(amount)) {
         skipped += 1;
+        const missing: string[] = [];
+        if (!vendorName) missing.push("vendor");
+        if (!invoiceDate) missing.push("invoiceDate");
+        if (!dueDate) missing.push("dueDate");
+        if (amount == null || isNaN(amount)) missing.push("amount");
+        const key = `missing:${missing.join(",")}`;
+        skipReasons[key] = (skipReasons[key] || 0) + 1;
         continue;
       }
 
@@ -147,5 +161,11 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
     url = json.page?.next ?? null;
   }
 
-  return { bills, skipped, rawCount };
+  console.log(`[ramp] done: rawCount=${rawCount} kept=${bills.length} skipped=${skipped} reasons=${JSON.stringify(skipReasons)}`);
+  if (bills.length === 0 && sampleBill) {
+    console.log(`[ramp] sample bill keys: ${Object.keys(sampleBill).join(", ")}`);
+    console.log(`[ramp] sample bill payload: ${JSON.stringify(sampleBill).slice(0, 2000)}`);
+  }
+
+  return { bills, skipped, rawCount, skipReasons, sampleBill };
 }
