@@ -32,14 +32,20 @@ import {
   type InsertArAging,
   type BankBalance,
   type InsertBankBalance,
+  vendorCategories,
+  type VendorCategory,
   type MonthlyCashBalance,
   type ArCustomerHistory,
   type InsertArCustomerHistory,
   type ManualOutflow,
   type InsertManualOutflow,
 } from "@shared/schema";
-import { eq, isNull, inArray } from "drizzle-orm";
+import { eq, isNull, inArray, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
+
+export function normalizeVendorName(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
 
 export interface IStorage {
   getTransactions(): Promise<Transaction[]>;
@@ -104,7 +110,13 @@ export interface IStorage {
   updateApAgingOverrideDate(id: number, overridePayDate: Date | null): Promise<ApAging | undefined>;
   updateApAgingOverrideDateBatch(ids: number[], overridePayDate: Date | null): Promise<number>;
   updateApAgingCategory(id: number, category: string | null): Promise<ApAging | undefined>;
+  setApAgingCategoryByVendor(vendorName: string, category: string | null): Promise<number>;
   clearApAging(): Promise<void>;
+
+  // Vendor Categories (sticky vendor -> category memory)
+  getVendorCategories(): Promise<VendorCategory[]>;
+  upsertVendorCategory(vendorName: string, category: string): Promise<VendorCategory>;
+  deleteVendorCategory(vendorName: string): Promise<boolean>;
 
   // AR Aging
   getArAging(): Promise<ArAging[]>;
@@ -435,8 +447,49 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
+  async setApAgingCategoryByVendor(vendorName: string, category: string | null): Promise<number> {
+    // Match case/whitespace-insensitively so "ACME Inc" and "acme inc"
+    // are treated as the same vendor.
+    const target = normalizeVendorName(vendorName);
+    const result = await db
+      .update(apAging)
+      .set({ category })
+      .where(sql`lower(regexp_replace(trim(${apAging.vendorName}), '\\s+', ' ', 'g')) = ${target}`)
+      .returning({ id: apAging.id });
+    return result.length;
+  }
+
   async clearApAging(): Promise<void> {
     await db.delete(apAging);
+  }
+
+  // Vendor Categories
+  async getVendorCategories(): Promise<VendorCategory[]> {
+    return await db.select().from(vendorCategories);
+  }
+
+  async upsertVendorCategory(vendorName: string, category: string): Promise<VendorCategory> {
+    // Store the normalized vendor name as the unique key so lookups are
+    // case/whitespace-insensitive. Atomic via ON CONFLICT to avoid races.
+    const key = normalizeVendorName(vendorName);
+    const [saved] = await db
+      .insert(vendorCategories)
+      .values({ vendorName: key, category })
+      .onConflictDoUpdate({
+        target: vendorCategories.vendorName,
+        set: { category, updatedAt: new Date() },
+      })
+      .returning();
+    return saved;
+  }
+
+  async deleteVendorCategory(vendorName: string): Promise<boolean> {
+    const key = normalizeVendorName(vendorName);
+    const result = await db
+      .delete(vendorCategories)
+      .where(eq(vendorCategories.vendorName, key))
+      .returning({ id: vendorCategories.id });
+    return result.length > 0;
   }
 
   // AR Aging methods

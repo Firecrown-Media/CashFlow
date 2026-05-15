@@ -196,6 +196,14 @@ export const monthlyCashBalances = pgTable("monthly_cash_balances", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+// Vendor Category memory (sticky vendor -> category for AP)
+export const vendorCategories = pgTable("vendor_categories", {
+  id: serial("id").primaryKey(),
+  vendorName: text("vendor_name").notNull().unique(),
+  category: text("category").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 // AR Customer History table (avg days to pay per customer)
 export const arCustomerHistory = pgTable("ar_customer_history", {
   id: serial("id").primaryKey(),
@@ -257,6 +265,7 @@ export type ArAging = typeof arAging.$inferSelect;
 export type InsertArAging = z.infer<typeof insertArAgingSchema>;
 export type BankBalance = typeof bankBalance.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
+export type VendorCategory = typeof vendorCategories.$inferSelect;
 export type MonthlyCashBalance = typeof monthlyCashBalances.$inferSelect;
 export type InsertMonthlyCashBalance = z.infer<typeof insertMonthlyCashBalanceSchema>;
 export type ArCustomerHistory = typeof arCustomerHistory.$inferSelect;

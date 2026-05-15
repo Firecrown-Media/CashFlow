@@ -2,6 +2,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import type { Server } from "http";
 import { storage } from "./storage";
 import { api } from "@shared/routes";
+import { normalizeVendorName } from "./storage";
 import { z } from "zod";
 import OpenAI from "openai";
 import multer from "multer";
@@ -712,9 +713,13 @@ export async function registerRoutes(
       const existingAp = await storage.getApAging();
       const overrideMap = new Map<string, { overridePayDate?: Date; category?: string }>();
       const vendorCategoryMap = new Map<string, string>();
+      // Seed vendor memory from the persistent table first, then layer any
+      // categories from current AP rows on top.
+      const savedVendorCats = await storage.getVendorCategories();
+      savedVendorCats.forEach(v => vendorCategoryMap.set(normalizeVendorName(v.vendorName), v.category));
       existingAp.forEach(ap => {
         if (ap.category) {
-          vendorCategoryMap.set(ap.vendorName, ap.category);
+          vendorCategoryMap.set(normalizeVendorName(ap.vendorName), ap.category);
         }
         if (ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
           const key = `${ap.vendorName}||${ap.invoiceNumber}`;
@@ -799,7 +804,7 @@ export async function registerRoutes(
         }
 
         if (!entry.category && !restoreCategory) {
-          const vendorCategory = vendorCategoryMap.get(entry.vendorName);
+          const vendorCategory = vendorCategoryMap.get(normalizeVendorName(entry.vendorName));
           if (vendorCategory) {
             restoreCategory = vendorCategory;
             needsUpdate = true;
@@ -862,14 +867,25 @@ export async function registerRoutes(
     try {
       const id = parseInt(req.params.id);
       const { category } = req.body;
-      const updated = await storage.updateApAgingCategory(
-        id,
-        category || null
-      );
+      const newCategory: string | null = category ? String(category).trim() || null : null;
+
+      const updated = await storage.updateApAgingCategory(id, newCategory);
       if (!updated) {
         return res.status(404).json({ message: "AP aging entry not found" });
       }
-      res.json(updated);
+
+      // Persist vendor -> category memory and propagate to every other open
+      // bill for the same vendor so the user's choice "sticks" going forward.
+      // Clearing a category also clears it on the vendor's other open bills
+      // and removes the memory, so behavior is symmetric with setting it.
+      const propagatedCount = await storage.setApAgingCategoryByVendor(updated.vendorName, newCategory);
+      if (newCategory) {
+        await storage.upsertVendorCategory(updated.vendorName, newCategory);
+      } else {
+        await storage.deleteVendorCategory(updated.vendorName);
+      }
+
+      res.json({ ...updated, category: newCategory, propagatedCount });
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to update category" });
     }
@@ -919,8 +935,10 @@ export async function registerRoutes(
       const existingAp = await storage.getApAging();
       const overrideMap = new Map<string, { overridePayDate?: Date; category?: string }>();
       const vendorCategoryMap = new Map<string, string>();
+      const savedVendorCats = await storage.getVendorCategories();
+      savedVendorCats.forEach(v => vendorCategoryMap.set(normalizeVendorName(v.vendorName), v.category));
       existingAp.forEach((ap) => {
-        if (ap.category) vendorCategoryMap.set(ap.vendorName, ap.category);
+        if (ap.category) vendorCategoryMap.set(normalizeVendorName(ap.vendorName), ap.category);
         if (ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
           const key = `${ap.vendorName}||${ap.invoiceNumber}`;
           const saved: { overridePayDate?: Date; category?: string } = {};
@@ -961,7 +979,7 @@ export async function registerRoutes(
         }
 
         if (!entry.category && !restoreCategory) {
-          const vendorCategory = vendorCategoryMap.get(entry.vendorName);
+          const vendorCategory = vendorCategoryMap.get(normalizeVendorName(entry.vendorName));
           if (vendorCategory) restoreCategory = vendorCategory;
         }
 
