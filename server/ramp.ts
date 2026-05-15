@@ -64,6 +64,7 @@ function extractVendorName(bill: any): string {
     bill?.vendor?.remote_name,
     bill?.vendor?.business_name,
     bill?.vendor?.name,
+    bill?.vendor?.company_name,
     bill?.vendor_name,
     bill?.vendor_remittance_account?.vendor_name,
     bill?.vendor_contact?.business_name,
@@ -76,10 +77,10 @@ function extractAmount(bill: any): number | null {
   const a = bill?.amount;
   if (typeof a === "number") return a;
   if (a && typeof a.amount === "number") {
-    // Ramp returns minor units (cents) in some endpoints. Heuristic:
-    // if currency exponent suggests cents OR amount is integer-looking large value, divide by 100.
-    // Ramp's bills API returns minor units, so divide by 100.
-    return a.amount / 100;
+    const divisor = typeof a.minor_unit_conversion_rate === "number" && a.minor_unit_conversion_rate > 0
+      ? a.minor_unit_conversion_rate
+      : 100;
+    return a.amount / divisor;
   }
   if (typeof bill?.total_amount === "number") return bill.total_amount / 100;
   return null;
@@ -131,8 +132,10 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
       }
 
       const vendorName = extractVendorName(bill);
-      const invoiceDate = parseDate(bill?.issue_date ?? bill?.invoice_date ?? bill?.created_at);
-      const dueDate = parseDate(bill?.due_date ?? bill?.payment_due_date);
+      const invoiceDate = parseDate(
+        bill?.issued_at ?? bill?.issue_date ?? bill?.invoice_date ?? bill?.accounting_date ?? bill?.posting_date ?? bill?.created_at
+      );
+      const dueDate = parseDate(bill?.due_at ?? bill?.due_date ?? bill?.payment_due_date);
       const amount = extractAmount(bill);
 
       if (!vendorName || !invoiceDate || !dueDate || amount == null || isNaN(amount)) {
