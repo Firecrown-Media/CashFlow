@@ -11,7 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
@@ -33,6 +33,7 @@ export default function Forecast() {
   const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
   const [bulkCategoryInput, setBulkCategoryInput] = useState("");
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
+  const [apCollapsed, setApCollapsed] = useState(false);
   const [drilldownCategory, setDrilldownCategory] = useState<string | null>(null);
   const [drilldownPeriodIndex, setDrilldownPeriodIndex] = useState<number | null>(null);
   const [drilldownType, setDrilldownType] = useState<"ap" | "ar">("ap");
@@ -940,9 +941,23 @@ export default function Forecast() {
         {/* AP Aging Section */}
         <Card className="p-6">
           <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-lg font-semibold">Accounts Payable Aging</h3>
-              <p className="text-sm text-muted-foreground">Import AP aging to schedule upcoming payments</p>
+            <div className="flex items-start gap-2">
+              {apAgingData.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 mt-0.5"
+                  onClick={() => setApCollapsed((c) => !c)}
+                  aria-label={apCollapsed ? "Expand AP aging" : "Collapse AP aging"}
+                  data-testid="button-toggle-ap-collapse"
+                >
+                  {apCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </Button>
+              )}
+              <div>
+                <h3 className="text-lg font-semibold">Accounts Payable Aging</h3>
+                <p className="text-sm text-muted-foreground">Import AP aging to schedule upcoming payments</p>
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <input
@@ -995,7 +1010,7 @@ export default function Forecast() {
               <p>No AP aging data. Import a CSV to get started.</p>
               <p className="text-xs mt-1">Expected columns: Vendor Name, Invoice Number, Invoice Date, Due Date, Amount, Category (optional)</p>
             </div>
-          ) : (
+          ) : apCollapsed ? null : (
             <>
               <div className="flex flex-wrap items-center gap-3 mb-3">
                 <div className="relative flex-1 min-w-[200px] max-w-[300px]">
