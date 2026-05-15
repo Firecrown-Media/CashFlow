@@ -31,6 +31,8 @@ export default function Forecast() {
   const [selectedApIds, setSelectedApIds] = useState<Set<number>>(new Set());
   const [bulkDateInput, setBulkDateInput] = useState("");
   const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
+  const [bulkCategoryInput, setBulkCategoryInput] = useState("");
+  const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
   const [drilldownCategory, setDrilldownCategory] = useState<string | null>(null);
   const [drilldownPeriodIndex, setDrilldownPeriodIndex] = useState<number | null>(null);
   const [drilldownType, setDrilldownType] = useState<"ap" | "ar">("ap");
@@ -292,6 +294,27 @@ export default function Forecast() {
       setShowBulkDatePicker(false);
       setBulkDateInput("");
       toast({ title: "Scheduled pay dates updated" });
+    },
+  });
+
+  const bulkCategoryMutation = useMutation({
+    mutationFn: async ({ ids, category }: { ids: number[]; category: string | null }) => {
+      const res = await apiRequest("PATCH", "/api/ap-aging/bulk-category", { ids, category });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      setSelectedApIds(new Set());
+      setShowBulkCategoryPicker(false);
+      setBulkCategoryInput("");
+      const propagated = data?.propagatedCount ?? 0;
+      toast({
+        title: "Categories updated",
+        description: `Updated ${data?.count ?? 0} selected, ${propagated} total bills after vendor propagation.`,
+      });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update categories", description: error.message, variant: "destructive" });
     },
   });
 
@@ -1031,6 +1054,40 @@ export default function Forecast() {
                           <X className="w-3 h-3" />
                         </Button>
                       </div>
+                    ) : showBulkCategoryPicker ? (
+                      <div className="flex items-center gap-1">
+                        <Input
+                          type="text"
+                          placeholder="Category"
+                          value={bulkCategoryInput}
+                          onChange={(e) => setBulkCategoryInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && bulkCategoryInput.trim()) {
+                              bulkCategoryMutation.mutate({ ids: Array.from(selectedApIds), category: bulkCategoryInput.trim() });
+                            }
+                          }}
+                          className="h-9 w-40"
+                          data-testid="input-bulk-category"
+                          autoFocus
+                        />
+                        <Button
+                          size="sm"
+                          onClick={() => bulkCategoryMutation.mutate({ ids: Array.from(selectedApIds), category: bulkCategoryInput.trim() || null })}
+                          disabled={bulkCategoryMutation.isPending}
+                          data-testid="button-apply-bulk-category"
+                        >
+                          <Check className="w-3 h-3 mr-1" />
+                          Apply
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => { setShowBulkCategoryPicker(false); setBulkCategoryInput(""); }}
+                          data-testid="button-cancel-bulk-category"
+                        >
+                          <X className="w-3 h-3" />
+                        </Button>
+                      </div>
                     ) : (
                       <>
                         <Button
@@ -1041,6 +1098,14 @@ export default function Forecast() {
                         >
                           <CalendarDays className="w-4 h-4 mr-1" />
                           Set Pay Date
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setShowBulkCategoryPicker(true)}
+                          data-testid="button-set-category"
+                        >
+                          Set Category
                         </Button>
                         <Button
                           size="sm"

@@ -891,6 +891,37 @@ export async function registerRoutes(
     }
   });
 
+  app.patch("/api/ap-aging/bulk-category", async (req, res) => {
+    try {
+      const { ids, category } = req.body;
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return res.status(400).json({ message: "ids array is required" });
+      }
+      const parsedIds = ids.map((id: any) => parseInt(id)).filter((id: number) => !isNaN(id));
+      const newCategory: string | null = category ? String(category).trim() || null : null;
+
+      const updated = await storage.updateApAgingCategoryBatch(parsedIds, newCategory);
+
+      // Update vendor memory and propagate to other open bills for every
+      // distinct vendor in the selection, so behavior matches the per-row
+      // category update.
+      const uniqueVendors = Array.from(new Set(updated.map(u => u.vendorName)));
+      let propagatedCount = 0;
+      for (const vendor of uniqueVendors) {
+        propagatedCount += await storage.setApAgingCategoryByVendor(vendor, newCategory);
+        if (newCategory) {
+          await storage.upsertVendorCategory(vendor, newCategory);
+        } else {
+          await storage.deleteVendorCategory(vendor);
+        }
+      }
+
+      res.json({ message: `Updated ${updated.length} entries`, count: updated.length, propagatedCount });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to bulk update categories" });
+    }
+  });
+
   app.delete("/api/ap-aging", async (req, res) => {
     await storage.clearApAging();
     res.json({ message: "AP aging data cleared" });
