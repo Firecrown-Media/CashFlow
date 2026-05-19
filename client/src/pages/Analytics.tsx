@@ -116,6 +116,7 @@ export default function Analytics() {
     format(startOfWeek(new Date(), { weekStartsOn: 1 }), "yyyy-MM-dd"),
   );
   const [fvaCategoryFilter, setFvaCategoryFilter] = useState<string>("all");
+  const [fvaSearch, setFvaSearch] = useState<string>("");
   const [fvaForecastDrafts, setFvaForecastDrafts] = useState<Record<number, string>>({});
 
   const { data: allWeeklyForecasts = [] } = useQuery<WeeklyForecast[]>({
@@ -211,10 +212,20 @@ export default function Analytics() {
   }, [categories, fvaForecastsForWeek, fvaActualsByCategory, fvaCategoryIsIncome]);
 
   const fvaFilteredRows = useMemo(() => {
-    if (fvaCategoryFilter === "all") return fvaRows;
-    const id = Number(fvaCategoryFilter);
-    return fvaRows.filter((r) => r.categoryId === id);
-  }, [fvaRows, fvaCategoryFilter]);
+    let rows = fvaRows;
+    if (fvaCategoryFilter !== "all") {
+      const id = Number(fvaCategoryFilter);
+      rows = rows.filter((r) => r.categoryId === id);
+    }
+    const q = fvaSearch.trim().toLowerCase();
+    if (q) {
+      rows = rows.filter((r) => r.categoryName.toLowerCase().includes(q));
+    } else {
+      // Default view: only categories with a forecast or actual this week.
+      rows = rows.filter((r) => r.forecast !== 0 || r.actual !== 0);
+    }
+    return rows;
+  }, [fvaRows, fvaCategoryFilter, fvaSearch]);
 
   const fvaChartData = useMemo(
     () =>
@@ -1515,7 +1526,17 @@ export default function Analytics() {
             )}
 
             <div className="mt-6">
-              <h4 className="text-sm font-semibold text-foreground mb-2">Edit forecasts for this week</h4>
+              <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                <h4 className="text-sm font-semibold text-foreground">Edit forecasts for this week</h4>
+                <Input
+                  type="search"
+                  placeholder="Search categories to add..."
+                  value={fvaSearch}
+                  onChange={(e) => setFvaSearch(e.target.value)}
+                  className="w-[260px]"
+                  data-testid="input-fva-search"
+                />
+              </div>
               <ScrollArea className="max-h-[320px] border rounded-md">
                 <Table>
                   <TableHeader>
