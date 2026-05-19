@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { Subsidiary, Transaction, MonthlyCashBalance, WeeklyForecast, Category } from "@shared/schema";
 
@@ -133,7 +133,8 @@ export default function Analytics() {
   const fvaExcludedCategoryIds = useMemo(() => {
     const excluded = new Set<number>();
     (categories ?? []).forEach((c) => {
-      if (c.name.trim().toLowerCase() === "internal") excluded.add(c.id);
+      const n = c.name.trim().toLowerCase();
+      if (n === "internal" || n === "owners loan" || n === "owner's loan") excluded.add(c.id);
     });
     return excluded;
   }, [categories]);
@@ -1686,6 +1687,27 @@ export default function Analytics() {
                       })
                     )}
                   </TableBody>
+                  {fvaFilteredRows.length > 0 && (() => {
+                    const totalForecast = fvaFilteredRows.reduce((s, r) => s + (r.forecast || 0), 0);
+                    const totalActual = fvaFilteredRows.reduce((s, r) => s + (r.actual || 0), 0);
+                    const totalVariance = totalActual - totalForecast;
+                    return (
+                      <TableFooter>
+                        <TableRow data-testid="fva-totals-row">
+                          <TableCell className="font-semibold">Total</TableCell>
+                          <TableCell className="text-right font-mono font-semibold" data-testid="text-fva-total-forecast">
+                            ${totalForecast.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className="text-right font-mono font-semibold" data-testid="text-fva-total-actual">
+                            ${totalActual.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className="text-right font-mono font-semibold" data-testid="text-fva-total-variance">
+                            {totalVariance > 0 ? "+" : ""}${totalVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                        </TableRow>
+                      </TableFooter>
+                    );
+                  })()}
                 </Table>
               </div>
               <p className="text-xs text-muted-foreground mt-2">
