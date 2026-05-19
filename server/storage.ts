@@ -13,6 +13,7 @@ import {
   monthlyCashBalances,
   arCustomerHistory,
   manualOutflows,
+  weeklyForecasts,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -39,6 +40,7 @@ import {
   type InsertArCustomerHistory,
   type ManualOutflow,
   type InsertManualOutflow,
+  type WeeklyForecast,
 } from "@shared/schema";
 import { eq, isNull, inArray, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
@@ -103,6 +105,10 @@ export interface IStorage {
   getMonthlyCashBalances(): Promise<MonthlyCashBalance[]>;
   upsertMonthlyCashBalance(month: string, amount: string): Promise<MonthlyCashBalance>;
   deleteMonthlyCashBalance(id: number): Promise<boolean>;
+
+  getWeeklyForecasts(weekStart?: string): Promise<WeeklyForecast[]>;
+  upsertWeeklyForecast(weekStart: string, categoryId: number, amount: string): Promise<WeeklyForecast>;
+  deleteWeeklyForecast(id: number): Promise<boolean>;
 
   // AP Aging
   getApAging(): Promise<ApAging[]>;
@@ -407,6 +413,30 @@ export class DatabaseStorage implements IStorage {
 
   async deleteMonthlyCashBalance(id: number): Promise<boolean> {
     const result = await db.delete(monthlyCashBalances).where(eq(monthlyCashBalances.id, id));
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async getWeeklyForecasts(weekStart?: string): Promise<WeeklyForecast[]> {
+    if (weekStart) {
+      return await db.select().from(weeklyForecasts).where(eq(weeklyForecasts.weekStart, weekStart));
+    }
+    return await db.select().from(weeklyForecasts).orderBy(weeklyForecasts.weekStart);
+  }
+
+  async upsertWeeklyForecast(weekStart: string, categoryId: number, amount: string): Promise<WeeklyForecast> {
+    const [saved] = await db
+      .insert(weeklyForecasts)
+      .values({ weekStart, categoryId, amount })
+      .onConflictDoUpdate({
+        target: [weeklyForecasts.weekStart, weeklyForecasts.categoryId],
+        set: { amount, updatedAt: new Date() },
+      })
+      .returning();
+    return saved;
+  }
+
+  async deleteWeeklyForecast(id: number): Promise<boolean> {
+    const result = await db.delete(weeklyForecasts).where(eq(weeklyForecasts.id, id));
     return (result.rowCount ?? 0) > 0;
   }
 

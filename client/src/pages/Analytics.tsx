@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { Subsidiary, Transaction, MonthlyCashBalance } from "@shared/schema";
+import type { Subsidiary, Transaction, MonthlyCashBalance, WeeklyForecast, Category } from "@shared/schema";
 
 type MonthlyCashPoint = {
   month: string;
@@ -110,6 +110,132 @@ export default function Analytics() {
     () => [...monthlyBalances].sort((a, b) => b.month.localeCompare(a.month)),
     [monthlyBalances],
   );
+
+  // --- Forecast vs Actual (weekly) ---
+  const [fvaWeekStart, setFvaWeekStart] = useState<string>(
+    format(startOfWeek(new Date(), { weekStartsOn: 1 }), "yyyy-MM-dd"),
+  );
+  const [fvaCategoryFilter, setFvaCategoryFilter] = useState<string>("all");
+  const [fvaForecastDrafts, setFvaForecastDrafts] = useState<Record<number, string>>({});
+
+  const { data: allWeeklyForecasts = [] } = useQuery<WeeklyForecast[]>({
+    queryKey: ["/api/weekly-forecasts"],
+  });
+
+  const fvaForecastsForWeek = useMemo(
+    () => allWeeklyForecasts.filter((f) => f.weekStart === fvaWeekStart),
+    [allWeeklyForecasts, fvaWeekStart],
+  );
+
+  const saveForecastMutation = useMutation({
+    mutationFn: async (payload: { weekStart: string; categoryId: number; amount: string }) => {
+      const res = await apiRequest("POST", "/api/weekly-forecasts", payload);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/weekly-forecasts"] });
+    },
+    onError: (err: any) => {
+      toast({ title: "Failed to save forecast", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const fvaWeekRange = useMemo(() => {
+    const [y, m, d] = fvaWeekStart.split("-").map(Number);
+    const start = new Date(y, (m ?? 1) - 1, d ?? 1);
+    const end = endOfWeek(start, { weekStartsOn: 1 });
+    return { start, end };
+  }, [fvaWeekStart]);
+
+  const fvaActualsByCategory = useMemo(() => {
+    const result = new Map<number, number>();
+    const uncategorizedKey = -1;
+    if (!transactions) return result;
+    const { start, end } = fvaWeekRange;
+    const startMs = start.getTime();
+    const endMs = end.getTime();
+    for (const t of transactions) {
+      const dt = new Date(t.date).getTime();
+      if (dt < startMs || dt > endMs) continue;
+      const key = t.categoryId ?? uncategorizedKey;
+      const prev = result.get(key) ?? 0;
+      result.set(key, prev + Math.abs(Number(t.amount)));
+    }
+    return result;
+  }, [transactions, fvaWeekRange]);
+
+  const fvaRows = useMemo(() => {
+    const cats = categories ?? [];
+    const catMap = new Map<number, Category>(cats.map((c) => [c.id, c]));
+    const forecastMap = new Map<number, WeeklyForecast>();
+    fvaForecastsForWeek.forEach((f) => forecastMap.set(f.categoryId, f));
+
+    const ids = new Set<number>();
+    cats.forEach((c) => ids.add(c.id));
+    fvaForecastsForWeek.forEach((f) => ids.add(f.categoryId));
+
+    const rows = Array.from(ids).map((id) => {
+      const forecast = Number(forecastMap.get(id)?.amount ?? 0);
+      const actual = fvaActualsByCategory.get(id) ?? 0;
+      return {
+        categoryId: id,
+        categoryName: catMap.get(id)?.name ?? `Category ${id}`,
+        forecast,
+        actual,
+        variance: actual - forecast,
+      };
+    });
+
+    return rows.sort((a, b) => a.categoryName.localeCompare(b.categoryName));
+  }, [categories, fvaForecastsForWeek, fvaActualsByCategory]);
+
+  const fvaFilteredRows = useMemo(() => {
+    if (fvaCategoryFilter === "all") return fvaRows;
+    const id = Number(fvaCategoryFilter);
+    return fvaRows.filter((r) => r.categoryId === id);
+  }, [fvaRows, fvaCategoryFilter]);
+
+  const fvaChartData = useMemo(
+    () =>
+      fvaFilteredRows
+        .filter((r) => r.forecast !== 0 || r.actual !== 0)
+        .map((r) => ({
+          category: r.categoryName,
+          Forecast: Math.round(r.forecast * 100) / 100,
+          Actual: Math.round(r.actual * 100) / 100,
+        })),
+    [fvaFilteredRows],
+  );
+
+  const handleSaveForecast = (categoryId: number) => {
+    const raw = fvaForecastDrafts[categoryId];
+    if (raw === undefined) return;
+    const parsed = parseFloat(raw.replace(/[,$]/g, ""));
+    if (isNaN(parsed)) {
+      toast({ title: "Invalid amount", variant: "destructive" });
+      return;
+    }
+    saveForecastMutation.mutate(
+      { weekStart: fvaWeekStart, categoryId, amount: String(parsed) },
+      {
+        onSuccess: () => {
+          setFvaForecastDrafts((prev) => {
+            const next = { ...prev };
+            delete next[categoryId];
+            return next;
+          });
+          toast({ title: "Forecast saved" });
+        },
+      },
+    );
+  };
+
+  const shiftFvaWeek = (deltaWeeks: number) => {
+    const [y, m, d] = fvaWeekStart.split("-").map(Number);
+    const start = new Date(y, (m ?? 1) - 1, d ?? 1);
+    start.setDate(start.getDate() + deltaWeeks * 7);
+    setFvaWeekStart(format(startOfWeek(start, { weekStartsOn: 1 }), "yyyy-MM-dd"));
+  };
 
   const openDrilldown = (
     title: string,
@@ -1282,6 +1408,173 @@ export default function Analytics() {
                 />
               </BarChart>
             </ResponsiveContainer>
+          </Card>
+
+          <Card data-pdf-card className="p-6" data-testid="card-forecast-vs-actual">
+            <div className="flex items-start justify-between mb-4 gap-4 flex-wrap">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-1">Forecast vs Actual (Weekly)</h3>
+                <p className="text-sm text-muted-foreground">
+                  Week of {format(fvaWeekRange.start, "MMM d, yyyy")} – {format(fvaWeekRange.end, "MMM d, yyyy")}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => shiftFvaWeek(-1)}
+                  data-testid="button-fva-prev-week"
+                >
+                  ◀ Prev
+                </Button>
+                <Input
+                  type="date"
+                  value={fvaWeekStart}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (!v) return;
+                    const [y, m, d] = v.split("-").map(Number);
+                    const picked = new Date(y, (m ?? 1) - 1, d ?? 1);
+                    setFvaWeekStart(format(startOfWeek(picked, { weekStartsOn: 1 }), "yyyy-MM-dd"));
+                  }}
+                  className="w-[160px]"
+                  data-testid="input-fva-week"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => shiftFvaWeek(1)}
+                  data-testid="button-fva-next-week"
+                >
+                  Next ▶
+                </Button>
+                <Select value={fvaCategoryFilter} onValueChange={setFvaCategoryFilter}>
+                  <SelectTrigger className="w-[200px]" data-testid="select-fva-category">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All categories</SelectItem>
+                    {fvaRows.map((r) => (
+                      <SelectItem key={r.categoryId} value={String(r.categoryId)}>
+                        {r.categoryName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {fvaChartData.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-8 text-center">
+                No forecast or actual data for this week. Enter forecast amounts below to get started.
+              </p>
+            ) : (
+              <ResponsiveContainer width="100%" height={320}>
+                <BarChart data={fvaChartData} margin={{ top: 10, right: 30, left: 10, bottom: 60 }}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis
+                    dataKey="category"
+                    angle={-30}
+                    textAnchor="end"
+                    interval={0}
+                    height={70}
+                    tick={{ fontSize: 12 }}
+                  />
+                  <YAxis tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
+                  <Tooltip
+                    formatter={(value: number) =>
+                      `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                    }
+                  />
+                  <Legend />
+                  <Bar dataKey="Forecast" fill="hsl(217 91% 60%)" />
+                  <Bar dataKey="Actual" fill="hsl(142 71% 45%)" />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+
+            <div className="mt-6">
+              <h4 className="text-sm font-semibold text-foreground mb-2">Edit forecasts for this week</h4>
+              <ScrollArea className="max-h-[320px] border rounded-md">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Category</TableHead>
+                      <TableHead className="text-right w-[180px]">Forecast</TableHead>
+                      <TableHead className="text-right w-[140px]">Actual</TableHead>
+                      <TableHead className="text-right w-[140px]">Variance</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {fvaFilteredRows.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
+                          No categories to show. Pick a category from the dropdown or add a forecast below.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      fvaFilteredRows.map((r) => {
+                        const draft = fvaForecastDrafts[r.categoryId];
+                        const currentValue = draft !== undefined ? draft : r.forecast ? String(r.forecast) : "";
+                        return (
+                          <TableRow key={r.categoryId} data-testid={`fva-row-${r.categoryId}`}>
+                            <TableCell className="font-medium">{r.categoryName}</TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <Input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={currentValue}
+                                  placeholder="0.00"
+                                  onChange={(e) =>
+                                    setFvaForecastDrafts((prev) => ({
+                                      ...prev,
+                                      [r.categoryId]: e.target.value,
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") handleSaveForecast(r.categoryId);
+                                  }}
+                                  className="w-[120px] text-right font-mono"
+                                  data-testid={`input-fva-forecast-${r.categoryId}`}
+                                />
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={draft === undefined || saveForecastMutation.isPending}
+                                  onClick={() => handleSaveForecast(r.categoryId)}
+                                  data-testid={`button-fva-save-${r.categoryId}`}
+                                >
+                                  Save
+                                </Button>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right font-mono">
+                              ${r.actual.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </TableCell>
+                            <TableCell
+                              className={`text-right font-mono ${
+                                r.variance > 0
+                                  ? "text-destructive"
+                                  : r.variance < 0
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              {r.variance > 0 ? "+" : ""}
+                              ${r.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </ScrollArea>
+              <p className="text-xs text-muted-foreground mt-2">
+                Variance = Actual − Forecast. Positive (red) means you spent more than forecast; negative (green) means under forecast.
+              </p>
+            </div>
           </Card>
 
         </div>

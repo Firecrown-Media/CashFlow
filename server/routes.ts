@@ -959,6 +959,45 @@ export async function registerRoutes(
     res.json({ message: "Deleted" });
   });
 
+  app.get("/api/weekly-forecasts", async (req, res) => {
+    const weekStart = typeof req.query.weekStart === "string" ? req.query.weekStart : undefined;
+    if (weekStart && !/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
+      return res.status(400).json({ message: "weekStart must be YYYY-MM-DD" });
+    }
+    const items = await storage.getWeeklyForecasts(weekStart);
+    res.json(items);
+  });
+
+  app.post("/api/weekly-forecasts", async (req, res) => {
+    try {
+      const weekStart = String(req.body?.weekStart ?? "");
+      const categoryId = Number(req.body?.categoryId);
+      const amountRaw = req.body?.amount;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
+        return res.status(400).json({ message: "weekStart must be YYYY-MM-DD" });
+      }
+      if (!Number.isFinite(categoryId)) {
+        return res.status(400).json({ message: "categoryId must be a number" });
+      }
+      const amount = parseFloat(String(amountRaw).replace(/[,$]/g, ""));
+      if (isNaN(amount)) {
+        return res.status(400).json({ message: "Amount must be a number" });
+      }
+      const saved = await storage.upsertWeeklyForecast(weekStart, categoryId, String(amount));
+      res.json(saved);
+    } catch (err: any) {
+      res.status(500).json({ message: err?.message || "Failed to save weekly forecast" });
+    }
+  });
+
+  app.delete("/api/weekly-forecasts/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    const ok = await storage.deleteWeeklyForecast(id);
+    if (!ok) return res.status(404).json({ message: "Not found" });
+    res.json({ message: "Deleted" });
+  });
+
   app.post("/api/ap-aging/sync-ramp", async (req, res) => {
     try {
       const { bills, skipped, rawCount, skipReasons } = await fetchRampBills();
