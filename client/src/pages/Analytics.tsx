@@ -164,6 +164,25 @@ export default function Analytics() {
     return result;
   }, [transactions, fvaWeekRange]);
 
+  // Classify each category as income (inflow) or expense (outflow) based on
+  // the sign / type of its historical transactions. Used to flip variance
+  // colors so that missing forecasted income shows as red.
+  const fvaCategoryIsIncome = useMemo(() => {
+    const map = new Map<number, boolean>();
+    if (!transactions) return map;
+    const tally = new Map<number, { inflow: number; outflow: number }>();
+    for (const t of transactions) {
+      if (t.categoryId == null) continue;
+      const entry = tally.get(t.categoryId) ?? { inflow: 0, outflow: 0 };
+      const amt = Number(t.amount);
+      if (t.type === "inflow" || amt > 0) entry.inflow += Math.abs(amt);
+      else entry.outflow += Math.abs(amt);
+      tally.set(t.categoryId, entry);
+    }
+    tally.forEach((v, id) => map.set(id, v.inflow > v.outflow));
+    return map;
+  }, [transactions]);
+
   const fvaRows = useMemo(() => {
     const cats = categories ?? [];
     const catMap = new Map<number, Category>(cats.map((c) => [c.id, c]));
@@ -177,17 +196,19 @@ export default function Analytics() {
     const rows = Array.from(ids).map((id) => {
       const forecast = Number(forecastMap.get(id)?.amount ?? 0);
       const actual = fvaActualsByCategory.get(id) ?? 0;
+      const isIncome = fvaCategoryIsIncome.get(id) ?? false;
       return {
         categoryId: id,
         categoryName: catMap.get(id)?.name ?? `Category ${id}`,
         forecast,
         actual,
         variance: actual - forecast,
+        isIncome,
       };
     });
 
     return rows.sort((a, b) => a.categoryName.localeCompare(b.categoryName));
-  }, [categories, fvaForecastsForWeek, fvaActualsByCategory]);
+  }, [categories, fvaForecastsForWeek, fvaActualsByCategory, fvaCategoryIsIncome]);
 
   const fvaFilteredRows = useMemo(() => {
     if (fvaCategoryFilter === "all") return fvaRows;
@@ -1554,15 +1575,18 @@ export default function Analytics() {
                             </TableCell>
                             <TableCell
                               className={`text-right font-mono ${
-                                r.variance > 0
-                                  ? "text-destructive"
-                                  : r.variance < 0
+                                r.variance === 0
+                                  ? "text-muted-foreground"
+                                  : (r.isIncome ? r.variance > 0 : r.variance < 0)
                                   ? "text-emerald-600 dark:text-emerald-400"
-                                  : "text-muted-foreground"
+                                  : "text-destructive"
                               }`}
                             >
                               {r.variance > 0 ? "+" : ""}
                               ${r.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                              <span className="ml-2 text-xs text-muted-foreground">
+                                {r.isIncome ? "income" : "expense"}
+                              </span>
                             </TableCell>
                           </TableRow>
                         );
@@ -1572,7 +1596,9 @@ export default function Analytics() {
                 </Table>
               </ScrollArea>
               <p className="text-xs text-muted-foreground mt-2">
-                Variance = Actual − Forecast. Positive (red) means you spent more than forecast; negative (green) means under forecast.
+                Variance = Actual − Forecast. For expense categories, over-forecast is red and under is green.
+                For income categories it's flipped — coming in under forecast is red (missed revenue).
+                To add or rename categories, use the Categories page in the sidebar; every category appears here automatically.
               </p>
             </div>
           </Card>
