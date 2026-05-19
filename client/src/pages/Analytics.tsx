@@ -245,8 +245,10 @@ export default function Analytics() {
     if (q) {
       rows = rows.filter((r) => r.categoryName.toLowerCase().includes(q));
     } else {
-      // Default view: only categories with a forecast or actual this week.
-      rows = rows.filter((r) => r.forecast !== 0 || r.actual !== 0);
+      // Default view: only categories with a forecast or actual greater than the
+      // significance threshold so the chart and table stay readable.
+      const THRESHOLD = 20000;
+      rows = rows.filter((r) => r.forecast > THRESHOLD || r.actual > THRESHOLD);
     }
     const dir = fvaSortDir === "asc" ? 1 : -1;
     const sorted = [...rows].sort((a, b) => {
@@ -1475,11 +1477,14 @@ export default function Analytics() {
 
           <Card data-pdf-card className="p-6" data-testid="card-forecast-vs-actual">
             <div className="flex items-start justify-between mb-4 gap-4 flex-wrap">
-              <div>
-                <h3 className="text-lg font-semibold text-foreground mb-1">Forecast vs Actual (Weekly)</h3>
-                <p className="text-sm text-muted-foreground">
-                  Week of {format(fvaWeekRange.start, "MMM d, yyyy")} – {format(fvaWeekRange.end, "MMM d, yyyy")}
-                </p>
+              <div className="flex items-start gap-2">
+                <div>
+                  <h3 className="text-lg font-semibold text-foreground mb-1">Forecast vs Actual (Weekly)</h3>
+                  <p className="text-sm text-muted-foreground">
+                    Week of {format(fvaWeekRange.start, "MMM d, yyyy")} – {format(fvaWeekRange.end, "MMM d, yyyy")}
+                  </p>
+                </div>
+                {renderCardPdfButton("Forecast vs Actual (Weekly)", "forecast-vs-actual")}
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <Button
@@ -1568,7 +1573,7 @@ export default function Analytics() {
                   data-testid="input-fva-search"
                 />
               </div>
-              <ScrollArea className="max-h-[320px] border rounded-md">
+              <div className="border rounded-md">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -1682,7 +1687,7 @@ export default function Analytics() {
                     )}
                   </TableBody>
                 </Table>
-              </ScrollArea>
+              </div>
               <p className="text-xs text-muted-foreground mt-2">
                 Variance = Actual − Forecast. For expense categories, over-forecast is red and under is green.
                 For income categories it's flipped — coming in under forecast is red (missed revenue).
