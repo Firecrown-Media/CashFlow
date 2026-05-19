@@ -118,6 +118,25 @@ export default function Analytics() {
   const [fvaCategoryFilter, setFvaCategoryFilter] = useState<string>("all");
   const [fvaSearch, setFvaSearch] = useState<string>("");
   const [fvaForecastDrafts, setFvaForecastDrafts] = useState<Record<number, string>>({});
+  const [fvaSortField, setFvaSortField] = useState<"category" | "forecast" | "actual" | "variance">("category");
+  const [fvaSortDir, setFvaSortDir] = useState<"asc" | "desc">("asc");
+  const toggleFvaSort = (field: "category" | "forecast" | "actual" | "variance") => {
+    if (fvaSortField === field) {
+      setFvaSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setFvaSortField(field);
+      setFvaSortDir(field === "category" ? "asc" : "desc");
+    }
+  };
+
+  // Categories to exclude from this section's actuals (matched by name, case-insensitive).
+  const fvaExcludedCategoryIds = useMemo(() => {
+    const excluded = new Set<number>();
+    (categories ?? []).forEach((c) => {
+      if (c.name.trim().toLowerCase() === "internal") excluded.add(c.id);
+    });
+    return excluded;
+  }, [categories]);
 
   const { data: allWeeklyForecasts = [] } = useQuery<WeeklyForecast[]>({
     queryKey: ["/api/weekly-forecasts"],
@@ -158,12 +177,13 @@ export default function Analytics() {
     for (const t of transactions) {
       const dt = new Date(t.date).getTime();
       if (dt < startMs || dt > endMs) continue;
+      if (t.categoryId != null && fvaExcludedCategoryIds.has(t.categoryId)) continue;
       const key = t.categoryId ?? uncategorizedKey;
       const prev = result.get(key) ?? 0;
       result.set(key, prev + Math.abs(Number(t.amount)));
     }
     return result;
-  }, [transactions, fvaWeekRange]);
+  }, [transactions, fvaWeekRange, fvaExcludedCategoryIds]);
 
   // Classify each category as income (inflow) or expense (outflow) based on
   // the sign / type of its historical transactions. Used to flip variance
@@ -191,8 +211,12 @@ export default function Analytics() {
     fvaForecastsForWeek.forEach((f) => forecastMap.set(f.categoryId, f));
 
     const ids = new Set<number>();
-    cats.forEach((c) => ids.add(c.id));
-    fvaForecastsForWeek.forEach((f) => ids.add(f.categoryId));
+    cats.forEach((c) => {
+      if (!fvaExcludedCategoryIds.has(c.id)) ids.add(c.id);
+    });
+    fvaForecastsForWeek.forEach((f) => {
+      if (!fvaExcludedCategoryIds.has(f.categoryId)) ids.add(f.categoryId);
+    });
 
     const rows = Array.from(ids).map((id) => {
       const forecast = Number(forecastMap.get(id)?.amount ?? 0);
@@ -209,7 +233,7 @@ export default function Analytics() {
     });
 
     return rows.sort((a, b) => a.categoryName.localeCompare(b.categoryName));
-  }, [categories, fvaForecastsForWeek, fvaActualsByCategory, fvaCategoryIsIncome]);
+  }, [categories, fvaForecastsForWeek, fvaActualsByCategory, fvaCategoryIsIncome, fvaExcludedCategoryIds]);
 
   const fvaFilteredRows = useMemo(() => {
     let rows = fvaRows;
@@ -224,8 +248,15 @@ export default function Analytics() {
       // Default view: only categories with a forecast or actual this week.
       rows = rows.filter((r) => r.forecast !== 0 || r.actual !== 0);
     }
-    return rows;
-  }, [fvaRows, fvaCategoryFilter, fvaSearch]);
+    const dir = fvaSortDir === "asc" ? 1 : -1;
+    const sorted = [...rows].sort((a, b) => {
+      if (fvaSortField === "category") return a.categoryName.localeCompare(b.categoryName) * dir;
+      if (fvaSortField === "forecast") return (a.forecast - b.forecast) * dir;
+      if (fvaSortField === "actual") return (a.actual - b.actual) * dir;
+      return (a.variance - b.variance) * dir;
+    });
+    return sorted;
+  }, [fvaRows, fvaCategoryFilter, fvaSearch, fvaSortField, fvaSortDir]);
 
   const fvaChartData = useMemo(
     () =>
@@ -1541,10 +1572,46 @@ export default function Analytics() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Category</TableHead>
-                      <TableHead className="text-right w-[180px]">Forecast</TableHead>
-                      <TableHead className="text-right w-[140px]">Actual</TableHead>
-                      <TableHead className="text-right w-[140px]">Variance</TableHead>
+                      <TableHead>
+                        <button
+                          type="button"
+                          onClick={() => toggleFvaSort("category")}
+                          className="flex items-center hover:text-foreground transition-colors"
+                          data-testid="sort-fva-category"
+                        >
+                          Category {fvaSortField === "category" ? (fvaSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
+                      <TableHead className="text-right w-[180px]">
+                        <button
+                          type="button"
+                          onClick={() => toggleFvaSort("forecast")}
+                          className="flex items-center justify-end ml-auto hover:text-foreground transition-colors"
+                          data-testid="sort-fva-forecast"
+                        >
+                          Forecast {fvaSortField === "forecast" ? (fvaSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
+                      <TableHead className="text-right w-[140px]">
+                        <button
+                          type="button"
+                          onClick={() => toggleFvaSort("actual")}
+                          className="flex items-center justify-end ml-auto hover:text-foreground transition-colors"
+                          data-testid="sort-fva-actual"
+                        >
+                          Actual {fvaSortField === "actual" ? (fvaSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
+                      <TableHead className="text-right w-[140px]">
+                        <button
+                          type="button"
+                          onClick={() => toggleFvaSort("variance")}
+                          className="flex items-center justify-end ml-auto hover:text-foreground transition-colors"
+                          data-testid="sort-fva-variance"
+                        >
+                          Variance {fvaSortField === "variance" ? (fvaSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
