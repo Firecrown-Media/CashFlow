@@ -1115,11 +1115,11 @@ export default function Analytics() {
     setCvpMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
   };
 
-  const cvpYtdTotals = useMemo(() => {
+  const cvpYtdByCategory = useMemo(() => {
     const [selY] = cvpMonth.split("-").map(Number);
     const year = selY;
-    let cash = 0;
-    let pnl = 0;
+    const cashMap = new Map<number, number>();
+    const pnlMap = new Map<number, number>();
     if (transactions) {
       for (const t of transactions) {
         const d = new Date(t.date);
@@ -1129,7 +1129,7 @@ export default function Analytics() {
         if (t.categoryId == null) continue;
         if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
         if (isLineOfCreditInflow(t)) continue;
-        cash += Math.abs(Number(t.amount));
+        cashMap.set(t.categoryId, (cashMap.get(t.categoryId) ?? 0) + Math.abs(Number(t.amount)));
       }
     }
     allPnlEntries.forEach((p) => {
@@ -1137,10 +1137,42 @@ export default function Analytics() {
       if (py !== year) return;
       if (p.month > cvpMonth) return;
       if (fvaExcludedCategoryIds.has(p.categoryId)) return;
-      pnl += Math.abs(Number(p.amount));
+      pnlMap.set(p.categoryId, (pnlMap.get(p.categoryId) ?? 0) + Math.abs(Number(p.amount)));
     });
-    return { cash, pnl, variance: cash - pnl, year };
+    return { cashMap, pnlMap, year };
   }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
+
+  const cvpYtdForCategory = (categoryId: number) => {
+    // Rollup buckets aggregate every non-top category's YTD by income/expense classification.
+    if (categoryId === -1001 || categoryId === -1002) {
+      const wantIncome = categoryId === -1001;
+      const topIds = new Set(cvpChartData.filter((r) => r.categoryId >= 0).map((r) => r.categoryId));
+      let cash = 0;
+      let pnl = 0;
+      const ids = new Set<number>([
+        ...cvpYtdByCategory.cashMap.keys(),
+        ...cvpYtdByCategory.pnlMap.keys(),
+      ]);
+      ids.forEach((id) => {
+        if (topIds.has(id)) return;
+        if ((fvaCategoryIsIncome.get(id) ?? false) !== wantIncome) return;
+        cash += cvpYtdByCategory.cashMap.get(id) ?? 0;
+        pnl += cvpYtdByCategory.pnlMap.get(id) ?? 0;
+      });
+      return { cash, pnl, variance: cash - pnl };
+    }
+    const cash = cvpYtdByCategory.cashMap.get(categoryId) ?? 0;
+    const pnl = cvpYtdByCategory.pnlMap.get(categoryId) ?? 0;
+    return { cash, pnl, variance: cash - pnl };
+  };
+
+  const cvpYtdTotals = useMemo(() => {
+    let cash = 0;
+    let pnl = 0;
+    cvpYtdByCategory.cashMap.forEach((v) => { cash += v; });
+    cvpYtdByCategory.pnlMap.forEach((v) => { pnl += v; });
+    return { cash, pnl, variance: cash - pnl, year: cvpYtdByCategory.year };
+  }, [cvpYtdByCategory]);
 
   const cvpMonthLabel = useMemo(() => {
     const [y, m] = cvpMonth.split("-").map(Number);
@@ -1824,7 +1856,8 @@ export default function Analytics() {
                       <TableHead>Category</TableHead>
                       <TableHead className="text-right w-[200px]">P&L Booked</TableHead>
                       <TableHead className="text-right w-[160px]">Actual Cash</TableHead>
-                      <TableHead className="text-right w-[160px]">Variance (Cash − P&L)</TableHead>
+                      <TableHead className="text-right w-[170px]">Month Variance (Cash − P&L)</TableHead>
+                      <TableHead className="text-right w-[170px]">YTD Variance (Cash − P&L)</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1835,7 +1868,7 @@ export default function Analytics() {
                       if (tableRows.length === 0) {
                         return (
                           <TableRow>
-                            <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
+                            <TableCell colSpan={5} className="text-center text-muted-foreground py-6">
                               No categories to show.
                             </TableCell>
                           </TableRow>
@@ -1886,6 +1919,17 @@ export default function Analytics() {
                             <TableCell className={`text-right font-mono ${r.variance === 0 ? "text-muted-foreground" : r.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
                               {r.variance > 0 ? "+" : ""}${r.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                             </TableCell>
+                            {(() => {
+                              const ytd = cvpYtdForCategory(r.categoryId);
+                              return (
+                                <TableCell
+                                  className={`text-right font-mono ${ytd.variance === 0 ? "text-muted-foreground" : ytd.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}
+                                  data-testid={`text-cvp-ytd-variance-${r.categoryId}`}
+                                >
+                                  {ytd.variance > 0 ? "+" : ""}${ytd.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                </TableCell>
+                              );
+                            })()}
                           </TableRow>
                         );
                       });
@@ -1903,6 +1947,9 @@ export default function Analytics() {
                         </TableCell>
                         <TableCell className={`text-right font-mono font-semibold ${cvpTotals.variance === 0 ? "text-muted-foreground" : cvpTotals.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`} data-testid="text-cvp-total-variance">
                           {cvpTotals.variance > 0 ? "+" : ""}${cvpTotals.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono font-semibold ${cvpYtdTotals.variance === 0 ? "text-muted-foreground" : cvpYtdTotals.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`} data-testid="text-cvp-total-ytd-variance">
+                          {cvpYtdTotals.variance > 0 ? "+" : ""}${cvpYtdTotals.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </TableCell>
                       </TableRow>
                     </TableFooter>
