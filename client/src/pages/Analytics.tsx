@@ -1079,6 +1079,33 @@ export default function Analytics() {
     setCvpMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
   };
 
+  const cvpYtdTotals = useMemo(() => {
+    const [selY] = cvpMonth.split("-").map(Number);
+    const year = selY;
+    let cash = 0;
+    let pnl = 0;
+    if (transactions) {
+      for (const t of transactions) {
+        const d = new Date(t.date);
+        if (d.getUTCFullYear() !== year) continue;
+        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        if (key > cvpMonth) continue;
+        if (t.categoryId == null) continue;
+        if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
+        if (isLineOfCreditInflow(t)) continue;
+        cash += Math.abs(Number(t.amount));
+      }
+    }
+    allPnlEntries.forEach((p) => {
+      const [py] = p.month.split("-").map(Number);
+      if (py !== year) return;
+      if (p.month > cvpMonth) return;
+      if (fvaExcludedCategoryIds.has(p.categoryId)) return;
+      pnl += Math.abs(Number(p.amount));
+    });
+    return { cash, pnl, variance: cash - pnl, year };
+  }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
+
   const cvpMonthLabel = useMemo(() => {
     const [y, m] = cvpMonth.split("-").map(Number);
     return new Date(Date.UTC(y, (m ?? 1) - 1, 1)).toLocaleString("en-US", {
@@ -1830,8 +1857,32 @@ export default function Analytics() {
                   )}
                 </Table>
               </div>
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="cvp-ytd-summary">
+                <div className="border rounded-md p-3">
+                  <p className="text-xs text-muted-foreground">YTD P&L Booked ({cvpYtdTotals.year})</p>
+                  <p className="text-lg font-semibold font-mono" data-testid="text-cvp-ytd-pnl">
+                    ${cvpYtdTotals.pnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </p>
+                </div>
+                <div className="border rounded-md p-3">
+                  <p className="text-xs text-muted-foreground">YTD Actual Cash ({cvpYtdTotals.year})</p>
+                  <p className="text-lg font-semibold font-mono" data-testid="text-cvp-ytd-cash">
+                    ${cvpYtdTotals.cash.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </p>
+                </div>
+                <div className="border rounded-md p-3">
+                  <p className="text-xs text-muted-foreground">YTD Variance (Cash − P&L)</p>
+                  <p
+                    className={`text-lg font-semibold font-mono ${cvpYtdTotals.variance === 0 ? "text-muted-foreground" : cvpYtdTotals.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}
+                    data-testid="text-cvp-ytd-variance"
+                  >
+                    {cvpYtdTotals.variance > 0 ? "+" : ""}${cvpYtdTotals.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </p>
+                </div>
+              </div>
               <p className="text-xs text-muted-foreground mt-2">
                 Variance = Actual Cash − P&L Booked. Positive (green) means you collected/spent more cash than booked; negative (red) means cash trailed the book.
+                YTD totals cover January through {cvpMonthLabel}.
               </p>
             </div>
           </Card>
