@@ -1062,13 +1062,33 @@ export default function Analytics() {
     return cvpRows.filter((r) => r.cash !== 0 || r.pnl !== 0);
   }, [cvpRows, cvpSearch]);
 
-  const cvpChartData = useMemo(
-    () =>
-      [...cvpVisibleRows]
-        .sort((a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl))
-        .slice(0, 10),
-    [cvpVisibleRows],
-  );
+  const cvpChartData = useMemo(() => {
+    const ranked = [...cvpVisibleRows].sort(
+      (a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl),
+    );
+    const top = ranked.slice(0, 10);
+    const rest = ranked.slice(10);
+    if (rest.length === 0) return top;
+
+    const otherRevenue = { categoryId: -1001, categoryName: "Other Revenue", cash: 0, pnl: 0, variance: 0 };
+    const otherExpense = { categoryId: -1002, categoryName: "Other Expense", cash: 0, pnl: 0, variance: 0 };
+    for (const r of rest) {
+      const bucket = fvaCategoryIsIncome.get(r.categoryId) ? otherRevenue : otherExpense;
+      bucket.cash += r.cash;
+      bucket.pnl += r.pnl;
+    }
+    otherRevenue.cash = parseFloat(otherRevenue.cash.toFixed(2));
+    otherRevenue.pnl = parseFloat(otherRevenue.pnl.toFixed(2));
+    otherRevenue.variance = parseFloat((otherRevenue.cash - otherRevenue.pnl).toFixed(2));
+    otherExpense.cash = parseFloat(otherExpense.cash.toFixed(2));
+    otherExpense.pnl = parseFloat(otherExpense.pnl.toFixed(2));
+    otherExpense.variance = parseFloat((otherExpense.cash - otherExpense.pnl).toFixed(2));
+
+    const extras = [];
+    if (otherRevenue.cash !== 0 || otherRevenue.pnl !== 0) extras.push(otherRevenue);
+    if (otherExpense.cash !== 0 || otherExpense.pnl !== 0) extras.push(otherExpense);
+    return [...top, ...extras];
+  }, [cvpVisibleRows, fvaCategoryIsIncome]);
 
   const cvpTotals = useMemo(() => {
     const cash = cvpVisibleRows.reduce((s, r) => s + r.cash, 0);
