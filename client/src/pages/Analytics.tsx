@@ -971,6 +971,42 @@ export default function Analytics() {
     return filled;
   }, [transactions, motionMuseumCategoryIds]);
 
+  const cashVsPnlYtdData = useMemo(() => {
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const lastMonth = now.getUTCMonth(); // 0-11
+
+    // Build cumulative P&L per month using same exclusions as the rest of the page.
+    const excludedNames = new Set(["internal", "owners loan", "motion museum"]);
+    const monthlyNet = new Array(12).fill(0);
+    (transactions ?? []).forEach((t) => {
+      const d = new Date(t.date);
+      if (d.getUTCFullYear() !== year) return;
+      const m = d.getUTCMonth();
+      if (m > lastMonth) return;
+      const catName = categories?.find((c) => c.id === t.categoryId)?.name?.toLowerCase();
+      if (catName && excludedNames.has(catName)) return;
+      if (isLineOfCreditInflow(t)) return;
+      monthlyNet[m] += Number(t.amount);
+    });
+
+    const points: Array<{ month: string; monthKey: string; pnlYtd: number; cash: number | null }> = [];
+    let cumulative = 0;
+    for (let m = 0; m <= lastMonth; m++) {
+      cumulative += monthlyNet[m];
+      const labelDate = new Date(Date.UTC(year, m, 1));
+      const key = `${year}-${String(m + 1).padStart(2, "0")}`;
+      const bal = balancesByMonth.get(key);
+      points.push({
+        month: labelDate.toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
+        monthKey: key,
+        pnlYtd: parseFloat(cumulative.toFixed(2)),
+        cash: bal ? parseFloat(Number(bal.amount).toFixed(2)) : null,
+      });
+    }
+    return points;
+  }, [transactions, categories, balancesByMonth, lineOfCreditCategoryIds]);
+
   const motionMuseumTotals = useMemo(() => {
     const inflow = motionMuseumMonthlyData.reduce((s, m) => s + m.inflow, 0);
     const outflow = motionMuseumMonthlyData.reduce((s, m) => s + m.outflow, 0);
@@ -1560,6 +1596,75 @@ export default function Analytics() {
                     }}
                   />
                 </BarChart>
+              </ResponsiveContainer>
+            )}
+          </Card>
+
+          <Card data-pdf-card className="p-6" data-testid="card-cash-vs-pnl-ytd">
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Actual Cash vs P&L YTD</h3>
+                <p className="text-sm text-muted-foreground">
+                  Cumulative profit & loss for the current year compared to your month-end cash balances.
+                  Gaps between the two lines come from timing differences, financing activity, or non-cash items.
+                  Excludes internal transfers, owner's loan, Motion Museum, and line-of-credit draws.
+                </p>
+              </div>
+              {renderCardPdfButton("Actual Cash vs P&L YTD", "cash-vs-pnl-ytd")}
+            </div>
+            {cashVsPnlYtdData.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground">
+                <p>No transactions yet for this year.</p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={320}>
+                <LineChart data={cashVsPnlYtdData} margin={{ top: 10, right: 30, left: 10, bottom: 40 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis
+                    dataKey="month"
+                    stroke="hsl(var(--muted-foreground))"
+                    angle={-45}
+                    textAnchor="end"
+                    height={70}
+                    interval="preserveStartEnd"
+                    tick={{ fontSize: 11 }}
+                  />
+                  <YAxis
+                    stroke="hsl(var(--muted-foreground))"
+                    tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
+                      borderRadius: "8px",
+                    }}
+                    formatter={(value) =>
+                      value == null
+                        ? "—"
+                        : `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                    }
+                  />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="pnlYtd"
+                    stroke="hsl(217, 91%, 60%)"
+                    strokeWidth={2}
+                    name="P&L YTD ($)"
+                    dot={{ r: 3 }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="cash"
+                    stroke="hsl(142, 71%, 45%)"
+                    strokeWidth={2}
+                    strokeDasharray="5 5"
+                    name="Actual Cash ($)"
+                    dot={{ r: 3 }}
+                    connectNulls
+                  />
+                </LineChart>
               </ResponsiveContainer>
             )}
           </Card>
