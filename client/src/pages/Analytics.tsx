@@ -134,7 +134,7 @@ export default function Analytics() {
     const excluded = new Set<number>();
     (categories ?? []).forEach((c) => {
       const n = c.name.trim().toLowerCase();
-      if (n === "internal" || n === "owners loan" || n === "owner's loan") excluded.add(c.id);
+      if (n === "internal" || n === "owners loan" || n === "owner's loan" || n === "motion museum") excluded.add(c.id);
     });
     return excluded;
   }, [categories]);
@@ -559,6 +559,18 @@ export default function Analytics() {
     }
   };
 
+  const motionMuseumCategoryIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const c of categories ?? []) {
+      const norm = c.name.toLowerCase().replace(/[\s'\-_]+/g, "");
+      if (norm === "motionmuseum") ids.add(c.id);
+    }
+    return ids;
+  }, [categories]);
+
+  const isMotionMuseum = (t: Transaction) =>
+    t.categoryId != null && motionMuseumCategoryIds.has(t.categoryId);
+
   const lineOfCreditCategoryIds = useMemo(() => {
     const ids = new Set<number>();
     for (const c of categories ?? []) {
@@ -583,7 +595,7 @@ export default function Analytics() {
       if (endDate && tDateStr > endDate) return false;
       // Exclude transactions categorized as "internal" or "owners loan"
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
-      if (categoryName === "internal" || categoryName === "owners loan") return false;
+      if (categoryName === "internal" || categoryName === "owners loan" || categoryName === "motion museum") return false;
       // Exclude inflows (positive amounts) from the line of credit category
       if (isLineOfCreditInflow(t)) return false;
       // Filter by subsidiary
@@ -639,7 +651,7 @@ export default function Analytics() {
       }));
 
     // Categories to exclude from analytics
-    const excludedCategories = ["internal", "owners loan"];
+    const excludedCategories = ["internal", "owners loan", "motion museum"];
     
     // Category breakdown (only outflows - exclude positive/inflow amounts)
     const categoryMap = new Map<string, { value: number; txns: Transaction[] }>();
@@ -774,7 +786,7 @@ export default function Analytics() {
       const tDate = new Date(t.date);
       if (!isAfter(tDate, fourWeeksAgo)) return false;
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
-      if (categoryName === "internal") return false;
+      if (categoryName === "internal" || categoryName === "motion museum") return false;
       if (isLineOfCreditInflow(t)) return false;
       return true;
     });
@@ -805,7 +817,7 @@ export default function Analytics() {
   }, [filteredTransactions, categories, transactions]);
 
   const allTimeMonthlyData = useMemo(() => {
-    const excludedCategories = ["internal", "owners loan"];
+    const excludedCategories = ["internal", "owners loan", "motion museum"];
     const monthMap = new Map<string, { inflow: number; outflow: number; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
 
     (transactions ?? []).forEach((t) => {
@@ -908,6 +920,62 @@ export default function Analytics() {
     () => locMonthlyData.reduce((sum, m) => sum + m.proceeds, 0),
     [locMonthlyData],
   );
+
+  const motionMuseumMonthlyData = useMemo(() => {
+    if (!transactions || transactions.length === 0) return [];
+
+    const monthMap = new Map<string, { inflow: number; outflow: number; date: Date; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
+    transactions.forEach((t) => {
+      if (!isMotionMuseum(t)) return;
+      const monthStart = startOfMonth(new Date(t.date));
+      const key = format(monthStart, "yyyy-MM");
+      if (!monthMap.has(key)) {
+        monthMap.set(key, { inflow: 0, outflow: 0, date: monthStart, inflowTxns: [], outflowTxns: [] });
+      }
+      const entry = monthMap.get(key)!;
+      const amount = Number(t.amount);
+      if (amount >= 0) {
+        entry.inflow += amount;
+        entry.inflowTxns.push(t);
+      } else {
+        entry.outflow += Math.abs(amount);
+        entry.outflowTxns.push(t);
+      }
+    });
+
+    if (monthMap.size === 0) return [];
+
+    const sortedEntries = Array.from(monthMap.values()).sort((a, b) => a.date.getTime() - b.date.getTime());
+    const firstMonth = startOfMonth(sortedEntries[0].date);
+    const lastMonth = startOfMonth(sortedEntries[sortedEntries.length - 1].date);
+
+    const filled: Array<{ month: string; inflow: number; outflow: number; net: number; inflowTxns: Transaction[]; outflowTxns: Transaction[]; date: Date }> = [];
+    const cursor = new Date(firstMonth);
+    while (cursor <= lastMonth) {
+      const key = format(cursor, "yyyy-MM");
+      const entry = monthMap.get(key);
+      const inflow = entry ? parseFloat(entry.inflow.toFixed(2)) : 0;
+      const outflow = entry ? parseFloat(entry.outflow.toFixed(2)) : 0;
+      filled.push({
+        month: format(cursor, "MMM yyyy"),
+        inflow,
+        outflow,
+        net: parseFloat((inflow - outflow).toFixed(2)),
+        inflowTxns: entry ? entry.inflowTxns : [],
+        outflowTxns: entry ? entry.outflowTxns : [],
+        date: new Date(cursor),
+      });
+      cursor.setMonth(cursor.getMonth() + 1);
+    }
+
+    return filled;
+  }, [transactions, motionMuseumCategoryIds]);
+
+  const motionMuseumTotals = useMemo(() => {
+    const inflow = motionMuseumMonthlyData.reduce((s, m) => s + m.inflow, 0);
+    const outflow = motionMuseumMonthlyData.reduce((s, m) => s + m.outflow, 0);
+    return { inflow, outflow, net: inflow - outflow };
+  }, [motionMuseumMonthlyData]);
 
   const handleReset = () => {
     setStartDate("");
@@ -1406,6 +1474,87 @@ export default function Analytics() {
                       if (data && data.txns && data.txns.length > 0) {
                         setDrilldownTitle(`Line of Credit Proceeds - ${data.month}`);
                         setDrilldownTransactions(data.txns);
+                        setDrilldownOpen(true);
+                      }
+                    }}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </Card>
+
+          <Card data-pdf-card className="p-6" data-testid="card-motion-museum">
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Motion Museum</h3>
+                <p className="text-sm text-muted-foreground">
+                  Monthly inflows and outflows categorized to Motion Museum. These transactions are excluded from every other chart on this page.
+                  {motionMuseumMonthlyData.length > 0 && (
+                    <>
+                      {" "}Inflows: <span className="font-semibold text-emerald-600 dark:text-emerald-400">${motionMuseumTotals.inflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      {" · "}Outflows: <span className="font-semibold text-destructive">${motionMuseumTotals.outflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      {" · "}Net: <span className={`font-semibold ${motionMuseumTotals.net >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>${motionMuseumTotals.net.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>.
+                    </>
+                  )}
+                </p>
+              </div>
+              {renderCardPdfButton("Motion Museum", "motion-museum")}
+            </div>
+            {motionMuseumMonthlyData.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground">
+                <p>No Motion Museum transactions yet.</p>
+                <p className="text-xs mt-1">Create a category named "Motion Museum" and assign transactions to it to see them here.</p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={motionMuseumMonthlyData} margin={{ top: 10, right: 30, left: 10, bottom: 40 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis
+                    dataKey="month"
+                    stroke="hsl(var(--muted-foreground))"
+                    angle={-45}
+                    textAnchor="end"
+                    height={70}
+                    interval="preserveStartEnd"
+                    tick={{ fontSize: 11 }}
+                  />
+                  <YAxis
+                    stroke="hsl(var(--muted-foreground))"
+                    tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
+                      borderRadius: "8px",
+                    }}
+                    formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+                  />
+                  <Legend />
+                  <Bar
+                    dataKey="inflow"
+                    fill="hsl(142, 71%, 45%)"
+                    name="Inflows ($)"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(data: { month?: string; inflowTxns?: Transaction[] }) => {
+                      if (data && data.inflowTxns && data.inflowTxns.length > 0) {
+                        setDrilldownTitle(`Motion Museum Inflows - ${data.month}`);
+                        setDrilldownTransactions(data.inflowTxns);
+                        setDrilldownOpen(true);
+                      }
+                    }}
+                  />
+                  <Bar
+                    dataKey="outflow"
+                    fill="hsl(var(--destructive))"
+                    name="Outflows ($)"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(data: { month?: string; outflowTxns?: Transaction[] }) => {
+                      if (data && data.outflowTxns && data.outflowTxns.length > 0) {
+                        setDrilldownTitle(`Motion Museum Outflows - ${data.month}`);
+                        setDrilldownTransactions(data.outflowTxns);
                         setDrilldownOpen(true);
                       }
                     }}
