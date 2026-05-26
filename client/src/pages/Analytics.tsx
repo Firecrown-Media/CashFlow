@@ -1113,17 +1113,6 @@ export default function Analytics() {
     return [...top, ...extras];
   }, [cvpVisibleRows, fvaCategoryIsIncome]);
 
-  const cvpChartDataWithYtd = useMemo(() => {
-    return cvpChartData.map((r) => {
-      const ytd = cvpYtdForCategory(r.categoryId);
-      return {
-        ...r,
-        ytdPnl: parseFloat(ytd.pnl.toFixed(2)),
-        ytdCash: parseFloat(ytd.cash.toFixed(2)),
-      };
-    });
-  }, [cvpChartData, cvpYtdByCategory, fvaCategoryIsIncome]);
-
   const cvpTotals = useMemo(() => {
     const cash = cvpVisibleRows.reduce((s, r) => s + r.cash, 0);
     const pnl = cvpVisibleRows.reduce((s, r) => s + r.pnl, 0);
@@ -1194,6 +1183,17 @@ export default function Analytics() {
     cvpYtdByCategory.pnlMap.forEach((v) => { pnl += v; });
     return { cash, pnl, variance: cash - pnl, year: cvpYtdByCategory.year };
   }, [cvpYtdByCategory]);
+
+  const cvpChartDataWithYtd = useMemo(() => {
+    return cvpChartData.map((r) => {
+      const ytd = cvpYtdForCategory(r.categoryId);
+      return {
+        ...r,
+        ytdPnl: parseFloat(ytd.pnl.toFixed(2)),
+        ytdCash: parseFloat(ytd.cash.toFixed(2)),
+      };
+    });
+  }, [cvpChartData, cvpYtdByCategory, fvaCategoryIsIncome]);
 
   const cvpMonthLabel = useMemo(() => {
     const [y, m] = cvpMonth.split("-").map(Number);
