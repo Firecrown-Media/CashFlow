@@ -124,6 +124,16 @@ export default function Analytics() {
   const [cvpMonth, setCvpMonth] = useState<string>(() => format(new Date(), "yyyy-MM"));
   const [cvpDrafts, setCvpDrafts] = useState<Record<number, string>>({});
   const [cvpSearch, setCvpSearch] = useState<string>("");
+  const [cvpSortField, setCvpSortField] = useState<"category" | "pnl" | "cash" | "variance" | "ytdVariance">("category");
+  const [cvpSortDir, setCvpSortDir] = useState<"asc" | "desc">("asc");
+  const toggleCvpSort = (field: "category" | "pnl" | "cash" | "variance" | "ytdVariance") => {
+    if (cvpSortField === field) {
+      setCvpSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setCvpSortField(field);
+      setCvpSortDir(field === "category" ? "asc" : "desc");
+    }
+  };
   const toggleFvaSort = (field: "category" | "forecast" | "actual" | "variance") => {
     if (fvaSortField === field) {
       setFvaSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -1103,6 +1113,17 @@ export default function Analytics() {
     return [...top, ...extras];
   }, [cvpVisibleRows, fvaCategoryIsIncome]);
 
+  const cvpChartDataWithYtd = useMemo(() => {
+    return cvpChartData.map((r) => {
+      const ytd = cvpYtdForCategory(r.categoryId);
+      return {
+        ...r,
+        ytdPnl: parseFloat(ytd.pnl.toFixed(2)),
+        ytdCash: parseFloat(ytd.cash.toFixed(2)),
+      };
+    });
+  }, [cvpChartData, cvpYtdByCategory, fvaCategoryIsIncome]);
+
   const cvpTotals = useMemo(() => {
     const cash = cvpVisibleRows.reduce((s, r) => s + r.cash, 0);
     const pnl = cvpVisibleRows.reduce((s, r) => s + r.pnl, 0);
@@ -1807,7 +1828,7 @@ export default function Analytics() {
               </div>
             ) : (
               <ResponsiveContainer width="100%" height={340}>
-                <BarChart data={cvpChartData} margin={{ top: 10, right: 30, left: 10, bottom: 80 }}>
+                <BarChart data={cvpChartDataWithYtd} margin={{ top: 10, right: 30, left: 10, bottom: 80 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                   <XAxis
                     dataKey="categoryName"
@@ -1831,8 +1852,10 @@ export default function Analytics() {
                     formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
                   />
                   <Legend />
-                  <Bar dataKey="pnl" fill="hsl(217, 91%, 60%)" name="P&L Booked ($)" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="cash" fill="hsl(142, 71%, 45%)" name="Actual Cash ($)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="pnl" fill="hsl(217, 91%, 60%)" name="Month P&L ($)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="cash" fill="hsl(142, 71%, 45%)" name="Month Cash ($)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="ytdPnl" fill="hsl(217, 91%, 78%)" name="YTD P&L ($)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="ytdCash" fill="hsl(142, 71%, 70%)" name="YTD Cash ($)" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -1853,18 +1876,51 @@ export default function Analytics() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Category</TableHead>
-                      <TableHead className="text-right w-[200px]">P&L Booked</TableHead>
-                      <TableHead className="text-right w-[160px]">Actual Cash</TableHead>
-                      <TableHead className="text-right w-[170px]">Month Variance (Cash − P&L)</TableHead>
-                      <TableHead className="text-right w-[170px]">YTD Variance (Cash − P&L)</TableHead>
+                      <TableHead>
+                        <button type="button" onClick={() => toggleCvpSort("category")} className="flex items-center hover:text-foreground transition-colors" data-testid="sort-cvp-category">
+                          Category {cvpSortField === "category" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
+                      <TableHead className="text-right w-[200px]">
+                        <button type="button" onClick={() => toggleCvpSort("pnl")} className="flex items-center justify-end ml-auto hover:text-foreground transition-colors" data-testid="sort-cvp-pnl">
+                          P&L Booked {cvpSortField === "pnl" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
+                      <TableHead className="text-right w-[160px]">
+                        <button type="button" onClick={() => toggleCvpSort("cash")} className="flex items-center justify-end ml-auto hover:text-foreground transition-colors" data-testid="sort-cvp-cash">
+                          Actual Cash {cvpSortField === "cash" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
+                      <TableHead className="text-right w-[170px]">
+                        <button type="button" onClick={() => toggleCvpSort("variance")} className="flex items-center justify-end ml-auto hover:text-foreground transition-colors" data-testid="sort-cvp-variance">
+                          Month Variance (Cash − P&L) {cvpSortField === "variance" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
+                      <TableHead className="text-right w-[170px]">
+                        <button type="button" onClick={() => toggleCvpSort("ytdVariance")} className="flex items-center justify-end ml-auto hover:text-foreground transition-colors" data-testid="sort-cvp-ytd-variance">
+                          YTD Variance (Cash − P&L) {cvpSortField === "ytdVariance" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {(() => {
-                      const tableRows = cvpSearch.trim()
+                      const baseRows = cvpSearch.trim()
                         ? cvpRows.filter((r) => r.categoryName.toLowerCase().includes(cvpSearch.trim().toLowerCase()))
                         : cvpChartData;
+                      const dir = cvpSortDir === "asc" ? 1 : -1;
+                      const tableRows = [...baseRows].sort((a, b) => {
+                        if (cvpSortField === "category") return a.categoryName.localeCompare(b.categoryName) * dir;
+                        if (cvpSortField === "pnl") return (a.pnl - b.pnl) * dir;
+                        if (cvpSortField === "cash") return (a.cash - b.cash) * dir;
+                        if (cvpSortField === "variance") return (a.variance - b.variance) * dir;
+                        if (cvpSortField === "ytdVariance") {
+                          const av = cvpYtdForCategory(a.categoryId).variance;
+                          const bv = cvpYtdForCategory(b.categoryId).variance;
+                          return (av - bv) * dir;
+                        }
+                        return 0;
+                      });
                       if (tableRows.length === 0) {
                         return (
                           <TableRow>
