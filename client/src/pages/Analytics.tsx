@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { Subsidiary, Transaction, MonthlyCashBalance, WeeklyForecast, Category } from "@shared/schema";
+import type { Subsidiary, Transaction, MonthlyCashBalance, WeeklyForecast, PnlEntry, Category } from "@shared/schema";
 
 type MonthlyCashPoint = {
   month: string;
@@ -120,6 +120,10 @@ export default function Analytics() {
   const [fvaForecastDrafts, setFvaForecastDrafts] = useState<Record<number, string>>({});
   const [fvaSortField, setFvaSortField] = useState<"category" | "forecast" | "actual" | "variance">("category");
   const [fvaSortDir, setFvaSortDir] = useState<"asc" | "desc">("asc");
+
+  const [cvpMonth, setCvpMonth] = useState<string>(() => format(new Date(), "yyyy-MM"));
+  const [cvpDrafts, setCvpDrafts] = useState<Record<number, string>>({});
+  const [cvpSearch, setCvpSearch] = useState<string>("");
   const toggleFvaSort = (field: "category" | "forecast" | "actual" | "variance") => {
     if (fvaSortField === field) {
       setFvaSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -142,6 +146,45 @@ export default function Analytics() {
   const { data: allWeeklyForecasts = [] } = useQuery<WeeklyForecast[]>({
     queryKey: ["/api/weekly-forecasts"],
   });
+
+  const { data: allPnlEntries = [] } = useQuery<PnlEntry[]>({
+    queryKey: ["/api/pnl-entries"],
+  });
+
+  const savePnlMutation = useMutation({
+    mutationFn: async (payload: { month: string; categoryId: number; amount: string }) => {
+      const res = await apiRequest("POST", "/api/pnl-entries", payload);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/pnl-entries"] });
+    },
+    onError: (err: any) => {
+      toast({ title: "Failed to save P&L amount", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const handleSavePnl = (categoryId: number) => {
+    const raw = cvpDrafts[categoryId];
+    if (raw === undefined) return;
+    const parsed = parseFloat(String(raw).replace(/[,$]/g, ""));
+    if (isNaN(parsed)) {
+      toast({ title: "Amount must be a number", variant: "destructive" });
+      return;
+    }
+    savePnlMutation.mutate(
+      { month: cvpMonth, categoryId, amount: String(parsed) },
+      {
+        onSuccess: () => {
+          setCvpDrafts((prev) => {
+            const next = { ...prev };
+            delete next[categoryId];
+            return next;
+          });
+        },
+      },
+    );
+  };
 
   const fvaForecastsForWeek = useMemo(
     () => allWeeklyForecasts.filter((f) => f.weekStart === fvaWeekStart),
@@ -971,41 +1014,79 @@ export default function Analytics() {
     return filled;
   }, [transactions, motionMuseumCategoryIds]);
 
-  const cashVsPnlYtdData = useMemo(() => {
-    const now = new Date();
-    const year = now.getUTCFullYear();
-    const lastMonth = now.getUTCMonth(); // 0-11
-
-    // Build cumulative P&L per month using same exclusions as the rest of the page.
-    const excludedNames = new Set(["internal", "owners loan", "motion museum"]);
-    const monthlyNet = new Array(12).fill(0);
-    (transactions ?? []).forEach((t) => {
-      const d = new Date(t.date);
-      if (d.getUTCFullYear() !== year) return;
-      const m = d.getUTCMonth();
-      if (m > lastMonth) return;
-      const catName = categories?.find((c) => c.id === t.categoryId)?.name?.toLowerCase();
-      if (catName && excludedNames.has(catName)) return;
-      if (isLineOfCreditInflow(t)) return;
-      monthlyNet[m] += Number(t.amount);
-    });
-
-    const points: Array<{ month: string; monthKey: string; pnlYtd: number; cash: number | null }> = [];
-    let cumulative = 0;
-    for (let m = 0; m <= lastMonth; m++) {
-      cumulative += monthlyNet[m];
-      const labelDate = new Date(Date.UTC(year, m, 1));
-      const key = `${year}-${String(m + 1).padStart(2, "0")}`;
-      const bal = balancesByMonth.get(key);
-      points.push({
-        month: labelDate.toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
-        monthKey: key,
-        pnlYtd: parseFloat(cumulative.toFixed(2)),
-        cash: bal ? parseFloat(Number(bal.amount).toFixed(2)) : null,
-      });
+  const cvpRows = useMemo(() => {
+    const cashByCategory = new Map<number, number>();
+    if (transactions) {
+      for (const t of transactions) {
+        const d = new Date(t.date);
+        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        if (key !== cvpMonth) continue;
+        if (t.categoryId == null) continue;
+        if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
+        if (isLineOfCreditInflow(t)) continue;
+        const prev = cashByCategory.get(t.categoryId) ?? 0;
+        cashByCategory.set(t.categoryId, prev + Math.abs(Number(t.amount)));
+      }
     }
-    return points;
-  }, [transactions, categories, balancesByMonth, lineOfCreditCategoryIds]);
+    const pnlByCategory = new Map<number, number>();
+    allPnlEntries
+      .filter((p) => p.month === cvpMonth)
+      .forEach((p) => pnlByCategory.set(p.categoryId, Math.abs(Number(p.amount))));
+
+    const ids = new Set<number>();
+    (categories ?? []).forEach((c) => {
+      if (!fvaExcludedCategoryIds.has(c.id)) ids.add(c.id);
+    });
+    for (const id of cashByCategory.keys()) ids.add(id);
+    for (const id of pnlByCategory.keys()) ids.add(id);
+
+    return Array.from(ids)
+      .map((id) => {
+        const cat = (categories ?? []).find((c) => c.id === id);
+        const cash = cashByCategory.get(id) ?? 0;
+        const pnl = pnlByCategory.get(id) ?? 0;
+        return {
+          categoryId: id,
+          categoryName: cat?.name ?? "Uncategorized",
+          cash: parseFloat(cash.toFixed(2)),
+          pnl: parseFloat(pnl.toFixed(2)),
+          variance: parseFloat((cash - pnl).toFixed(2)),
+        };
+      })
+      .sort((a, b) => a.categoryName.localeCompare(b.categoryName));
+  }, [transactions, categories, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
+
+  const cvpVisibleRows = useMemo(() => {
+    const q = cvpSearch.trim().toLowerCase();
+    if (q) return cvpRows.filter((r) => r.categoryName.toLowerCase().includes(q));
+    return cvpRows.filter((r) => r.cash !== 0 || r.pnl !== 0);
+  }, [cvpRows, cvpSearch]);
+
+  const cvpChartData = useMemo(
+    () => [...cvpVisibleRows].sort((a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl)),
+    [cvpVisibleRows],
+  );
+
+  const cvpTotals = useMemo(() => {
+    const cash = cvpVisibleRows.reduce((s, r) => s + r.cash, 0);
+    const pnl = cvpVisibleRows.reduce((s, r) => s + r.pnl, 0);
+    return { cash, pnl, variance: cash - pnl };
+  }, [cvpVisibleRows]);
+
+  const shiftCvpMonth = (delta: number) => {
+    const [y, m] = cvpMonth.split("-").map(Number);
+    const d = new Date(Date.UTC(y, (m ?? 1) - 1 + delta, 1));
+    setCvpMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  };
+
+  const cvpMonthLabel = useMemo(() => {
+    const [y, m] = cvpMonth.split("-").map(Number);
+    return new Date(Date.UTC(y, (m ?? 1) - 1, 1)).toLocaleString("en-US", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  }, [cvpMonth]);
 
   const motionMuseumTotals = useMemo(() => {
     const inflow = motionMuseumMonthlyData.reduce((s, m) => s + m.inflow, 0);
@@ -1600,33 +1681,46 @@ export default function Analytics() {
             )}
           </Card>
 
-          <Card data-pdf-card className="p-6" data-testid="card-cash-vs-pnl-ytd">
-            <div className="mb-6 flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-semibold text-foreground mb-2">Actual Cash vs P&L YTD</h3>
-                <p className="text-sm text-muted-foreground">
-                  Cumulative profit & loss for the current year compared to your month-end cash balances.
-                  Gaps between the two lines come from timing differences, financing activity, or non-cash items.
-                  Excludes internal transfers, owner's loan, Motion Museum, and line-of-credit draws.
-                </p>
+          <Card data-pdf-card className="p-6" data-testid="card-cash-vs-pnl">
+            <div className="mb-4 flex items-start justify-between gap-4 flex-wrap">
+              <div className="flex items-start gap-2">
+                <div>
+                  <h3 className="text-lg font-semibold text-foreground mb-1">Actual Cash vs P&L by Category</h3>
+                  <p className="text-sm text-muted-foreground">
+                    Cash received (or paid out) per category in {cvpMonthLabel}, side-by-side with the P&L amount you booked for that category.
+                    Enter the P&L numbers in the table below. Excludes internal transfers, owner's loan, Motion Museum, and line-of-credit draws.
+                  </p>
+                </div>
+                {renderCardPdfButton("Actual Cash vs P&L by Category", "cash-vs-pnl")}
               </div>
-              {renderCardPdfButton("Actual Cash vs P&L YTD", "cash-vs-pnl-ytd")}
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button variant="outline" size="sm" onClick={() => shiftCvpMonth(-1)} data-testid="button-cvp-prev-month">◀ Prev</Button>
+                <Input
+                  type="month"
+                  value={cvpMonth}
+                  onChange={(e) => e.target.value && setCvpMonth(e.target.value)}
+                  className="w-[160px]"
+                  data-testid="input-cvp-month"
+                />
+                <Button variant="outline" size="sm" onClick={() => shiftCvpMonth(1)} data-testid="button-cvp-next-month">Next ▶</Button>
+              </div>
             </div>
-            {cashVsPnlYtdData.length === 0 ? (
+            {cvpChartData.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
-                <p>No transactions yet for this year.</p>
+                <p>No cash or P&L activity for {cvpMonthLabel} yet.</p>
+                <p className="text-xs mt-1">Enter P&L amounts below or import transactions to populate this chart.</p>
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height={320}>
-                <LineChart data={cashVsPnlYtdData} margin={{ top: 10, right: 30, left: 10, bottom: 40 }}>
+              <ResponsiveContainer width="100%" height={340}>
+                <BarChart data={cvpChartData} margin={{ top: 10, right: 30, left: 10, bottom: 80 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                   <XAxis
-                    dataKey="month"
+                    dataKey="categoryName"
                     stroke="hsl(var(--muted-foreground))"
                     angle={-45}
                     textAnchor="end"
-                    height={70}
-                    interval="preserveStartEnd"
+                    height={100}
+                    interval={0}
                     tick={{ fontSize: 11 }}
                   />
                   <YAxis
@@ -1639,34 +1733,107 @@ export default function Analytics() {
                       border: "1px solid hsl(var(--border))",
                       borderRadius: "8px",
                     }}
-                    formatter={(value) =>
-                      value == null
-                        ? "—"
-                        : `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
-                    }
+                    formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
                   />
                   <Legend />
-                  <Line
-                    type="monotone"
-                    dataKey="pnlYtd"
-                    stroke="hsl(217, 91%, 60%)"
-                    strokeWidth={2}
-                    name="P&L YTD ($)"
-                    dot={{ r: 3 }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="cash"
-                    stroke="hsl(142, 71%, 45%)"
-                    strokeWidth={2}
-                    strokeDasharray="5 5"
-                    name="Actual Cash ($)"
-                    dot={{ r: 3 }}
-                    connectNulls
-                  />
-                </LineChart>
+                  <Bar dataKey="pnl" fill="hsl(217, 91%, 60%)" name="P&L Booked ($)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="cash" fill="hsl(142, 71%, 45%)" name="Actual Cash ($)" radius={[4, 4, 0, 0]} />
+                </BarChart>
               </ResponsiveContainer>
             )}
+
+            <div className="mt-6">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <p className="text-sm font-medium">Edit P&L amounts for {cvpMonthLabel}</p>
+                <Input
+                  type="text"
+                  placeholder="Search categories..."
+                  value={cvpSearch}
+                  onChange={(e) => setCvpSearch(e.target.value)}
+                  className="w-[260px]"
+                  data-testid="input-cvp-search"
+                />
+              </div>
+              <div className="border rounded-md">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Category</TableHead>
+                      <TableHead className="text-right w-[200px]">P&L Booked</TableHead>
+                      <TableHead className="text-right w-[160px]">Actual Cash</TableHead>
+                      <TableHead className="text-right w-[160px]">Variance (Cash − P&L)</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(cvpSearch.trim() ? cvpRows.filter((r) => r.categoryName.toLowerCase().includes(cvpSearch.trim().toLowerCase())) : cvpRows).length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
+                          No categories to show.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      (cvpSearch.trim() ? cvpRows.filter((r) => r.categoryName.toLowerCase().includes(cvpSearch.trim().toLowerCase())) : cvpRows).map((r) => {
+                        const draft = cvpDrafts[r.categoryId];
+                        const currentValue = draft !== undefined ? draft : r.pnl ? String(r.pnl) : "";
+                        return (
+                          <TableRow key={r.categoryId} data-testid={`cvp-row-${r.categoryId}`}>
+                            <TableCell className="font-medium">{r.categoryName}</TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <Input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={currentValue}
+                                  placeholder="0.00"
+                                  onChange={(e) => setCvpDrafts((prev) => ({ ...prev, [r.categoryId]: e.target.value }))}
+                                  onKeyDown={(e) => { if (e.key === "Enter") handleSavePnl(r.categoryId); }}
+                                  className="w-[120px] text-right font-mono"
+                                  data-testid={`input-cvp-pnl-${r.categoryId}`}
+                                />
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={draft === undefined || savePnlMutation.isPending}
+                                  onClick={() => handleSavePnl(r.categoryId)}
+                                  data-testid={`button-cvp-save-${r.categoryId}`}
+                                >
+                                  Save
+                                </Button>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right font-mono">
+                              ${r.cash.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </TableCell>
+                            <TableCell className={`text-right font-mono ${r.variance === 0 ? "text-muted-foreground" : r.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                              {r.variance > 0 ? "+" : ""}${r.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                  {cvpVisibleRows.length > 0 && (
+                    <TableFooter>
+                      <TableRow data-testid="cvp-totals-row">
+                        <TableCell className="font-semibold">Total (visible rows)</TableCell>
+                        <TableCell className="text-right font-mono font-semibold" data-testid="text-cvp-total-pnl">
+                          ${cvpTotals.pnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                        <TableCell className="text-right font-mono font-semibold" data-testid="text-cvp-total-cash">
+                          ${cvpTotals.cash.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono font-semibold ${cvpTotals.variance === 0 ? "text-muted-foreground" : cvpTotals.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`} data-testid="text-cvp-total-variance">
+                          {cvpTotals.variance > 0 ? "+" : ""}${cvpTotals.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                      </TableRow>
+                    </TableFooter>
+                  )}
+                </Table>
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">
+                Variance = Actual Cash − P&L Booked. Positive (green) means you collected/spent more cash than booked; negative (red) means cash trailed the book.
+              </p>
+            </div>
           </Card>
 
           <Card data-pdf-card className="p-6">

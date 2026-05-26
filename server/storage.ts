@@ -14,6 +14,7 @@ import {
   arCustomerHistory,
   manualOutflows,
   weeklyForecasts,
+  pnlEntries,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -41,6 +42,7 @@ import {
   type ManualOutflow,
   type InsertManualOutflow,
   type WeeklyForecast,
+  type PnlEntry,
 } from "@shared/schema";
 import { eq, isNull, inArray, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
@@ -109,6 +111,9 @@ export interface IStorage {
   getWeeklyForecasts(weekStart?: string): Promise<WeeklyForecast[]>;
   upsertWeeklyForecast(weekStart: string, categoryId: number, amount: string): Promise<WeeklyForecast>;
   deleteWeeklyForecast(id: number): Promise<boolean>;
+  getPnlEntries(month?: string): Promise<PnlEntry[]>;
+  upsertPnlEntry(month: string, categoryId: number, amount: string): Promise<PnlEntry>;
+  deletePnlEntry(id: number): Promise<boolean>;
 
   // AP Aging
   getApAging(): Promise<ApAging[]>;
@@ -437,6 +442,30 @@ export class DatabaseStorage implements IStorage {
 
   async deleteWeeklyForecast(id: number): Promise<boolean> {
     const result = await db.delete(weeklyForecasts).where(eq(weeklyForecasts.id, id));
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async getPnlEntries(month?: string): Promise<PnlEntry[]> {
+    if (month) {
+      return await db.select().from(pnlEntries).where(eq(pnlEntries.month, month));
+    }
+    return await db.select().from(pnlEntries).orderBy(pnlEntries.month);
+  }
+
+  async upsertPnlEntry(month: string, categoryId: number, amount: string): Promise<PnlEntry> {
+    const [saved] = await db
+      .insert(pnlEntries)
+      .values({ month, categoryId, amount })
+      .onConflictDoUpdate({
+        target: [pnlEntries.month, pnlEntries.categoryId],
+        set: { amount, updatedAt: new Date() },
+      })
+      .returning();
+    return saved;
+  }
+
+  async deletePnlEntry(id: number): Promise<boolean> {
+    const result = await db.delete(pnlEntries).where(eq(pnlEntries.id, id));
     return (result.rowCount ?? 0) > 0;
   }
 

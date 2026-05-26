@@ -998,6 +998,45 @@ export async function registerRoutes(
     res.json({ message: "Deleted" });
   });
 
+  app.get("/api/pnl-entries", async (req, res) => {
+    const month = typeof req.query.month === "string" ? req.query.month : undefined;
+    if (month && !/^\d{4}-\d{2}$/.test(month)) {
+      return res.status(400).json({ message: "month must be YYYY-MM" });
+    }
+    const items = await storage.getPnlEntries(month);
+    res.json(items);
+  });
+
+  app.post("/api/pnl-entries", async (req, res) => {
+    try {
+      const month = String(req.body?.month ?? "");
+      const categoryId = Number(req.body?.categoryId);
+      const amountRaw = req.body?.amount;
+      if (!/^\d{4}-\d{2}$/.test(month)) {
+        return res.status(400).json({ message: "month must be YYYY-MM" });
+      }
+      if (!Number.isFinite(categoryId)) {
+        return res.status(400).json({ message: "categoryId must be a number" });
+      }
+      const amount = parseFloat(String(amountRaw).replace(/[,$]/g, ""));
+      if (isNaN(amount)) {
+        return res.status(400).json({ message: "Amount must be a number" });
+      }
+      const saved = await storage.upsertPnlEntry(month, categoryId, String(amount));
+      res.json(saved);
+    } catch (err: any) {
+      res.status(500).json({ message: err?.message || "Failed to save P&L entry" });
+    }
+  });
+
+  app.delete("/api/pnl-entries/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    const ok = await storage.deletePnlEntry(id);
+    if (!ok) return res.status(404).json({ message: "Not found" });
+    res.json({ message: "Deleted" });
+  });
+
   app.post("/api/ap-aging/sync-ramp", async (req, res) => {
     try {
       const { bills, skipped, rawCount, skipReasons } = await fetchRampBills();

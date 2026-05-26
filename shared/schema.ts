@@ -295,3 +295,26 @@ export const insertWeeklyForecastSchema = createInsertSchema(weeklyForecasts).om
 });
 export type WeeklyForecast = typeof weeklyForecasts.$inferSelect;
 export type InsertWeeklyForecast = z.infer<typeof insertWeeklyForecastSchema>;
+
+// Monthly per-category P&L entries (booked amounts) used to compare against actual cash transactions
+export const pnlEntries = pgTable(
+  "pnl_entries",
+  {
+    id: serial("id").primaryKey(),
+    month: text("month").notNull(), // YYYY-MM
+    categoryId: integer("category_id").references(() => categories.id).notNull(),
+    amount: numeric("amount").notNull(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => ({
+    monthCategoryUnique: uniqueIndex("pnl_entries_month_category_uniq").on(table.month, table.categoryId),
+  }),
+);
+
+export const insertPnlEntrySchema = createInsertSchema(pnlEntries).omit({ id: true, updatedAt: true }).extend({
+  month: z.string().regex(/^\d{4}-\d{2}$/, "month must be YYYY-MM"),
+  categoryId: z.number().int(),
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+});
+export type PnlEntry = typeof pnlEntries.$inferSelect;
+export type InsertPnlEntry = z.infer<typeof insertPnlEntrySchema>;
