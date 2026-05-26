@@ -1852,10 +1852,8 @@ export default function Analytics() {
                     formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
                   />
                   <Legend />
-                  <Bar dataKey="pnl" fill="hsl(217, 91%, 60%)" name="Month P&L ($)" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="cash" fill="hsl(142, 71%, 45%)" name="Month Cash ($)" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="ytdPnl" fill="hsl(217, 91%, 78%)" name="YTD P&L ($)" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="ytdCash" fill="hsl(142, 71%, 70%)" name="YTD Cash ($)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="ytdPnl" fill="hsl(217, 91%, 60%)" name="YTD P&L ($)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="ytdCash" fill="hsl(142, 71%, 45%)" name="YTD Cash ($)" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             )}
