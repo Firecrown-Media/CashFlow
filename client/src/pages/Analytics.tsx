@@ -1063,15 +1063,28 @@ export default function Analytics() {
   }, [cvpRows, cvpSearch]);
 
   const cvpChartData = useMemo(() => {
+    const MAX_BARS = 10;
     const ranked = [...cvpVisibleRows].sort(
       (a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl),
     );
-    const top = ranked.slice(0, 10);
-    const rest = ranked.slice(10);
-    if (rest.length === 0) return top;
+    if (ranked.length <= MAX_BARS) return ranked;
 
     const otherRevenue = { categoryId: -1001, categoryName: "Other Revenue", cash: 0, pnl: 0, variance: 0 };
     const otherExpense = { categoryId: -1002, categoryName: "Other Expense", cash: 0, pnl: 0, variance: 0 };
+
+    // Reserve room for whichever "Other" buckets will actually be populated.
+    const rollupCandidates = ranked.slice(MAX_BARS - 2);
+    let hasRevenue = false;
+    let hasExpense = false;
+    for (const r of rollupCandidates) {
+      if (fvaCategoryIsIncome.get(r.categoryId)) hasRevenue = true;
+      else hasExpense = true;
+    }
+    const reserved = (hasRevenue ? 1 : 0) + (hasExpense ? 1 : 0);
+    const topCount = Math.max(0, MAX_BARS - reserved);
+    const top = ranked.slice(0, topCount);
+    const rest = ranked.slice(topCount);
+
     for (const r of rest) {
       const bucket = fvaCategoryIsIncome.get(r.categoryId) ? otherRevenue : otherExpense;
       bucket.cash += r.cash;
@@ -1085,8 +1098,8 @@ export default function Analytics() {
     otherExpense.variance = parseFloat((otherExpense.cash - otherExpense.pnl).toFixed(2));
 
     const extras = [];
-    if (otherRevenue.cash !== 0 || otherRevenue.pnl !== 0) extras.push(otherRevenue);
-    if (otherExpense.cash !== 0 || otherExpense.pnl !== 0) extras.push(otherExpense);
+    if (hasRevenue && (otherRevenue.cash !== 0 || otherRevenue.pnl !== 0)) extras.push(otherRevenue);
+    if (hasExpense && (otherExpense.cash !== 0 || otherExpense.pnl !== 0)) extras.push(otherExpense);
     return [...top, ...extras];
   }, [cvpVisibleRows, fvaCategoryIsIncome]);
 
