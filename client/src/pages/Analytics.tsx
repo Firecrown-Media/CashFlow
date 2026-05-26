@@ -1063,7 +1063,10 @@ export default function Analytics() {
   }, [cvpRows, cvpSearch]);
 
   const cvpChartData = useMemo(
-    () => [...cvpVisibleRows].sort((a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl)),
+    () =>
+      [...cvpVisibleRows]
+        .sort((a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl))
+        .slice(0, 10),
     [cvpVisibleRows],
   );
 
