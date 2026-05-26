@@ -1828,41 +1828,57 @@ export default function Analytics() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(cvpSearch.trim() ? cvpRows.filter((r) => r.categoryName.toLowerCase().includes(cvpSearch.trim().toLowerCase())) : cvpRows).length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
-                          No categories to show.
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      (cvpSearch.trim() ? cvpRows.filter((r) => r.categoryName.toLowerCase().includes(cvpSearch.trim().toLowerCase())) : cvpRows).map((r) => {
+                    {(() => {
+                      const tableRows = cvpSearch.trim()
+                        ? cvpRows.filter((r) => r.categoryName.toLowerCase().includes(cvpSearch.trim().toLowerCase()))
+                        : cvpChartData;
+                      if (tableRows.length === 0) {
+                        return (
+                          <TableRow>
+                            <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
+                              No categories to show.
+                            </TableCell>
+                          </TableRow>
+                        );
+                      }
+                      return tableRows.map((r) => {
+                        const isRollup = r.categoryId < 0;
                         const draft = cvpDrafts[r.categoryId];
                         const currentValue = draft !== undefined ? draft : r.pnl ? String(r.pnl) : "";
                         return (
                           <TableRow key={r.categoryId} data-testid={`cvp-row-${r.categoryId}`}>
-                            <TableCell className="font-medium">{r.categoryName}</TableCell>
+                            <TableCell className="font-medium">
+                              {r.categoryName}
+                              {isRollup && (
+                                <span className="ml-2 text-xs text-muted-foreground">(rolled up — search to edit individual categories)</span>
+                              )}
+                            </TableCell>
                             <TableCell className="text-right">
-                              <div className="flex items-center justify-end gap-2">
-                                <Input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={currentValue}
-                                  placeholder="0.00"
-                                  onChange={(e) => setCvpDrafts((prev) => ({ ...prev, [r.categoryId]: e.target.value }))}
-                                  onKeyDown={(e) => { if (e.key === "Enter") handleSavePnl(r.categoryId); }}
-                                  className="w-[120px] text-right font-mono"
-                                  data-testid={`input-cvp-pnl-${r.categoryId}`}
-                                />
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={draft === undefined || savePnlMutation.isPending}
-                                  onClick={() => handleSavePnl(r.categoryId)}
-                                  data-testid={`button-cvp-save-${r.categoryId}`}
-                                >
-                                  Save
-                                </Button>
-                              </div>
+                              {isRollup ? (
+                                <span className="font-mono text-muted-foreground">${r.pnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                              ) : (
+                                <div className="flex items-center justify-end gap-2">
+                                  <Input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={currentValue}
+                                    placeholder="0.00"
+                                    onChange={(e) => setCvpDrafts((prev) => ({ ...prev, [r.categoryId]: e.target.value }))}
+                                    onKeyDown={(e) => { if (e.key === "Enter") handleSavePnl(r.categoryId); }}
+                                    className="w-[120px] text-right font-mono"
+                                    data-testid={`input-cvp-pnl-${r.categoryId}`}
+                                  />
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={draft === undefined || savePnlMutation.isPending}
+                                    onClick={() => handleSavePnl(r.categoryId)}
+                                    data-testid={`button-cvp-save-${r.categoryId}`}
+                                  >
+                                    Save
+                                  </Button>
+                                </div>
+                              )}
                             </TableCell>
                             <TableCell className="text-right font-mono">
                               ${r.cash.toLocaleString(undefined, { minimumFractionDigits: 2 })}
@@ -1872,8 +1888,8 @@ export default function Analytics() {
                             </TableCell>
                           </TableRow>
                         );
-                      })
-                    )}
+                      });
+                    })()}
                   </TableBody>
                   {cvpVisibleRows.length > 0 && (
                     <TableFooter>
