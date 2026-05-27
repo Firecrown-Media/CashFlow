@@ -1184,6 +1184,129 @@ export default function Analytics() {
     return { cash, pnl, variance: cash - pnl, year: cvpYtdByCategory.year };
   }, [cvpYtdByCategory]);
 
+  type CvpRollupDetailRow = {
+    categoryId: number;
+    categoryName: string;
+    monthCash: number;
+    monthPnl: number;
+    ytdCash: number;
+    ytdPnl: number;
+  };
+
+  const cvpRollupDetail = (rollupCategoryId: number): CvpRollupDetailRow[] => {
+    if (rollupCategoryId !== -1001 && rollupCategoryId !== -1002) return [];
+    const wantIncome = rollupCategoryId === -1001;
+    const topIds = new Set(cvpChartData.filter((r) => r.categoryId >= 0).map((r) => r.categoryId));
+    const monthCash = new Map<number, number>();
+    const monthPnl = new Map<number, number>();
+    for (const r of cvpRows) {
+      if (topIds.has(r.categoryId)) continue;
+      if ((fvaCategoryIsIncome.get(r.categoryId) ?? false) !== wantIncome) continue;
+      monthCash.set(r.categoryId, r.cash);
+      monthPnl.set(r.categoryId, r.pnl);
+    }
+    const ids = new Set<number>([
+      ...monthCash.keys(),
+      ...monthPnl.keys(),
+      ...cvpYtdByCategory.cashMap.keys(),
+      ...cvpYtdByCategory.pnlMap.keys(),
+    ]);
+    const out: CvpRollupDetailRow[] = [];
+    ids.forEach((id) => {
+      if (topIds.has(id)) return;
+      if ((fvaCategoryIsIncome.get(id) ?? false) !== wantIncome) return;
+      const yc = cvpYtdByCategory.cashMap.get(id) ?? 0;
+      const yp = cvpYtdByCategory.pnlMap.get(id) ?? 0;
+      const mc = monthCash.get(id) ?? 0;
+      const mp = monthPnl.get(id) ?? 0;
+      if (yc === 0 && yp === 0 && mc === 0 && mp === 0) return;
+      out.push({
+        categoryId: id,
+        categoryName: categories?.find((c) => c.id === id)?.name ?? "Uncategorized",
+        monthCash: parseFloat(mc.toFixed(2)),
+        monthPnl: parseFloat(mp.toFixed(2)),
+        ytdCash: parseFloat(yc.toFixed(2)),
+        ytdPnl: parseFloat(yp.toFixed(2)),
+      });
+    });
+    return out.sort((a, b) => Math.max(b.ytdCash, b.ytdPnl) - Math.max(a.ytdCash, a.ytdPnl));
+  };
+
+  const downloadCvpRollupCsv = (rollupCategoryId: number) => {
+    const rows = cvpRollupDetail(rollupCategoryId);
+    if (rows.length === 0) return;
+    const label = rollupCategoryId === -1001 ? "Other Revenue" : "Other Expense";
+    const escape = (v: string | number) => {
+      const s = String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = ["Category", `${cvpMonthLabel} Cash`, `${cvpMonthLabel} P&L`, `YTD ${cvpYtdByCategory.year} Cash`, `YTD ${cvpYtdByCategory.year} P&L`];
+    const lines = [header.map(escape).join(",")];
+    for (const r of rows) {
+      lines.push([r.categoryName, r.monthCash.toFixed(2), r.monthPnl.toFixed(2), r.ytdCash.toFixed(2), r.ytdPnl.toFixed(2)].map(escape).join(","));
+    }
+    const totalMonthCash = rows.reduce((s, r) => s + r.monthCash, 0);
+    const totalMonthPnl = rows.reduce((s, r) => s + r.monthPnl, 0);
+    const totalYtdCash = rows.reduce((s, r) => s + r.ytdCash, 0);
+    const totalYtdPnl = rows.reduce((s, r) => s + r.ytdPnl, 0);
+    lines.push(["TOTAL", totalMonthCash.toFixed(2), totalMonthPnl.toFixed(2), totalYtdCash.toFixed(2), totalYtdPnl.toFixed(2)].map(escape).join(","));
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${label.replace(/\s+/g, "-").toLowerCase()}-${cvpMonth}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const CvpChartTooltip = ({ active, payload, label }: { active?: boolean; payload?: Array<{ payload: { categoryId: number; categoryName: string; ytdPnl: number; ytdCash: number } }>; label?: string }) => {
+    if (!active || !payload || payload.length === 0) return null;
+    const row = payload[0].payload;
+    const isOther = row.categoryId === -1001 || row.categoryId === -1002;
+    const detail = isOther ? cvpRollupDetail(row.categoryId) : [];
+    return (
+      <div className="rounded-md border bg-card p-3 text-xs shadow-md max-w-[420px]">
+        <div className="font-semibold text-foreground mb-1">{label}</div>
+        <div className="flex justify-between gap-4 text-muted-foreground">
+          <span>YTD P&L</span>
+          <span className="text-foreground">${row.ytdPnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+        </div>
+        <div className="flex justify-between gap-4 text-muted-foreground mb-1">
+          <span>YTD Cash</span>
+          <span className="text-foreground">${row.ytdCash.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+        </div>
+        {isOther && detail.length > 0 && (
+          <div className="mt-2 pt-2 border-t">
+            <div className="font-medium text-foreground mb-1">Rolled-up categories (YTD)</div>
+            <div className="max-h-[220px] overflow-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="text-muted-foreground">
+                    <th className="text-left font-normal pr-2">Category</th>
+                    <th className="text-right font-normal pl-2">P&L</th>
+                    <th className="text-right font-normal pl-2">Cash</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.map((d) => (
+                    <tr key={d.categoryId}>
+                      <td className="pr-2 text-foreground">{d.categoryName}</td>
+                      <td className="pl-2 text-right text-foreground">${d.ytdPnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+                      <td className="pl-2 text-right text-foreground">${d.ytdCash.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-1 text-[10px] text-muted-foreground">Click the bar to download this detail as CSV.</div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const cvpChartDataWithYtd = useMemo(() => {
     return cvpChartData.map((r) => {
       const ytd = cvpYtdForCategory(r.categoryId);
@@ -1843,19 +1966,56 @@ export default function Analytics() {
                     stroke="hsl(var(--muted-foreground))"
                     tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
                   />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "hsl(var(--card))",
-                      border: "1px solid hsl(var(--border))",
-                      borderRadius: "8px",
-                    }}
-                    formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
-                  />
+                  <Tooltip content={<CvpChartTooltip />} cursor={{ fill: "hsl(var(--muted) / 0.3)" }} />
                   <Legend />
-                  <Bar dataKey="ytdPnl" fill="hsl(217, 91%, 60%)" name="YTD P&L ($)" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="ytdCash" fill="hsl(142, 71%, 45%)" name="YTD Cash ($)" radius={[4, 4, 0, 0]} />
+                  <Bar
+                    dataKey="ytdPnl"
+                    fill="hsl(217, 91%, 60%)"
+                    name="YTD P&L ($)"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(d: { categoryId?: number }) => {
+                      if (d?.categoryId === -1001 || d?.categoryId === -1002) downloadCvpRollupCsv(d.categoryId);
+                    }}
+                  />
+                  <Bar
+                    dataKey="ytdCash"
+                    fill="hsl(142, 71%, 45%)"
+                    name="YTD Cash ($)"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(d: { categoryId?: number }) => {
+                      if (d?.categoryId === -1001 || d?.categoryId === -1002) downloadCvpRollupCsv(d.categoryId);
+                    }}
+                  />
                 </BarChart>
               </ResponsiveContainer>
+            )}
+            {cvpChartData.some((r) => r.categoryId === -1001 || r.categoryId === -1002) && (
+              <div className="mt-3 flex flex-wrap gap-2 justify-end">
+                {cvpChartData.some((r) => r.categoryId === -1001) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => downloadCvpRollupCsv(-1001)}
+                    data-testid="button-download-other-revenue-csv"
+                  >
+                    <Download className="w-4 h-4 mr-2" />
+                    Download Other Revenue detail (CSV)
+                  </Button>
+                )}
+                {cvpChartData.some((r) => r.categoryId === -1002) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => downloadCvpRollupCsv(-1002)}
+                    data-testid="button-download-other-expense-csv"
+                  >
+                    <Download className="w-4 h-4 mr-2" />
+                    Download Other Expense detail (CSV)
+                  </Button>
+                )}
+              </div>
             )}
 
             <div className="mt-6">
