@@ -12,6 +12,8 @@ import connectPgSimple from "connect-pg-simple";
 import { Pool } from "pg";
 import { Resend } from "resend";
 import { fetchRampBills } from "./ramp";
+import { setupGoogleAuth, requireAuth, requireAdmin } from "./auth";
+import { insertAllowedUserSchema } from "@shared/schema";
 
 // Extend express-session types
 declare module "express-session" {
@@ -54,103 +56,44 @@ export async function registerRoutes(
     })
   );
 
-  // Auth routes (no authentication required)
-  app.post("/api/auth/login", async (req, res) => {
-    console.log("Login attempt received:", { email: req.body?.email, hasPassword: !!req.body?.password });
+  // Google SSO
+  setupGoogleAuth(app);
+
+  // Allowed users (admin only)
+  app.get("/api/allowed-users", requireAdmin, async (_req, res) => {
+    const list = await storage.getAllowedUsers();
+    res.json(list);
+  });
+  app.post("/api/allowed-users", requireAdmin, async (req, res) => {
     try {
-      const { email, password } = req.body;
-      if (!email || !password) {
-        console.log("Login failed: missing credentials");
-        return res.status(400).json({ message: "Email and password are required" });
-      }
-      
-      const user = await storage.verifyPassword(email, password);
-      console.log("Login verification result:", { email, found: !!user });
-      if (!user) {
-        return res.status(401).json({ message: "Invalid email or password" });
-      }
-      
-      req.session.userId = user.id;
-      res.json({ 
-        id: user.id, 
-        email: user.email, 
-        firstName: user.firstName, 
-        lastName: user.lastName,
-        role: user.role 
-      });
-    } catch (error) {
-      console.error("Login error:", error);
-      res.status(500).json({ message: "Login failed" });
+      const parsed = insertAllowedUserSchema.parse(req.body);
+      const created = await storage.addAllowedUser(parsed);
+      res.status(201).json(created);
+    } catch (e: any) {
+      if (e?.code === "23505") return res.status(400).json({ message: "Email already allowed" });
+      res.status(400).json({ message: e?.message ?? "Invalid input" });
     }
   });
-
-  app.post("/api/auth/logout", (req, res) => {
-    req.session.destroy((err) => {
-      if (err) {
-        return res.status(500).json({ message: "Logout failed" });
-      }
-      res.clearCookie("connect.sid");
-      res.json({ message: "Logged out successfully" });
-    });
+  app.delete("/api/allowed-users/:id", requireAdmin, async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (Number.isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    await storage.removeAllowedUser(id);
+    res.json({ ok: true });
   });
 
-  app.get("/api/auth/user", async (req, res) => {
-    if (!req.session?.userId) {
-      return res.status(401).json({ message: "Not authenticated" });
-    }
-    
-    const user = await storage.getUserById(req.session.userId);
-    if (!user) {
-      req.session.destroy(() => {});
-      return res.status(401).json({ message: "User not found" });
-    }
-    
-    res.json({ 
-      id: user.id, 
-      email: user.email, 
-      firstName: user.firstName, 
-      lastName: user.lastName,
-      role: user.role 
-    });
+  // Gate every other /api route behind login. Anything above (/api/auth/*, /api/allowed-users)
+  // has its own auth handling.
+  app.use("/api", (req, res, next) => {
+    if (req.path.startsWith("/auth/")) return next();
+    if (req.path.startsWith("/allowed-users")) return next();
+    return requireAuth(req, res, next);
   });
 
-  // Check if this is the first time setup (no users exist)
-  app.get("/api/auth/setup-required", async (req, res) => {
-    const users = await storage.getUsers();
-    res.json({ setupRequired: users.length === 0 });
-  });
-
-  // Initial admin setup (only works if no users exist)
-  app.post("/api/auth/setup", async (req, res) => {
-    try {
-      const users = await storage.getUsers();
-      if (users.length > 0) {
-        return res.status(400).json({ message: "Setup already completed" });
-      }
-      
-      const { email, password, firstName, lastName } = req.body;
-      if (!email || !password) {
-        return res.status(400).json({ message: "Email and password are required" });
-      }
-      
-      const user = await storage.createUser(email, password, "admin", firstName, lastName);
-      req.session.userId = user.id;
-      res.status(201).json({ 
-        id: user.id, 
-        email: user.email, 
-        firstName: user.firstName, 
-        lastName: user.lastName,
-        role: user.role 
-      });
-    } catch (error: any) {
-      console.error("Setup error:", error);
-      if (error.code === "23505") {
-        return res.status(400).json({ message: "Email already exists" });
-      }
-      res.status(500).json({ message: "Setup failed" });
-    }
-  });
-
+  // Legacy email/password auth endpoints — disabled now that Google SSO is the only entry point.
+  app.post("/api/auth/login", (_req, res) => res.status(410).json({ message: "Email/password login disabled. Use Google SSO." }));
+  app.post("/api/auth/setup", (_req, res) => res.status(410).json({ message: "Local setup disabled. Use Google SSO." }));
+  app.get("/api/auth/setup-required", (_req, res) => res.json({ setupRequired: false }));
+  app.get("/api/auth/user", (_req, res) => res.status(410).json({ message: "Use /api/auth/me" }));
 
   // Set up multer for file uploads
   const upload = multer({ storage: multer.memoryStorage() });

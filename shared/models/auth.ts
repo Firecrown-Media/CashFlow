@@ -14,14 +14,16 @@ export const sessions = pgTable(
   (table) => [index("IDX_session_expire").on(table.expire)]
 );
 
-// User storage table with password-based authentication
+// User storage table - populated on Google SSO sign-in
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   email: varchar("email").unique().notNull(),
-  passwordHash: varchar("password_hash"),
+  googleId: varchar("google_id").unique(),
+  picture: varchar("picture"),
+  passwordHash: varchar("password_hash"), // legacy
   firstName: varchar("first_name"),
   lastName: varchar("last_name"),
-  role: varchar("role").notNull().default("limited"), // admin or limited
+  role: varchar("role").notNull().default("admin"), // admin or limited
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });

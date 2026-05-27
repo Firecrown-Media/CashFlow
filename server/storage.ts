@@ -35,6 +35,9 @@ import {
   type BankBalance,
   type InsertBankBalance,
   vendorCategories,
+  allowedUsers,
+  type AllowedUser,
+  type InsertAllowedUser,
   type VendorCategory,
   type MonthlyCashBalance,
   type ArCustomerHistory,
@@ -76,6 +79,11 @@ export interface IStorage {
   updateUserPassword(id: string, newPassword: string): Promise<boolean>;
   deleteUser(id: string): Promise<boolean>;
   verifyPassword(email: string, password: string): Promise<User | null>;
+  upsertGoogleUser(profile: { googleId: string; email: string; firstName: string | null; lastName: string | null; picture: string | null }): Promise<User>;
+  getAllowedUsers(): Promise<AllowedUser[]>;
+  addAllowedUser(input: InsertAllowedUser): Promise<AllowedUser>;
+  removeAllowedUser(id: number): Promise<boolean>;
+  isEmailAllowed(email: string): Promise<boolean>;
   
   // Subsidiaries
   getSubsidiaries(): Promise<Subsidiary[]>;
@@ -315,6 +323,59 @@ export class DatabaseStorage implements IStorage {
     
     const isValid = await bcrypt.compare(password, user.passwordHash);
     return isValid ? user : null;
+  }
+
+  async upsertGoogleUser(profile: { googleId: string; email: string; firstName: string | null; lastName: string | null; picture: string | null }): Promise<User> {
+    const email = profile.email.toLowerCase();
+    const existing = await this.getUserByEmail(email);
+    const allowed = await db.select().from(allowedUsers).where(eq(allowedUsers.email, email));
+    // Default to least-privilege ("limited") if the allow-list row is somehow missing.
+    const role = allowed[0]?.role ?? "limited";
+
+    if (existing) {
+      const [updated] = await db.update(users).set({
+        googleId: profile.googleId,
+        firstName: profile.firstName ?? existing.firstName,
+        lastName: profile.lastName ?? existing.lastName,
+        picture: profile.picture ?? (existing as any).picture,
+        role,
+        updatedAt: new Date(),
+      } as any).where(eq(users.id, existing.id)).returning();
+      return updated;
+    }
+
+    const [created] = await db.insert(users).values({
+      email,
+      googleId: profile.googleId,
+      firstName: profile.firstName,
+      lastName: profile.lastName,
+      picture: profile.picture,
+      role,
+    } as any).returning();
+    return created;
+  }
+
+  async getAllowedUsers(): Promise<AllowedUser[]> {
+    return await db.select().from(allowedUsers).orderBy(allowedUsers.email);
+  }
+
+  async addAllowedUser(input: InsertAllowedUser): Promise<AllowedUser> {
+    const [created] = await db.insert(allowedUsers).values({
+      email: input.email.toLowerCase(),
+      role: input.role ?? "admin",
+    }).returning();
+    return created;
+  }
+
+  async removeAllowedUser(id: number): Promise<boolean> {
+    await db.delete(allowedUsers).where(eq(allowedUsers.id, id));
+    return true;
+  }
+
+  async isEmailAllowed(email: string): Promise<boolean> {
+    const e = email.toLowerCase();
+    const rows = await db.select().from(allowedUsers).where(eq(allowedUsers.email, e));
+    return rows.length > 0;
   }
 
   // Cash Forecast methods

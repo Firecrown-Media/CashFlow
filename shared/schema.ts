@@ -81,14 +81,18 @@ export type InsertTransaction = z.infer<typeof insertTransactionSchema>;
 export type Rule = typeof rules.$inferSelect;
 export type InsertRule = z.infer<typeof insertRuleSchema>;
 
-// Allowed users table - only these emails can access the app
+// Allowed users table - only these emails can sign in
 export const allowedUsers = pgTable("allowed_users", {
   id: serial("id").primaryKey(),
   email: text("email").notNull().unique(),
+  role: text("role").default("admin").notNull(), // admin or limited
   createdAt: timestamp("created_at").defaultNow(),
 });
 
-export const insertAllowedUserSchema = createInsertSchema(allowedUsers).omit({ id: true, createdAt: true });
+export const insertAllowedUserSchema = createInsertSchema(allowedUsers).omit({ id: true, createdAt: true }).extend({
+  email: z.string().email(),
+  role: z.enum(["admin", "limited"]).default("admin").optional(),
+});
 export type AllowedUser = typeof allowedUsers.$inferSelect;
 export type InsertAllowedUser = z.infer<typeof insertAllowedUserSchema>;
 

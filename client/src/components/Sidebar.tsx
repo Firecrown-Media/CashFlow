@@ -1,8 +1,12 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, Building2, TrendingUp } from "lucide-react";
+import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, Building2, TrendingUp, Users, LogOut } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
+import { Button } from "@/components/ui/button";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 
 export function Sidebar() {
   const [location] = useLocation();
+  const { user } = useAuth();
 
   const links = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -11,7 +15,16 @@ export function Sidebar() {
     { href: "/categories", label: "Categories", icon: Tags },
     { href: "/rules", label: "Rules engine", icon: GitBranch },
     { href: "/subsidiaries", label: "Subsidiaries", icon: Building2 },
+    ...(user?.role === "admin" ? [{ href: "/users", label: "Users", icon: Users }] : []),
   ];
+
+  async function logout() {
+    await apiRequest("POST", "/api/auth/logout");
+    queryClient.clear();
+    window.location.href = "/login";
+  }
+
+  const initials = ((user?.firstName?.[0] ?? "") + (user?.lastName?.[0] ?? "")).toUpperCase() || (user?.email?.[0]?.toUpperCase() ?? "?");
 
   return (
     <div className="w-64 border-r border-border bg-card h-screen fixed left-0 top-0 flex flex-col shadow-sm z-10">
@@ -39,6 +52,7 @@ export function Sidebar() {
                     : "text-muted-foreground hover:bg-secondary hover:text-foreground"
                 }
               `}
+              data-testid={`link-${link.label.toLowerCase().replace(/\s+/g, "-")}`}
             >
               <Icon className="w-5 h-5" />
               {link.label}
@@ -46,6 +60,30 @@ export function Sidebar() {
           );
         })}
       </nav>
+
+      {user && (
+        <div className="border-t border-border p-4">
+          <div className="flex items-center gap-3 mb-3">
+            {user.picture ? (
+              <img src={user.picture} alt="" className="w-9 h-9 rounded-full" referrerPolicy="no-referrer" />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-primary/10 text-primary flex items-center justify-center text-sm font-semibold">
+                {initials}
+              </div>
+            )}
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium truncate" data-testid="text-user-name">
+                {user.firstName ?? user.email}
+              </p>
+              <p className="text-xs text-muted-foreground truncate">{user.email}</p>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" className="w-full" onClick={logout} data-testid="button-logout">
+            <LogOut className="w-4 h-4 mr-2" />
+            Sign out
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
