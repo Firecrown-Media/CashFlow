@@ -1149,11 +1149,18 @@ export default function Analytics() {
     return [...visible, ...extras];
   }, [cvpVisibleRows, fvaCategoryIsIncome, cvpYtdByCategory]);
 
+  // Totals are NET (revenue − expense), not absolute sums, so the row reflects
+  // overall profitability instead of just adding inflows and outflows together.
   const cvpTotals = useMemo(() => {
-    const cash = cvpVisibleRows.reduce((s, r) => s + r.cash, 0);
-    const pnl = cvpVisibleRows.reduce((s, r) => s + r.pnl, 0);
+    let cash = 0;
+    let pnl = 0;
+    for (const r of cvpVisibleRows) {
+      const sign = fvaCategoryIsIncome.get(r.categoryId) ? 1 : -1;
+      cash += sign * r.cash;
+      pnl += sign * r.pnl;
+    }
     return { cash, pnl, variance: cash - pnl };
-  }, [cvpVisibleRows]);
+  }, [cvpVisibleRows, fvaCategoryIsIncome]);
 
   const shiftCvpMonth = (delta: number) => {
     const [y, m] = cvpMonth.split("-").map(Number);
@@ -1188,10 +1195,16 @@ export default function Analytics() {
   const cvpYtdTotals = useMemo(() => {
     let cash = 0;
     let pnl = 0;
-    cvpYtdByCategory.cashMap.forEach((v) => { cash += v; });
-    cvpYtdByCategory.pnlMap.forEach((v) => { pnl += v; });
+    cvpYtdByCategory.cashMap.forEach((v, id) => {
+      const sign = fvaCategoryIsIncome.get(id) ? 1 : -1;
+      cash += sign * v;
+    });
+    cvpYtdByCategory.pnlMap.forEach((v, id) => {
+      const sign = fvaCategoryIsIncome.get(id) ? 1 : -1;
+      pnl += sign * v;
+    });
     return { cash, pnl, variance: cash - pnl, year: cvpYtdByCategory.year };
-  }, [cvpYtdByCategory]);
+  }, [cvpYtdByCategory, fvaCategoryIsIncome]);
 
   type CvpRollupDetailRow = {
     categoryId: number;
@@ -2209,15 +2222,15 @@ export default function Analytics() {
               </div>
               <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="cvp-ytd-summary">
                 <div className="border rounded-md p-3">
-                  <p className="text-xs text-muted-foreground">YTD P&L Booked ({cvpYtdTotals.year})</p>
+                  <p className="text-xs text-muted-foreground">YTD Net P&L Booked ({cvpYtdTotals.year})</p>
                   <p className="text-lg font-semibold font-mono" data-testid="text-cvp-ytd-pnl">
-                    ${cvpYtdTotals.pnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {cvpYtdTotals.pnl < 0 ? "-" : ""}${Math.abs(cvpYtdTotals.pnl).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </p>
                 </div>
                 <div className="border rounded-md p-3">
-                  <p className="text-xs text-muted-foreground">YTD Actual Cash ({cvpYtdTotals.year})</p>
+                  <p className="text-xs text-muted-foreground">YTD Net Cash ({cvpYtdTotals.year})</p>
                   <p className="text-lg font-semibold font-mono" data-testid="text-cvp-ytd-cash">
-                    ${cvpYtdTotals.cash.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {cvpYtdTotals.cash < 0 ? "-" : ""}${Math.abs(cvpYtdTotals.cash).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </p>
                 </div>
                 <div className="border rounded-md p-3">
@@ -2231,8 +2244,7 @@ export default function Analytics() {
                 </div>
               </div>
               <p className="text-xs text-muted-foreground mt-2">
-                Variance = Actual Cash − P&L Booked. Positive (green) means you collected/spent more cash than booked; negative (red) means cash trailed the book.
-                YTD totals cover January through {cvpMonthLabel}.
+                Per-category numbers are absolute (income or expense). The totals row and YTD tiles are <strong>net</strong> (revenue − expense), so they reflect overall profitability rather than a sum of inflows and outflows. Variance = Net Cash − Net P&L Booked. YTD totals cover January through {cvpMonthLabel}.
               </p>
             </div>
           </Card>
