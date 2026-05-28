@@ -1072,59 +1072,6 @@ export default function Analytics() {
     return cvpRows.filter((r) => r.cash !== 0 || r.pnl !== 0);
   }, [cvpRows, cvpSearch]);
 
-  const cvpChartData = useMemo(() => {
-    const MAX_BARS = 10;
-    const ranked = [...cvpVisibleRows].sort(
-      (a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl),
-    );
-    if (ranked.length <= MAX_BARS) return ranked;
-
-    const otherRevenue = { categoryId: -1001, categoryName: "Other Revenue", cash: 0, pnl: 0, variance: 0 };
-    const otherExpense = { categoryId: -1002, categoryName: "Other Expense", cash: 0, pnl: 0, variance: 0 };
-
-    // Reserve room for whichever "Other" buckets will actually be populated.
-    const rollupCandidates = ranked.slice(MAX_BARS - 2);
-    let hasRevenue = false;
-    let hasExpense = false;
-    for (const r of rollupCandidates) {
-      if (fvaCategoryIsIncome.get(r.categoryId)) hasRevenue = true;
-      else hasExpense = true;
-    }
-    const reserved = (hasRevenue ? 1 : 0) + (hasExpense ? 1 : 0);
-    const topCount = Math.max(0, MAX_BARS - reserved);
-    const top = ranked.slice(0, topCount);
-    const rest = ranked.slice(topCount);
-
-    for (const r of rest) {
-      const bucket = fvaCategoryIsIncome.get(r.categoryId) ? otherRevenue : otherExpense;
-      bucket.cash += r.cash;
-      bucket.pnl += r.pnl;
-    }
-    otherRevenue.cash = parseFloat(otherRevenue.cash.toFixed(2));
-    otherRevenue.pnl = parseFloat(otherRevenue.pnl.toFixed(2));
-    otherRevenue.variance = parseFloat((otherRevenue.cash - otherRevenue.pnl).toFixed(2));
-    otherExpense.cash = parseFloat(otherExpense.cash.toFixed(2));
-    otherExpense.pnl = parseFloat(otherExpense.pnl.toFixed(2));
-    otherExpense.variance = parseFloat((otherExpense.cash - otherExpense.pnl).toFixed(2));
-
-    const extras = [];
-    if (hasRevenue && (otherRevenue.cash !== 0 || otherRevenue.pnl !== 0)) extras.push(otherRevenue);
-    if (hasExpense && (otherExpense.cash !== 0 || otherExpense.pnl !== 0)) extras.push(otherExpense);
-    return [...top, ...extras];
-  }, [cvpVisibleRows, fvaCategoryIsIncome]);
-
-  const cvpTotals = useMemo(() => {
-    const cash = cvpVisibleRows.reduce((s, r) => s + r.cash, 0);
-    const pnl = cvpVisibleRows.reduce((s, r) => s + r.pnl, 0);
-    return { cash, pnl, variance: cash - pnl };
-  }, [cvpVisibleRows]);
-
-  const shiftCvpMonth = (delta: number) => {
-    const [y, m] = cvpMonth.split("-").map(Number);
-    const d = new Date(Date.UTC(y, (m ?? 1) - 1 + delta, 1));
-    setCvpMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
-  };
-
   const cvpYtdByCategory = useMemo(() => {
     const [selY] = cvpMonth.split("-").map(Number);
     const year = selY;
@@ -1151,6 +1098,80 @@ export default function Analytics() {
     });
     return { cashMap, pnlMap, year };
   }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
+
+  const CVP_YTD_VARIANCE_FORCE_INCLUDE = 100_000;
+
+  const cvpChartData = useMemo(() => {
+    const MAX_BARS = 10;
+    const ytdVarFor = (id: number) =>
+      (cvpYtdByCategory.cashMap.get(id) ?? 0) - (cvpYtdByCategory.pnlMap.get(id) ?? 0);
+
+    const ranked = [...cvpVisibleRows].sort(
+      (a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl),
+    );
+
+    // Always-include set: any category whose YTD variance exceeds the threshold (positive or negative).
+    const forceIds = new Set<number>();
+    for (const r of cvpVisibleRows) {
+      if (Math.abs(ytdVarFor(r.categoryId)) > CVP_YTD_VARIANCE_FORCE_INCLUDE) {
+        forceIds.add(r.categoryId);
+      }
+    }
+
+    if (ranked.length <= MAX_BARS && forceIds.size === 0) return ranked;
+    // If everything already fits and force-includes are already in `ranked`, no rollup is needed.
+    if (ranked.length <= MAX_BARS) return ranked;
+
+    const otherRevenue = { categoryId: -1001, categoryName: "Other Revenue", cash: 0, pnl: 0, variance: 0 };
+    const otherExpense = { categoryId: -1002, categoryName: "Other Expense", cash: 0, pnl: 0, variance: 0 };
+
+    // Pick top-N by max(cash, pnl), then union with any force-include rows.
+    const topByRank = ranked.slice(0, MAX_BARS);
+    const forcedExtras = ranked.filter(
+      (r) => forceIds.has(r.categoryId) && !topByRank.some((t) => t.categoryId === r.categoryId),
+    );
+    const visibleSet = new Set<number>([
+      ...topByRank.map((r) => r.categoryId),
+      ...forcedExtras.map((r) => r.categoryId),
+    ]);
+    const rest = ranked.filter((r) => !visibleSet.has(r.categoryId));
+
+    let hasRevenue = false;
+    let hasExpense = false;
+    for (const r of rest) {
+      if (fvaCategoryIsIncome.get(r.categoryId)) hasRevenue = true;
+      else hasExpense = true;
+    }
+
+    for (const r of rest) {
+      const bucket = fvaCategoryIsIncome.get(r.categoryId) ? otherRevenue : otherExpense;
+      bucket.cash += r.cash;
+      bucket.pnl += r.pnl;
+    }
+    otherRevenue.cash = parseFloat(otherRevenue.cash.toFixed(2));
+    otherRevenue.pnl = parseFloat(otherRevenue.pnl.toFixed(2));
+    otherRevenue.variance = parseFloat((otherRevenue.cash - otherRevenue.pnl).toFixed(2));
+    otherExpense.cash = parseFloat(otherExpense.cash.toFixed(2));
+    otherExpense.pnl = parseFloat(otherExpense.pnl.toFixed(2));
+    otherExpense.variance = parseFloat((otherExpense.cash - otherExpense.pnl).toFixed(2));
+
+    const extras = [];
+    if (hasRevenue && (otherRevenue.cash !== 0 || otherRevenue.pnl !== 0)) extras.push(otherRevenue);
+    if (hasExpense && (otherExpense.cash !== 0 || otherExpense.pnl !== 0)) extras.push(otherExpense);
+    return [...topByRank, ...forcedExtras, ...extras];
+  }, [cvpVisibleRows, fvaCategoryIsIncome, cvpYtdByCategory]);
+
+  const cvpTotals = useMemo(() => {
+    const cash = cvpVisibleRows.reduce((s, r) => s + r.cash, 0);
+    const pnl = cvpVisibleRows.reduce((s, r) => s + r.pnl, 0);
+    return { cash, pnl, variance: cash - pnl };
+  }, [cvpVisibleRows]);
+
+  const shiftCvpMonth = (delta: number) => {
+    const [y, m] = cvpMonth.split("-").map(Number);
+    const d = new Date(Date.UTC(y, (m ?? 1) - 1 + delta, 1));
+    setCvpMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+  };
 
   const cvpYtdForCategory = (categoryId: number) => {
     // Rollup buckets aggregate every non-top category's YTD by income/expense classification.
