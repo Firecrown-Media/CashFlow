@@ -1282,21 +1282,26 @@ export default function Analytics() {
     URL.revokeObjectURL(url);
   };
 
-  const CvpChartTooltip = ({ active, payload, label }: { active?: boolean; payload?: Array<{ payload: { categoryId: number; categoryName: string; ytdPnl: number; ytdCash: number } }>; label?: string }) => {
+  const CvpChartTooltip = ({ active, payload, label }: { active?: boolean; payload?: Array<{ payload: { categoryId: number; categoryName: string; ytdPnl: number; ytdCash: number; ytdVariance: number } }>; label?: string }) => {
     if (!active || !payload || payload.length === 0) return null;
     const row = payload[0].payload;
     const isOther = row.categoryId === -1001 || row.categoryId === -1002;
     const detail = isOther ? cvpRollupDetail(row.categoryId) : [];
+    const fmt = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
     return (
-      <div className="rounded-md border bg-card p-3 text-xs shadow-md max-w-[420px]">
+      <div className="rounded-md border bg-card p-3 text-xs shadow-md max-w-[460px]">
         <div className="font-semibold text-foreground mb-1">{label}</div>
         <div className="flex justify-between gap-4 text-muted-foreground">
-          <span>YTD P&L</span>
-          <span className="text-foreground">${row.ytdPnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-        </div>
-        <div className="flex justify-between gap-4 text-muted-foreground mb-1">
           <span>YTD Cash</span>
-          <span className="text-foreground">${row.ytdCash.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+          <span className="text-foreground">{fmt(row.ytdCash)}</span>
+        </div>
+        <div className="flex justify-between gap-4 text-muted-foreground">
+          <span>YTD P&L</span>
+          <span className="text-foreground">{fmt(row.ytdPnl)}</span>
+        </div>
+        <div className="flex justify-between gap-4 mt-1 pt-1 border-t font-medium">
+          <span className="text-muted-foreground">YTD Variance (Cash − P&L)</span>
+          <span className={row.ytdVariance >= 0 ? "text-emerald-600" : "text-destructive"}>{fmt(row.ytdVariance)}</span>
         </div>
         {isOther && detail.length > 0 && (
           <div className="mt-2 pt-2 border-t">
@@ -1306,18 +1311,23 @@ export default function Analytics() {
                 <thead>
                   <tr className="text-muted-foreground">
                     <th className="text-left font-normal pr-2">Category</th>
-                    <th className="text-right font-normal pl-2">P&L</th>
                     <th className="text-right font-normal pl-2">Cash</th>
+                    <th className="text-right font-normal pl-2">P&L</th>
+                    <th className="text-right font-normal pl-2">Variance</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {detail.map((d) => (
-                    <tr key={d.categoryId}>
-                      <td className="pr-2 text-foreground">{d.categoryName}</td>
-                      <td className="pl-2 text-right text-foreground">${d.ytdPnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                      <td className="pl-2 text-right text-foreground">${d.ytdCash.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                    </tr>
-                  ))}
+                  {detail.map((d) => {
+                    const v = d.ytdCash - d.ytdPnl;
+                    return (
+                      <tr key={d.categoryId}>
+                        <td className="pr-2 text-foreground">{d.categoryName}</td>
+                        <td className="pl-2 text-right text-foreground">{fmt(d.ytdCash)}</td>
+                        <td className="pl-2 text-right text-foreground">{fmt(d.ytdPnl)}</td>
+                        <td className={`pl-2 text-right ${v >= 0 ? "text-emerald-600" : "text-destructive"}`}>{fmt(v)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1335,6 +1345,7 @@ export default function Analytics() {
         ...r,
         ytdPnl: parseFloat(ytd.pnl.toFixed(2)),
         ytdCash: parseFloat(ytd.cash.toFixed(2)),
+        ytdVariance: parseFloat((ytd.cash - ytd.pnl).toFixed(2)),
       };
     });
   }, [cvpChartData, cvpYtdByCategory, fvaCategoryIsIncome]);
@@ -1990,25 +2001,18 @@ export default function Analytics() {
                   <Tooltip content={<CvpChartTooltip />} cursor={{ fill: "hsl(var(--muted) / 0.3)" }} />
                   <Legend />
                   <Bar
-                    dataKey="ytdPnl"
-                    fill="hsl(217, 91%, 60%)"
-                    name="YTD P&L ($)"
+                    dataKey="ytdVariance"
+                    name="YTD Variance (Cash − P&L)"
                     radius={[4, 4, 0, 0]}
                     cursor="pointer"
                     onClick={(d: { categoryId?: number }) => {
                       if (d?.categoryId === -1001 || d?.categoryId === -1002) downloadCvpRollupCsv(d.categoryId);
                     }}
-                  />
-                  <Bar
-                    dataKey="ytdCash"
-                    fill="hsl(142, 71%, 45%)"
-                    name="YTD Cash ($)"
-                    radius={[4, 4, 0, 0]}
-                    cursor="pointer"
-                    onClick={(d: { categoryId?: number }) => {
-                      if (d?.categoryId === -1001 || d?.categoryId === -1002) downloadCvpRollupCsv(d.categoryId);
-                    }}
-                  />
+                  >
+                    {cvpChartDataWithYtd.map((d) => (
+                      <Cell key={d.categoryId} fill={d.ytdVariance >= 0 ? "hsl(142, 71%, 45%)" : "hsl(var(--destructive))"} />
+                    ))}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             )}
