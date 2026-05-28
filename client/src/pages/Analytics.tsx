@@ -1099,42 +1099,30 @@ export default function Analytics() {
     return { cashMap, pnlMap, year };
   }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
 
-  const CVP_YTD_VARIANCE_FORCE_INCLUDE = 100_000;
+  const CVP_YTD_VARIANCE_THRESHOLD = 100_000;
 
   const cvpChartData = useMemo(() => {
-    const MAX_BARS = 10;
     const ytdVarFor = (id: number) =>
       (cvpYtdByCategory.cashMap.get(id) ?? 0) - (cvpYtdByCategory.pnlMap.get(id) ?? 0);
 
+    // A category gets its own bar only if its |YTD variance| >= $100k.
+    // Everything else is bucketed into Other Revenue / Other Expense by income/expense type.
     const ranked = [...cvpVisibleRows].sort(
-      (a, b) => Math.max(b.cash, b.pnl) - Math.max(a.cash, a.pnl),
+      (a, b) => Math.abs(ytdVarFor(b.categoryId)) - Math.abs(ytdVarFor(a.categoryId)),
     );
 
-    // Always-include set: any category whose YTD variance exceeds the threshold (positive or negative).
-    const forceIds = new Set<number>();
-    for (const r of cvpVisibleRows) {
-      if (Math.abs(ytdVarFor(r.categoryId)) > CVP_YTD_VARIANCE_FORCE_INCLUDE) {
-        forceIds.add(r.categoryId);
+    const visible: typeof ranked = [];
+    const rest: typeof ranked = [];
+    for (const r of ranked) {
+      if (Math.abs(ytdVarFor(r.categoryId)) >= CVP_YTD_VARIANCE_THRESHOLD) {
+        visible.push(r);
+      } else {
+        rest.push(r);
       }
     }
 
-    if (ranked.length <= MAX_BARS && forceIds.size === 0) return ranked;
-    // If everything already fits and force-includes are already in `ranked`, no rollup is needed.
-    if (ranked.length <= MAX_BARS) return ranked;
-
     const otherRevenue = { categoryId: -1001, categoryName: "Other Revenue", cash: 0, pnl: 0, variance: 0 };
     const otherExpense = { categoryId: -1002, categoryName: "Other Expense", cash: 0, pnl: 0, variance: 0 };
-
-    // Pick top-N by max(cash, pnl), then union with any force-include rows.
-    const topByRank = ranked.slice(0, MAX_BARS);
-    const forcedExtras = ranked.filter(
-      (r) => forceIds.has(r.categoryId) && !topByRank.some((t) => t.categoryId === r.categoryId),
-    );
-    const visibleSet = new Set<number>([
-      ...topByRank.map((r) => r.categoryId),
-      ...forcedExtras.map((r) => r.categoryId),
-    ]);
-    const rest = ranked.filter((r) => !visibleSet.has(r.categoryId));
 
     let hasRevenue = false;
     let hasExpense = false;
@@ -1158,7 +1146,7 @@ export default function Analytics() {
     const extras = [];
     if (hasRevenue && (otherRevenue.cash !== 0 || otherRevenue.pnl !== 0)) extras.push(otherRevenue);
     if (hasExpense && (otherExpense.cash !== 0 || otherExpense.pnl !== 0)) extras.push(otherExpense);
-    return [...topByRank, ...forcedExtras, ...extras];
+    return [...visible, ...extras];
   }, [cvpVisibleRows, fvaCategoryIsIncome, cvpYtdByCategory]);
 
   const cvpTotals = useMemo(() => {
