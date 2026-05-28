@@ -4,6 +4,10 @@ import { serveStatic } from "./static";
 import { createServer } from "http";
 
 const app = express();
+// Replit Deployments terminate TLS at a proxy in front of the app.
+// Without this, Express sees the request as plain http and refuses to set
+// `secure: true` session cookies — so logins silently fail to persist.
+app.set("trust proxy", 1);
 const httpServer = createServer(app);
 
 declare module "http" {
