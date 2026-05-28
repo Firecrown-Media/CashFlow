@@ -1149,18 +1149,30 @@ export default function Analytics() {
     return [...visible, ...extras];
   }, [cvpVisibleRows, fvaCategoryIsIncome, cvpYtdByCategory]);
 
-  // Totals are NET (revenue − expense), not absolute sums, so the row reflects
-  // overall profitability instead of just adding inflows and outflows together.
+  // Totals are NET (inflow − outflow). Cash is signed by the actual transaction
+  // amount (same rule as the Period Summary card) so refunds/credits reduce the
+  // right side of the ledger. P&L is signed by category type because PnlEntry
+  // rows are stored as positive magnitudes.
   const cvpTotals = useMemo(() => {
     let cash = 0;
+    if (transactions) {
+      for (const t of transactions) {
+        const d = new Date(t.date);
+        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        if (key !== cvpMonth) continue;
+        if (t.categoryId == null) continue;
+        if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
+        if (isLineOfCreditInflow(t)) continue;
+        cash += Number(t.amount);
+      }
+    }
     let pnl = 0;
     for (const r of cvpVisibleRows) {
       const sign = fvaCategoryIsIncome.get(r.categoryId) ? 1 : -1;
-      cash += sign * r.cash;
       pnl += sign * r.pnl;
     }
     return { cash, pnl, variance: cash - pnl };
-  }, [cvpVisibleRows, fvaCategoryIsIncome]);
+  }, [transactions, cvpMonth, cvpVisibleRows, fvaCategoryIsIncome, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
 
   const shiftCvpMonth = (delta: number) => {
     const [y, m] = cvpMonth.split("-").map(Number);
@@ -1193,18 +1205,28 @@ export default function Analytics() {
   };
 
   const cvpYtdTotals = useMemo(() => {
+    // Cash uses actual transaction sign (matches Period Summary). P&L uses
+    // category-type sign because P&L entries are stored as magnitudes.
     let cash = 0;
+    if (transactions) {
+      for (const t of transactions) {
+        const d = new Date(t.date);
+        if (d.getUTCFullYear() !== cvpYtdByCategory.year) continue;
+        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        if (key > cvpMonth) continue;
+        if (t.categoryId == null) continue;
+        if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
+        if (isLineOfCreditInflow(t)) continue;
+        cash += Number(t.amount);
+      }
+    }
     let pnl = 0;
-    cvpYtdByCategory.cashMap.forEach((v, id) => {
-      const sign = fvaCategoryIsIncome.get(id) ? 1 : -1;
-      cash += sign * v;
-    });
     cvpYtdByCategory.pnlMap.forEach((v, id) => {
       const sign = fvaCategoryIsIncome.get(id) ? 1 : -1;
       pnl += sign * v;
     });
     return { cash, pnl, variance: cash - pnl, year: cvpYtdByCategory.year };
-  }, [cvpYtdByCategory, fvaCategoryIsIncome]);
+  }, [transactions, cvpMonth, cvpYtdByCategory, fvaCategoryIsIncome, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
 
   type CvpRollupDetailRow = {
     categoryId: number;
