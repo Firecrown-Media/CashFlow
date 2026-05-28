@@ -1282,6 +1282,30 @@ export default function Analytics() {
     URL.revokeObjectURL(url);
   };
 
+  // Favorable / unfavorable depends on whether a category is income or expense:
+  //   Income  (e.g. Subscription Revenue) → cash > P&L is favorable (collected more than booked)
+  //   Expense (e.g. Production COGS)      → cash > P&L is unfavorable (spent more than booked)
+  // Rollups: -1001 = Other Revenue (income), -1002 = Other Expense (expense).
+  const cvpIsFavorable = (categoryId: number, variance: number): "favorable" | "unfavorable" | "neutral" => {
+    if (variance === 0) return "neutral";
+    let isIncome: boolean;
+    if (categoryId === -1001) isIncome = true;
+    else if (categoryId === -1002) isIncome = false;
+    else isIncome = fvaCategoryIsIncome.get(categoryId) ?? false;
+    const favorable = isIncome ? variance > 0 : variance < 0;
+    return favorable ? "favorable" : "unfavorable";
+  };
+  const cvpVarianceClass = (categoryId: number, variance: number) => {
+    const v = cvpIsFavorable(categoryId, variance);
+    if (v === "neutral") return "text-muted-foreground";
+    return v === "favorable" ? "text-emerald-600 dark:text-emerald-400" : "text-destructive";
+  };
+  const cvpVarianceFill = (categoryId: number, variance: number) => {
+    const v = cvpIsFavorable(categoryId, variance);
+    if (v === "neutral") return "hsl(var(--muted-foreground))";
+    return v === "favorable" ? "hsl(142, 71%, 45%)" : "hsl(var(--destructive))";
+  };
+
   const CvpChartTooltip = ({ active, payload, label }: { active?: boolean; payload?: Array<{ payload: { categoryId: number; categoryName: string; ytdPnl: number; ytdCash: number; ytdVariance: number } }>; label?: string }) => {
     if (!active || !payload || payload.length === 0) return null;
     const row = payload[0].payload;
@@ -1301,7 +1325,7 @@ export default function Analytics() {
         </div>
         <div className="flex justify-between gap-4 mt-1 pt-1 border-t font-medium">
           <span className="text-muted-foreground">YTD Variance (Cash − P&L)</span>
-          <span className={row.ytdVariance >= 0 ? "text-emerald-600" : "text-destructive"}>{fmt(row.ytdVariance)}</span>
+          <span className={cvpVarianceClass(row.categoryId, row.ytdVariance)}>{fmt(row.ytdVariance)}</span>
         </div>
         {isOther && detail.length > 0 && (
           <div className="mt-2 pt-2 border-t">
@@ -1324,7 +1348,7 @@ export default function Analytics() {
                         <td className="pr-2 text-foreground">{d.categoryName}</td>
                         <td className="pl-2 text-right text-foreground">{fmt(d.ytdCash)}</td>
                         <td className="pl-2 text-right text-foreground">{fmt(d.ytdPnl)}</td>
-                        <td className={`pl-2 text-right ${v >= 0 ? "text-emerald-600" : "text-destructive"}`}>{fmt(v)}</td>
+                        <td className={`pl-2 text-right ${cvpVarianceClass(d.categoryId, v)}`}>{fmt(v)}</td>
                       </tr>
                     );
                   })}
@@ -2010,7 +2034,7 @@ export default function Analytics() {
                     }}
                   >
                     {cvpChartDataWithYtd.map((d) => (
-                      <Cell key={d.categoryId} fill={d.ytdVariance >= 0 ? "hsl(142, 71%, 45%)" : "hsl(var(--destructive))"} />
+                      <Cell key={d.categoryId} fill={cvpVarianceFill(d.categoryId, d.ytdVariance)} />
                     ))}
                   </Bar>
                 </BarChart>
@@ -2155,14 +2179,14 @@ export default function Analytics() {
                             <TableCell className="text-right font-mono">
                               ${r.cash.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                             </TableCell>
-                            <TableCell className={`text-right font-mono ${r.variance === 0 ? "text-muted-foreground" : r.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                            <TableCell className={`text-right font-mono ${cvpVarianceClass(r.categoryId, r.variance)}`}>
                               {r.variance > 0 ? "+" : ""}${r.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                             </TableCell>
                             {(() => {
                               const ytd = cvpYtdForCategory(r.categoryId);
                               return (
                                 <TableCell
-                                  className={`text-right font-mono ${ytd.variance === 0 ? "text-muted-foreground" : ytd.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}
+                                  className={`text-right font-mono ${cvpVarianceClass(r.categoryId, ytd.variance)}`}
                                   data-testid={`text-cvp-ytd-variance-${r.categoryId}`}
                                 >
                                   {ytd.variance > 0 ? "+" : ""}${ytd.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
