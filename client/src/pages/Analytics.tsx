@@ -2048,6 +2048,26 @@ export default function Analytics() {
                   <Tooltip content={<CvpChartTooltip />} cursor={{ fill: "hsl(var(--muted) / 0.3)" }} />
                   <Legend />
                   <Bar
+                    dataKey="ytdCash"
+                    fill="hsl(142, 71%, 45%)"
+                    name="YTD Cash ($)"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(d: { categoryId?: number }) => {
+                      if (d?.categoryId === -1001 || d?.categoryId === -1002) downloadCvpRollupCsv(d.categoryId);
+                    }}
+                  />
+                  <Bar
+                    dataKey="ytdPnl"
+                    fill="hsl(217, 91%, 60%)"
+                    name="YTD P&L ($)"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(d: { categoryId?: number }) => {
+                      if (d?.categoryId === -1001 || d?.categoryId === -1002) downloadCvpRollupCsv(d.categoryId);
+                    }}
+                  />
+                  <Bar
                     dataKey="ytdVariance"
                     name="YTD Variance (Cash − P&L)"
                     radius={[4, 4, 0, 0]}
