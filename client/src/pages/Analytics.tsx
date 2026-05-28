@@ -124,9 +124,9 @@ export default function Analytics() {
   const [cvpMonth, setCvpMonth] = useState<string>(() => format(new Date(), "yyyy-MM"));
   const [cvpDrafts, setCvpDrafts] = useState<Record<number, string>>({});
   const [cvpSearch, setCvpSearch] = useState<string>("");
-  const [cvpSortField, setCvpSortField] = useState<"category" | "pnl" | "cash" | "variance" | "ytdVariance">("category");
+  const [cvpSortField, setCvpSortField] = useState<"category" | "pnl" | "cash" | "variance" | "ytdPnl" | "ytdCash" | "ytdVariance">("category");
   const [cvpSortDir, setCvpSortDir] = useState<"asc" | "desc">("asc");
-  const toggleCvpSort = (field: "category" | "pnl" | "cash" | "variance" | "ytdVariance") => {
+  const toggleCvpSort = (field: "category" | "pnl" | "cash" | "variance" | "ytdPnl" | "ytdCash" | "ytdVariance") => {
     if (cvpSortField === field) {
       setCvpSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -2048,26 +2048,6 @@ export default function Analytics() {
                   <Tooltip content={<CvpChartTooltip />} cursor={{ fill: "hsl(var(--muted) / 0.3)" }} />
                   <Legend />
                   <Bar
-                    dataKey="ytdCash"
-                    fill="hsl(142, 71%, 45%)"
-                    name="YTD Cash ($)"
-                    radius={[4, 4, 0, 0]}
-                    cursor="pointer"
-                    onClick={(d: { categoryId?: number }) => {
-                      if (d?.categoryId === -1001 || d?.categoryId === -1002) downloadCvpRollupCsv(d.categoryId);
-                    }}
-                  />
-                  <Bar
-                    dataKey="ytdPnl"
-                    fill="hsl(217, 91%, 60%)"
-                    name="YTD P&L ($)"
-                    radius={[4, 4, 0, 0]}
-                    cursor="pointer"
-                    onClick={(d: { categoryId?: number }) => {
-                      if (d?.categoryId === -1001 || d?.categoryId === -1002) downloadCvpRollupCsv(d.categoryId);
-                    }}
-                  />
-                  <Bar
                     dataKey="ytdVariance"
                     name="YTD Variance (Cash − P&L)"
                     radius={[4, 4, 0, 0]}
@@ -2146,6 +2126,16 @@ export default function Analytics() {
                           Month Variance (Cash − P&L) {cvpSortField === "variance" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
                         </button>
                       </TableHead>
+                      <TableHead className="text-right w-[140px]">
+                        <button type="button" onClick={() => toggleCvpSort("ytdPnl")} className="flex items-center justify-end ml-auto hover:text-foreground transition-colors" data-testid="sort-cvp-ytd-pnl">
+                          YTD P&L {cvpSortField === "ytdPnl" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
+                      <TableHead className="text-right w-[140px]">
+                        <button type="button" onClick={() => toggleCvpSort("ytdCash")} className="flex items-center justify-end ml-auto hover:text-foreground transition-colors" data-testid="sort-cvp-ytd-cash">
+                          YTD Cash {cvpSortField === "ytdCash" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
+                        </button>
+                      </TableHead>
                       <TableHead className="text-right w-[170px]">
                         <button type="button" onClick={() => toggleCvpSort("ytdVariance")} className="flex items-center justify-end ml-auto hover:text-foreground transition-colors" data-testid="sort-cvp-ytd-variance">
                           YTD Variance (Cash − P&L) {cvpSortField === "ytdVariance" ? (cvpSortDir === "asc" ? <ArrowUp className="ml-1 h-3 w-3" /> : <ArrowDown className="ml-1 h-3 w-3" />) : <ArrowUpDown className="ml-1 h-3 w-3 opacity-50" />}
@@ -2164,6 +2154,12 @@ export default function Analytics() {
                         if (cvpSortField === "pnl") return (a.pnl - b.pnl) * dir;
                         if (cvpSortField === "cash") return (a.cash - b.cash) * dir;
                         if (cvpSortField === "variance") return (a.variance - b.variance) * dir;
+                        if (cvpSortField === "ytdPnl") {
+                          return (cvpYtdForCategory(a.categoryId).pnl - cvpYtdForCategory(b.categoryId).pnl) * dir;
+                        }
+                        if (cvpSortField === "ytdCash") {
+                          return (cvpYtdForCategory(a.categoryId).cash - cvpYtdForCategory(b.categoryId).cash) * dir;
+                        }
                         if (cvpSortField === "ytdVariance") {
                           const av = cvpYtdForCategory(a.categoryId).variance;
                           const bv = cvpYtdForCategory(b.categoryId).variance;
@@ -2174,7 +2170,7 @@ export default function Analytics() {
                       if (tableRows.length === 0) {
                         return (
                           <TableRow>
-                            <TableCell colSpan={5} className="text-center text-muted-foreground py-6">
+                            <TableCell colSpan={7} className="text-center text-muted-foreground py-6">
                               No categories to show.
                             </TableCell>
                           </TableRow>
@@ -2228,12 +2224,20 @@ export default function Analytics() {
                             {(() => {
                               const ytd = cvpYtdForCategory(r.categoryId);
                               return (
-                                <TableCell
-                                  className={`text-right font-mono ${cvpVarianceClass(r.categoryId, ytd.variance)}`}
-                                  data-testid={`text-cvp-ytd-variance-${r.categoryId}`}
-                                >
-                                  {ytd.variance > 0 ? "+" : ""}${ytd.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                </TableCell>
+                                <>
+                                  <TableCell className="text-right font-mono" data-testid={`text-cvp-ytd-pnl-${r.categoryId}`}>
+                                    ${ytd.pnl.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                  </TableCell>
+                                  <TableCell className="text-right font-mono" data-testid={`text-cvp-ytd-cash-${r.categoryId}`}>
+                                    ${ytd.cash.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                  </TableCell>
+                                  <TableCell
+                                    className={`text-right font-mono ${cvpVarianceClass(r.categoryId, ytd.variance)}`}
+                                    data-testid={`text-cvp-ytd-variance-${r.categoryId}`}
+                                  >
+                                    {ytd.variance > 0 ? "+" : ""}${ytd.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                  </TableCell>
+                                </>
                               );
                             })()}
                           </TableRow>
@@ -2253,6 +2257,12 @@ export default function Analytics() {
                         </TableCell>
                         <TableCell className={`text-right font-mono font-semibold ${cvpTotals.variance === 0 ? "text-muted-foreground" : cvpTotals.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`} data-testid="text-cvp-total-variance">
                           {cvpTotals.variance > 0 ? "+" : ""}${cvpTotals.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                        <TableCell className="text-right font-mono font-semibold" data-testid="text-cvp-total-ytd-pnl">
+                          {cvpYtdTotals.pnl < 0 ? "-" : ""}${Math.abs(cvpYtdTotals.pnl).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                        <TableCell className="text-right font-mono font-semibold" data-testid="text-cvp-total-ytd-cash">
+                          {cvpYtdTotals.cash < 0 ? "-" : ""}${Math.abs(cvpYtdTotals.cash).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell className={`text-right font-mono font-semibold ${cvpYtdTotals.variance === 0 ? "text-muted-foreground" : cvpYtdTotals.variance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`} data-testid="text-cvp-total-ytd-variance">
                           {cvpYtdTotals.variance > 0 ? "+" : ""}${cvpYtdTotals.variance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
