@@ -95,7 +95,12 @@ function parseDate(input: any): Date | null {
 // Only fetch unpaid bills that belong in an AP / cash forecast. Filtering by
 // payment_status server-side keeps us from downloading the entire (mostly PAID)
 // bill history, which made the sync run for minutes and time out.
-const OPEN_PAYMENT_STATUSES = ["OPEN", "SCHEDULED", "DRAFT"] as const;
+// Ramp's bills API only accepts a specific set of payment_status enum values.
+// "OPEN" (approved, awaiting payment) is the one we care about for AP / cash
+// forecasting and is confirmed valid. We also attempt "DRAFT", but any status
+// the API rejects as an invalid enum is skipped gracefully (see below) so one
+// bad value can never break the whole sync.
+const OPEN_PAYMENT_STATUSES = ["OPEN", "DRAFT"] as const;
 // Safety cap so a misbehaving cursor can never loop forever.
 const MAX_PAGES_PER_STATUS = 50;
 
@@ -123,6 +128,14 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
 
       if (!res.ok) {
         const text = await res.text();
+        // Some payment_status values aren't supported by every Ramp account /
+        // API version (e.g. they return 422 "Invalid enum value"). Skip that
+        // status and keep going so one unsupported value can't break the sync.
+        if (res.status === 422 && /invalid enum value/i.test(text)) {
+          console.warn(`[ramp] status ${paymentStatus} not supported by Ramp API, skipping: ${text.slice(0, 200)}`);
+          url = null;
+          break;
+        }
         throw new Error(`Ramp bills request failed (${res.status}): ${text}`);
       }
 
