@@ -844,7 +844,7 @@ export default function Analytics() {
       const tDate = new Date(t.date);
       if (!isAfter(tDate, fourWeeksAgo)) return false;
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
-      if (categoryName === "internal" || categoryName === "motion museum") return false;
+      if (categoryName === "internal" || categoryName === "owners loan" || categoryName === "motion museum") return false;
       if (isLineOfCreditInflow(t)) return false;
       return true;
     });
