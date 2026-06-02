@@ -92,78 +92,96 @@ function parseDate(input: any): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
+// Only fetch unpaid bills that belong in an AP / cash forecast. Filtering by
+// payment_status server-side keeps us from downloading the entire (mostly PAID)
+// bill history, which made the sync run for minutes and time out.
+const OPEN_PAYMENT_STATUSES = ["OPEN", "SCHEDULED", "DRAFT"] as const;
+// Safety cap so a misbehaving cursor can never loop forever.
+const MAX_PAGES_PER_STATUS = 50;
+
 export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: number; rawCount: number; skipReasons: Record<string, number>; sampleBill: any }> {
   const token = await getRampAccessToken();
-  const bills: RampBill[] = [];
+  const billsById = new Map<string, RampBill>();
   let skipped = 0;
   let rawCount = 0;
   const skipReasons: Record<string, number> = {};
   let sampleBill: any = null;
 
-  let url: string | null = `${RAMP_BASE_URL}/bills?page_size=100`;
-  let pageCount = 0;
-  while (url) {
-    pageCount += 1;
-    console.log(`[ramp] fetching page ${pageCount}: ${url}`);
-    const res: Response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/json",
-      },
-    });
+  for (const paymentStatus of OPEN_PAYMENT_STATUSES) {
+    let url: string | null = `${RAMP_BASE_URL}/bills?page_size=100&payment_status=${paymentStatus}`;
+    let pageCount = 0;
 
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`Ramp bills request failed (${res.status}): ${text}`);
-    }
-
-    const json = (await res.json()) as { data?: any[]; page?: { next?: string | null } };
-    const items = Array.isArray(json.data) ? json.data : [];
-    rawCount += items.length;
-    if (!sampleBill && items.length > 0) sampleBill = items[0];
-    console.log(`[ramp] page ${pageCount}: ${items.length} bills returned, next=${json.page?.next ?? "none"}`);
-
-    for (const bill of items) {
-      const status = pickString(bill?.payment_status, bill?.status).toUpperCase();
-      if (status === "PAID" || status === "CANCELED" || status === "CANCELLED") {
-        skipped += 1;
-        skipReasons[`status:${status}`] = (skipReasons[`status:${status}`] || 0) + 1;
-        continue;
-      }
-
-      const vendorName = extractVendorName(bill);
-      const invoiceDate = parseDate(
-        bill?.issued_at ?? bill?.issue_date ?? bill?.invoice_date ?? bill?.accounting_date ?? bill?.posting_date ?? bill?.created_at
-      );
-      const dueDate = parseDate(bill?.due_at ?? bill?.due_date ?? bill?.payment_due_date);
-      const amount = extractAmount(bill);
-
-      if (!vendorName || !invoiceDate || !dueDate || amount == null || isNaN(amount)) {
-        skipped += 1;
-        const missing: string[] = [];
-        if (!vendorName) missing.push("vendor");
-        if (!invoiceDate) missing.push("invoiceDate");
-        if (!dueDate) missing.push("dueDate");
-        if (amount == null || isNaN(amount)) missing.push("amount");
-        const key = `missing:${missing.join(",")}`;
-        skipReasons[key] = (skipReasons[key] || 0) + 1;
-        continue;
-      }
-
-      bills.push({
-        id: String(bill?.id ?? ""),
-        invoiceNumber: pickString(bill?.invoice_number, bill?.number, bill?.id) || "N/A",
-        vendorName,
-        invoiceDate,
-        dueDate,
-        amount: Math.abs(amount),
-        paymentStatus: status || "OPEN",
+    while (url && pageCount < MAX_PAGES_PER_STATUS) {
+      pageCount += 1;
+      console.log(`[ramp] fetching ${paymentStatus} page ${pageCount}: ${url}`);
+      const res: Response = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
       });
+
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Ramp bills request failed (${res.status}): ${text}`);
+      }
+
+      const json = (await res.json()) as { data?: any[]; page?: { next?: string | null } };
+      const items = Array.isArray(json.data) ? json.data : [];
+      rawCount += items.length;
+      if (!sampleBill && items.length > 0) sampleBill = items[0];
+      console.log(`[ramp] ${paymentStatus} page ${pageCount}: ${items.length} bills returned, next=${json.page?.next ?? "none"}`);
+
+      for (const bill of items) {
+        const status = pickString(bill?.payment_status, bill?.status).toUpperCase();
+        if (status === "PAID" || status === "CANCELED" || status === "CANCELLED") {
+          skipped += 1;
+          skipReasons[`status:${status}`] = (skipReasons[`status:${status}`] || 0) + 1;
+          continue;
+        }
+
+        const vendorName = extractVendorName(bill);
+        const invoiceDate = parseDate(
+          bill?.issued_at ?? bill?.issue_date ?? bill?.invoice_date ?? bill?.accounting_date ?? bill?.posting_date ?? bill?.created_at
+        );
+        const dueDate = parseDate(bill?.due_at ?? bill?.due_date ?? bill?.payment_due_date);
+        const amount = extractAmount(bill);
+
+        if (!vendorName || !invoiceDate || !dueDate || amount == null || isNaN(amount)) {
+          skipped += 1;
+          const missing: string[] = [];
+          if (!vendorName) missing.push("vendor");
+          if (!invoiceDate) missing.push("invoiceDate");
+          if (!dueDate) missing.push("dueDate");
+          if (amount == null || isNaN(amount)) missing.push("amount");
+          const key = `missing:${missing.join(",")}`;
+          skipReasons[key] = (skipReasons[key] || 0) + 1;
+          continue;
+        }
+
+        const id = String(bill?.id ?? "");
+        const parsed: RampBill = {
+          id,
+          invoiceNumber: pickString(bill?.invoice_number, bill?.number, bill?.id) || "N/A",
+          vendorName,
+          invoiceDate,
+          dueDate,
+          amount: Math.abs(amount),
+          paymentStatus: status || "OPEN",
+        };
+        // Dedupe in case a bill appears under more than one status query.
+        billsById.set(id || `${parsed.vendorName}||${parsed.invoiceNumber}`, parsed);
+      }
+
+      url = json.page?.next ?? null;
     }
 
-    url = json.page?.next ?? null;
+    if (url) {
+      console.warn(`[ramp] hit page cap (${MAX_PAGES_PER_STATUS}) for status ${paymentStatus}; stopping pagination`);
+    }
   }
 
+  const bills = Array.from(billsById.values());
   console.log(`[ramp] done: rawCount=${rawCount} kept=${bills.length} skipped=${skipped} reasons=${JSON.stringify(skipReasons)}`);
   if (bills.length === 0 && sampleBill) {
     console.log(`[ramp] sample bill keys: ${Object.keys(sampleBill).join(", ")}`);
