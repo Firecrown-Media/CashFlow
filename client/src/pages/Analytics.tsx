@@ -638,6 +638,11 @@ export default function Analytics() {
     lineOfCreditCategoryIds.has(t.categoryId) &&
     Number(t.amount) >= 0;
 
+  const isLineOfCreditOutflow = (t: Transaction) =>
+    t.categoryId != null &&
+    lineOfCreditCategoryIds.has(t.categoryId) &&
+    Number(t.amount) < 0;
+
   const filteredTransactions = useMemo(() => {
     if (!transactions) return [];
     
@@ -933,17 +938,24 @@ export default function Analytics() {
   const locMonthlyData = useMemo(() => {
     if (!transactions || transactions.length === 0) return [];
 
-    const monthMap = new Map<string, { proceeds: number; date: Date; txns: Transaction[] }>();
+    const monthMap = new Map<string, { proceeds: number; paydowns: number; date: Date; proceedsTxns: Transaction[]; paydownTxns: Transaction[] }>();
     transactions.forEach((t) => {
-      if (!isLineOfCreditInflow(t)) return;
+      const inflow = isLineOfCreditInflow(t);
+      const outflow = isLineOfCreditOutflow(t);
+      if (!inflow && !outflow) return;
       const monthStart = startOfMonth(new Date(t.date));
       const key = format(monthStart, "yyyy-MM");
       if (!monthMap.has(key)) {
-        monthMap.set(key, { proceeds: 0, date: monthStart, txns: [] });
+        monthMap.set(key, { proceeds: 0, paydowns: 0, date: monthStart, proceedsTxns: [], paydownTxns: [] });
       }
       const entry = monthMap.get(key)!;
-      entry.proceeds += Number(t.amount);
-      entry.txns.push(t);
+      if (inflow) {
+        entry.proceeds += Number(t.amount);
+        entry.proceedsTxns.push(t);
+      } else {
+        entry.paydowns += Math.abs(Number(t.amount));
+        entry.paydownTxns.push(t);
+      }
     });
 
     if (monthMap.size === 0) return [];
@@ -952,7 +964,7 @@ export default function Analytics() {
     const firstMonth = startOfMonth(sortedEntries[0].date);
     const lastMonth = startOfMonth(sortedEntries[sortedEntries.length - 1].date);
 
-    const filled: Array<{ month: string; proceeds: number; txns: Transaction[]; date: Date }> = [];
+    const filled: Array<{ month: string; proceeds: number; paydowns: number; proceedsTxns: Transaction[]; paydownTxns: Transaction[]; date: Date }> = [];
     const cursor = new Date(firstMonth);
     while (cursor <= lastMonth) {
       const key = format(cursor, "yyyy-MM");
@@ -960,7 +972,9 @@ export default function Analytics() {
       filled.push({
         month: format(cursor, "MMM yyyy"),
         proceeds: entry ? parseFloat(entry.proceeds.toFixed(2)) : 0,
-        txns: entry ? entry.txns : [],
+        paydowns: entry ? parseFloat(entry.paydowns.toFixed(2)) : 0,
+        proceedsTxns: entry ? entry.proceedsTxns : [],
+        paydownTxns: entry ? entry.paydownTxns : [],
         date: new Date(cursor),
       });
       cursor.setMonth(cursor.getMonth() + 1);
@@ -971,6 +985,11 @@ export default function Analytics() {
 
   const locTotalProceeds = useMemo(
     () => locMonthlyData.reduce((sum, m) => sum + m.proceeds, 0),
+    [locMonthlyData],
+  );
+
+  const locTotalPaydowns = useMemo(
+    () => locMonthlyData.reduce((sum, m) => sum + m.paydowns, 0),
     [locMonthlyData],
   );
 
@@ -1858,20 +1877,21 @@ export default function Analytics() {
           <Card data-pdf-card className="p-6" data-testid="card-line-of-credit-proceeds">
             <div className="mb-6 flex items-start justify-between gap-4">
               <div>
-                <h3 className="text-lg font-semibold text-foreground mb-2">Line of Credit Proceeds</h3>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Line of Credit Activity</h3>
                 <p className="text-sm text-muted-foreground">
-                  Monthly inflows drawn from the line of credit, shown separately from the other charts.
+                  Monthly draws and paydowns on the line of credit, shown separately from the other charts.
                   {locMonthlyData.length > 0 && (
-                    <> Total drawn: <span className="font-semibold text-foreground">${locTotalProceeds.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>.</>
+                    <> Total drawn: <span className="font-semibold text-foreground">${locTotalProceeds.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    {" · "}Total paid down: <span className="font-semibold text-foreground">${locTotalPaydowns.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>.</>
                   )}
                 </p>
               </div>
-              {renderCardPdfButton("Line of Credit Proceeds", "line-of-credit-proceeds")}
+              {renderCardPdfButton("Line of Credit Activity", "line-of-credit-proceeds")}
             </div>
             {locMonthlyData.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
-                <p>No line of credit draws recorded yet.</p>
-                <p className="text-xs mt-1">Categorize the relevant inflows as "Line of Credit" to see them here.</p>
+                <p>No line of credit activity recorded yet.</p>
+                <p className="text-xs mt-1">Categorize the relevant draws and paydowns as "Line of Credit" to see them here.</p>
               </div>
             ) : (
               <ResponsiveContainer width="100%" height={300}>
@@ -1905,10 +1925,24 @@ export default function Analytics() {
                     name="LOC Proceeds ($)"
                     radius={[4, 4, 0, 0]}
                     cursor="pointer"
-                    onClick={(data: { month?: string; txns?: Transaction[] }) => {
-                      if (data && data.txns && data.txns.length > 0) {
+                    onClick={(data: { month?: string; proceedsTxns?: Transaction[] }) => {
+                      if (data && data.proceedsTxns && data.proceedsTxns.length > 0) {
                         setDrilldownTitle(`Line of Credit Proceeds - ${data.month}`);
-                        setDrilldownTransactions(data.txns);
+                        setDrilldownTransactions(data.proceedsTxns);
+                        setDrilldownOpen(true);
+                      }
+                    }}
+                  />
+                  <Bar
+                    dataKey="paydowns"
+                    fill="hsl(0, 72%, 51%)"
+                    name="LOC Paydowns ($)"
+                    radius={[4, 4, 0, 0]}
+                    cursor="pointer"
+                    onClick={(data: { month?: string; paydownTxns?: Transaction[] }) => {
+                      if (data && data.paydownTxns && data.paydownTxns.length > 0) {
+                        setDrilldownTitle(`Line of Credit Paydowns - ${data.month}`);
+                        setDrilldownTransactions(data.paydownTxns);
                         setDrilldownOpen(true);
                       }
                     }}
