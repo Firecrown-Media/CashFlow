@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef } from "react";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
-import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, isAfter, startOfMonth, endOfMonth, startOfYear } from "date-fns";
+import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, startOfMonth, endOfMonth, startOfYear } from "date-fns";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
@@ -838,11 +838,14 @@ export default function Analytics() {
     }, 0);
     const netFlow = totalInflow - totalOutflow;
 
-    // Calculate trailing 4 weeks (always from current date, ignores date filter)
-    const fourWeeksAgo = subWeeks(new Date(), 4);
+    // Calculate trailing 4 weeks (always relative to today, ignores date filter).
+    // Use calendar-day boundaries (compared as YYYY-MM-DD strings, inclusive on
+    // both ends) so a matching 4-week date range in the Period Summary lines up.
+    const trailing4WeeksStart = format(subWeeks(new Date(), 4), "yyyy-MM-dd");
+    const trailing4WeeksEnd = format(new Date(), "yyyy-MM-dd");
     const trailing4WeeksTransactions = (transactions || []).filter(t => {
-      const tDate = new Date(t.date);
-      if (!isAfter(tDate, fourWeeksAgo)) return false;
+      const tDateStr = format(new Date(t.date), "yyyy-MM-dd");
+      if (tDateStr < trailing4WeeksStart || tDateStr > trailing4WeeksEnd) return false;
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName === "internal" || categoryName === "owners loan" || categoryName === "motion museum") return false;
       if (isLineOfCreditInflow(t)) return false;
