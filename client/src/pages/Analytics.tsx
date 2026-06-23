@@ -289,6 +289,41 @@ export default function Analytics() {
     return rows.sort((a, b) => a.categoryName.localeCompare(b.categoryName));
   }, [categories, fvaForecastsForWeek, fvaActualsByCategory, fvaCategoryIsIncome, fvaExcludedCategoryIds]);
 
+  // Net cash for the week: add up all inflows and all outflows, then net the
+  // two — for both forecast and actuals.
+  const fvaNetCash = useMemo(() => {
+    // Forecasts are stored as positive magnitudes per category, so use each
+    // category's income/expense classification to decide inflow vs outflow.
+    let forecastIn = 0, forecastOut = 0;
+    for (const r of fvaRows) {
+      if (r.isIncome) forecastIn += r.forecast;
+      else forecastOut += r.forecast;
+    }
+    // Actuals are read straight from transaction signs so the net is exact —
+    // this includes uncategorized transactions and ignores classification.
+    let actualIn = 0, actualOut = 0;
+    if (transactions) {
+      const startMs = fvaWeekRange.start.getTime();
+      const endMs = fvaWeekRange.end.getTime();
+      for (const t of transactions) {
+        const dt = new Date(t.date).getTime();
+        if (dt < startMs || dt > endMs) continue;
+        if (t.categoryId != null && fvaExcludedCategoryIds.has(t.categoryId)) continue;
+        const amt = Number(t.amount);
+        if (t.type === "inflow" || amt > 0) actualIn += Math.abs(amt);
+        else actualOut += Math.abs(amt);
+      }
+    }
+    return {
+      forecastIn,
+      forecastOut,
+      actualIn,
+      actualOut,
+      netForecast: forecastIn - forecastOut,
+      netActual: actualIn - actualOut,
+    };
+  }, [fvaRows, transactions, fvaWeekRange, fvaExcludedCategoryIds]);
+
   const fvaFilteredRows = useMemo(() => {
     let rows = fvaRows;
     if (fvaCategoryFilter !== "all") {
@@ -314,17 +349,20 @@ export default function Analytics() {
     return sorted;
   }, [fvaRows, fvaCategoryFilter, fvaSearch, fvaSortField, fvaSortDir]);
 
-  const fvaChartData = useMemo(
-    () =>
-      fvaFilteredRows
-        .filter((r) => r.forecast !== 0 || r.actual !== 0)
-        .map((r) => ({
-          category: r.categoryName,
-          Forecast: Math.round(r.forecast * 100) / 100,
-          Actual: Math.round(r.actual * 100) / 100,
-        })),
-    [fvaFilteredRows],
-  );
+  const fvaChartData = useMemo(() => {
+    const round = (n: number) => Math.round(n * 100) / 100;
+    return [
+      { category: "Inflows", Forecast: round(fvaNetCash.forecastIn), Actual: round(fvaNetCash.actualIn) },
+      { category: "Outflows", Forecast: round(fvaNetCash.forecastOut), Actual: round(fvaNetCash.actualOut) },
+      { category: "Net Cash", Forecast: round(fvaNetCash.netForecast), Actual: round(fvaNetCash.netActual) },
+    ];
+  }, [fvaNetCash]);
+
+  const fvaHasChartData =
+    fvaNetCash.forecastIn !== 0 ||
+    fvaNetCash.forecastOut !== 0 ||
+    fvaNetCash.actualIn !== 0 ||
+    fvaNetCash.actualOut !== 0;
 
   const handleSaveForecast = (categoryId: number) => {
     const raw = fvaForecastDrafts[categoryId];
@@ -2405,7 +2443,7 @@ export default function Analytics() {
                 <div>
                   <h3 className="text-lg font-semibold text-foreground mb-1">Forecast vs Actual (Weekly)</h3>
                   <p className="text-sm text-muted-foreground">
-                    Week of {format(fvaWeekRange.start, "MMM d, yyyy")} – {format(fvaWeekRange.end, "MMM d, yyyy")}
+                    Net cash for the week of {format(fvaWeekRange.start, "MMM d, yyyy")} – {format(fvaWeekRange.end, "MMM d, yyyy")}
                   </p>
                 </div>
                 {renderCardPdfButton("Forecast vs Actual (Weekly)", "forecast-vs-actual")}
@@ -2456,21 +2494,18 @@ export default function Analytics() {
               </div>
             </div>
 
-            {fvaChartData.length === 0 ? (
+            {!fvaHasChartData ? (
               <p className="text-sm text-muted-foreground py-8 text-center">
                 No forecast or actual data for this week. Enter forecast amounts below to get started.
               </p>
             ) : (
               <ResponsiveContainer width="100%" height={320}>
-                <BarChart data={fvaChartData} margin={{ top: 10, right: 30, left: 10, bottom: 60 }}>
+                <BarChart data={fvaChartData} margin={{ top: 10, right: 30, left: 10, bottom: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" />
                   <XAxis
                     dataKey="category"
-                    angle={-30}
-                    textAnchor="end"
                     interval={0}
-                    height={70}
-                    tick={{ fontSize: 12 }}
+                    tick={{ fontSize: 13 }}
                   />
                   <YAxis tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
                   <Tooltip
@@ -2634,7 +2669,9 @@ export default function Analytics() {
                 </Table>
               </div>
               <p className="text-xs text-muted-foreground mt-2">
-                Variance = Actual − Forecast. For expense categories, over-forecast is red and under is green.
+                The chart sums all inflows and all outflows for the week and nets them into net cash, for both forecast and actual.
+                Actual inflows/outflows come straight from transaction amounts; forecasts use each category's income/expense type.
+                Per-row variance = Actual − Forecast. For expense categories, over-forecast is red and under is green.
                 For income categories it's flipped — coming in under forecast is red (missed revenue).
                 To add or rename categories, use the Categories page in the sidebar; every category appears here automatically.
               </p>
