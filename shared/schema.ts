@@ -232,6 +232,24 @@ export const weeklyForecasts = pgTable(
   }),
 );
 
+// Monthly per-category forecast overrides imported from Excel.
+// A month that has any rows here is driven entirely by these values (by category)
+// instead of the invoice-based AP/AR projection. Amount is signed: positive =
+// money in (inflow), negative = money out (outflow).
+export const monthlyForecasts = pgTable(
+  "monthly_forecasts",
+  {
+    id: serial("id").primaryKey(),
+    month: text("month").notNull(), // YYYY-MM
+    label: text("label").notNull(), // category / line name from Excel
+    amount: numeric("amount").notNull(), // signed: + inflow, - outflow
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (table) => ({
+    monthLabelUnique: uniqueIndex("monthly_forecasts_month_label_uniq").on(table.month, table.label),
+  }),
+);
+
 // Manual Cash Outflows (Payroll, Credit Cards, etc.)
 export const manualOutflows = pgTable("manual_outflows", {
   id: serial("id").primaryKey(),
@@ -299,6 +317,14 @@ export const insertWeeklyForecastSchema = createInsertSchema(weeklyForecasts).om
 });
 export type WeeklyForecast = typeof weeklyForecasts.$inferSelect;
 export type InsertWeeklyForecast = z.infer<typeof insertWeeklyForecastSchema>;
+
+export const insertMonthlyForecastSchema = createInsertSchema(monthlyForecasts).omit({ id: true, updatedAt: true }).extend({
+  month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
+  label: z.string().min(1),
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+});
+export type MonthlyForecast = typeof monthlyForecasts.$inferSelect;
+export type InsertMonthlyForecast = z.infer<typeof insertMonthlyForecastSchema>;
 
 // Monthly per-category P&L entries (booked amounts) used to compare against actual cash transactions
 export const pnlEntries = pgTable(

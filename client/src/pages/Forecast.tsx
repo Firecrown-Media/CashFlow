@@ -3,6 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -15,7 +16,50 @@ import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, Fil
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
-import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow } from "@shared/schema";
+import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast } from "@shared/schema";
+
+const MONTH_NAMES: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
+// Build a "YYYY-MM" string only if the month number is a valid 1-12, else null.
+function makeMonthKey(year: number, month: number): string | null {
+  if (!Number.isInteger(month) || month < 1 || month > 12) return null;
+  if (!Number.isInteger(year) || year < 1900 || year > 9999) return null;
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+// Turn an Excel column header into a "YYYY-MM" string, or null if unrecognized.
+function parseMonthHeader(raw: string): string | null {
+  const h = (raw || "").trim();
+  if (!h) return null;
+  let m = h.match(/^(\d{4})[-/.](\d{1,2})$/); // 2026-09
+  if (m) return makeMonthKey(+m[1], +m[2]);
+  m = h.match(/^(\d{1,2})[-/.](\d{4})$/); // 09/2026
+  if (m) return makeMonthKey(+m[2], +m[1]);
+  m = h.match(/^(\d{1,2})[/.-]\d{1,2}[/.-](\d{2,4})$/); // 9/1/2026
+  if (m) { let yr = +m[2]; if (yr < 100) yr += 2000; return makeMonthKey(yr, +m[1]); }
+  m = h.match(/^([A-Za-z]{3,9})\.?[-\s]*'?(\d{2,4})$/); // Sep 2026 / September-26 / Sep'26
+  if (m) {
+    const mon = MONTH_NAMES[m[1].toLowerCase()];
+    if (mon) { let yr = +m[2]; if (yr < 100) yr += 2000; return makeMonthKey(yr, mon); }
+  }
+  return null;
+}
+
+// Parse a cell value into a signed number. Supports $, commas, and (parentheses) = negative.
+function parseAmountCell(raw: string): number | null {
+  const c = (raw || "").trim();
+  if (!c) return null;
+  const negative = /^\(.*\)$/.test(c);
+  const cleaned = c.replace(/[(),$\s]/g, "");
+  if (cleaned === "" || cleaned === "-") return null;
+  const n = parseFloat(cleaned);
+  if (!Number.isFinite(n)) return null;
+  return negative ? -Math.abs(n) : n;
+}
 
 export default function Forecast() {
   const { toast } = useToast();
@@ -49,6 +93,8 @@ export default function Forecast() {
   const [outflowEndDate, setOutflowEndDate] = useState("");
   const apFileRef = useRef<HTMLInputElement>(null);
   const arFileRef = useRef<HTMLInputElement>(null);
+  const [showForecastImport, setShowForecastImport] = useState(false);
+  const [forecastPasteText, setForecastPasteText] = useState("");
 
   const { data: bankBalanceData } = useQuery<BankBalance>({
     queryKey: ["/api/bank-balance"],
@@ -69,6 +115,88 @@ export default function Forecast() {
   const { data: manualOutflowsData = [] } = useQuery<ManualOutflow[]>({
     queryKey: ["/api/manual-outflows"],
   });
+
+  const { data: monthlyForecastsData = [] } = useQuery<MonthlyForecast[]>({
+    queryKey: ["/api/monthly-forecasts"],
+  });
+
+  const saveForecastMutation = useMutation({
+    mutationFn: async (forecasts: { month: string; label: string; amount: number }[]) => {
+      const res = await apiRequest("POST", "/api/monthly-forecasts/bulk", { forecasts });
+      return res.json();
+    },
+    onSuccess: (data: MonthlyForecast[]) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
+      setShowForecastImport(false);
+      setForecastPasteText("");
+      setViewMode("monthly");
+      toast({ title: "Forecast imported", description: `${data.length} forecast values saved. Switched to monthly view.` });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to import forecast", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const clearForecastMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("DELETE", "/api/monthly-forecasts");
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
+      toast({ title: "Excel forecast cleared", description: "All months are back to invoice-based projection." });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to clear forecast", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // Group Excel forecast rows by month (YYYY-MM).
+  const excelByMonth = useMemo(() => {
+    const m = new Map<string, MonthlyForecast[]>();
+    for (const f of monthlyForecastsData) {
+      if (!m.has(f.month)) m.set(f.month, []);
+      m.get(f.month)!.push(f);
+    }
+    return m;
+  }, [monthlyForecastsData]);
+
+  // Parse the pasted Excel grid into a flat list of forecast rows (live preview).
+  const parsedForecast = useMemo(() => {
+    const text = forecastPasteText.replace(/\r/g, "");
+    const lines = text.split("\n").filter((l) => l.trim() !== "");
+    if (lines.length < 2) {
+      return { rows: [] as { month: string; label: string; amount: number }[], months: [] as string[], unmatched: [] as string[], error: lines.length === 0 ? "" : "Paste a header row of months plus at least one category row." };
+    }
+    const splitRow = (l: string) => l.split("\t").length > 1 ? l.split("\t") : l.split(/ {2,}|,(?![^"]*"\b)/);
+    const header = splitRow(lines[0]);
+    const monthCols: { idx: number; month: string }[] = [];
+    const unmatched: string[] = [];
+    for (let i = 1; i < header.length; i++) {
+      const month = parseMonthHeader(header[i]);
+      if (month) monthCols.push({ idx: i, month });
+      else if (header[i].trim()) unmatched.push(header[i].trim());
+    }
+    if (monthCols.length === 0) {
+      return { rows: [], months: [], unmatched, error: "Couldn't read any month columns from the header row (e.g. \"Sep 2026\" or \"2026-09\")." };
+    }
+    const agg = new Map<string, { month: string; label: string; amount: number }>();
+    for (let r = 1; r < lines.length; r++) {
+      const cells = splitRow(lines[r]);
+      const label = (cells[0] || "").trim();
+      if (!label) continue;
+      for (const mc of monthCols) {
+        const val = parseAmountCell(cells[mc.idx] || "");
+        if (val === null) continue;
+        const key = `${mc.month}::${label.toLowerCase()}`;
+        const existing = agg.get(key);
+        if (existing) existing.amount += val;
+        else agg.set(key, { month: mc.month, label, amount: val });
+      }
+    }
+    const rows = Array.from(agg.values());
+    return { rows, months: monthCols.map((c) => c.month), unmatched, error: rows.length === 0 ? "No numbers found in the pasted rows." : "" };
+  }, [forecastPasteText]);
 
   const updateBalanceMutation = useMutation({
     mutationFn: async (amount: string) => {
@@ -394,21 +522,28 @@ export default function Forecast() {
 
   const forecastData = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
-    if (forecastEvents.length === 0) return [];
+    const isMonthly = viewMode === "monthly";
+    // Excel forecast only applies in the monthly view (the data is monthly).
+    const excelMonths = isMonthly ? new Set(excelByMonth.keys()) : new Set<string>();
+    if (forecastEvents.length === 0 && excelMonths.size === 0) return [];
 
     const periodMap = new Map<string, {
       periodStart: Date; arIn: number; apOut: number; manualOut: number;
       apByCategory: Record<string, number>; manualByCategory: Record<string, number>;
       apIdsByCategory: Record<string, number[]>; arIds: number[];
+      isExcel: boolean;
+      excelInByCategory: Record<string, number>; excelOutByCategory: Record<string, number>;
     }>();
 
     forecastEvents.forEach(event => {
       let periodKey: string;
       let periodStart: Date;
 
-      if (viewMode === "monthly") {
+      if (isMonthly) {
         periodStart = startOfMonth(event.date);
         periodKey = format(periodStart, "yyyy-MM");
+        // A month with an Excel forecast is driven entirely by it; skip invoices.
+        if (excelMonths.has(periodKey)) return;
       } else {
         const d = new Date(event.date);
         const day = d.getDay();
@@ -419,7 +554,7 @@ export default function Forecast() {
       }
 
       if (!periodMap.has(periodKey)) {
-        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, apByCategory: {}, manualByCategory: {}, apIdsByCategory: {}, arIds: [] });
+        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, apByCategory: {}, manualByCategory: {}, apIdsByCategory: {}, arIds: [], isExcel: false, excelInByCategory: {}, excelOutByCategory: {} });
       }
       const period = periodMap.get(periodKey)!;
       period.arIn += event.arIn;
@@ -440,39 +575,71 @@ export default function Forecast() {
       }
     });
 
+    // Add Excel-driven months (monthly view only). These override invoice data.
+    if (isMonthly) {
+      for (const [month, rows] of Array.from(excelByMonth.entries())) {
+        const periodStart = startOfMonth(new Date(`${month}-01T00:00:00`));
+        const excelInByCategory: Record<string, number> = {};
+        const excelOutByCategory: Record<string, number> = {};
+        for (const row of rows) {
+          const amt = Number(row.amount);
+          if (amt >= 0) excelInByCategory[row.label] = (excelInByCategory[row.label] || 0) + amt;
+          else excelOutByCategory[row.label] = (excelOutByCategory[row.label] || 0) + Math.abs(amt);
+        }
+        periodMap.set(month, { periodStart, arIn: 0, apOut: 0, manualOut: 0, apByCategory: {}, manualByCategory: {}, apIdsByCategory: {}, arIds: [], isExcel: true, excelInByCategory, excelOutByCategory });
+      }
+    }
+
     const sortedPeriods = Array.from(periodMap.entries()).sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
 
     let runningBalance = currentBalance;
     return sortedPeriods.map(([, period]) => {
-      const totalOut = period.apOut + period.manualOut;
-      const net = period.arIn - totalOut;
+      const round = (v: number) => parseFloat(v.toFixed(2));
+      const excelIn = Object.values(period.excelInByCategory).reduce((s, v) => s + v, 0);
+      const excelOut = Object.values(period.excelOutByCategory).reduce((s, v) => s + v, 0);
+      const totalIn = period.isExcel ? excelIn : period.arIn;
+      const totalOut = period.isExcel ? excelOut : period.apOut + period.manualOut;
+      const net = totalIn - totalOut;
       const beginningBalance = runningBalance;
       runningBalance += net;
       const apByCategory: Record<string, number> = {};
       for (const [cat, amt] of Object.entries(period.apByCategory)) {
-        apByCategory[cat] = parseFloat(amt.toFixed(2));
+        apByCategory[cat] = round(amt);
       }
       const manualByCategory: Record<string, number> = {};
       for (const [cat, amt] of Object.entries(period.manualByCategory)) {
-        manualByCategory[cat] = parseFloat(amt.toFixed(2));
+        manualByCategory[cat] = round(amt);
+      }
+      const excelInByCategory: Record<string, number> = {};
+      for (const [cat, amt] of Object.entries(period.excelInByCategory)) {
+        excelInByCategory[cat] = round(amt);
+      }
+      const excelOutByCategory: Record<string, number> = {};
+      for (const [cat, amt] of Object.entries(period.excelOutByCategory)) {
+        excelOutByCategory[cat] = round(amt);
       }
       return {
-        periodLabel: viewMode === "monthly"
+        periodLabel: isMonthly
           ? format(period.periodStart, "MMM yyyy")
           : format(period.periodStart, "MMM dd"),
-        beginningBalance: parseFloat(beginningBalance.toFixed(2)),
-        arIn: parseFloat(period.arIn.toFixed(2)),
-        apOut: parseFloat(period.apOut.toFixed(2)),
-        manualOut: parseFloat(period.manualOut.toFixed(2)),
+        beginningBalance: round(beginningBalance),
+        arIn: round(period.arIn),
+        apOut: round(period.apOut),
+        manualOut: round(period.manualOut),
         apByCategory,
         manualByCategory,
         apIdsByCategory: period.apIdsByCategory,
         arIds: period.arIds,
-        net: parseFloat(net.toFixed(2)),
-        endingBalance: parseFloat(runningBalance.toFixed(2)),
+        isExcel: period.isExcel,
+        excelIn: round(excelIn),
+        excelOut: round(excelOut),
+        excelInByCategory,
+        excelOutByCategory,
+        net: round(net),
+        endingBalance: round(runningBalance),
       };
     });
-  }, [bankBalanceData, forecastEvents, viewMode]);
+  }, [bankBalanceData, forecastEvents, viewMode, excelByMonth]);
 
   const summaryMetrics = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
@@ -612,6 +779,49 @@ export default function Forecast() {
           </Card>
         </div>
 
+        {/* Long-term forecast from Excel */}
+        <Card className="p-6">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="flex items-start gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-muted-foreground mt-0.5" />
+              <div>
+                <h3 className="text-lg font-semibold">Long-term Forecast (from Excel)</h3>
+                <p className="text-sm text-muted-foreground max-w-2xl mt-1">
+                  Paste your monthly forecast for the months further out. Any month you add here is shown in
+                  the <span className="font-medium">monthly</span> view using your numbers instead of invoices. Months you leave out stay invoice-based.
+                </p>
+                {monthlyForecastsData.length > 0 && (
+                  <p className="text-sm mt-2 text-primary" data-testid="text-forecast-status">
+                    {monthlyForecastsData.length} forecast values across {excelByMonth.size} month{excelByMonth.size === 1 ? "" : "s"} imported.
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {monthlyForecastsData.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => clearForecastMutation.mutate()}
+                  disabled={clearForecastMutation.isPending}
+                  data-testid="button-clear-forecast"
+                >
+                  <Trash2 className="w-4 h-4 mr-1" />
+                  Clear
+                </Button>
+              )}
+              <Button
+                size="sm"
+                onClick={() => setShowForecastImport(true)}
+                data-testid="button-open-forecast-import"
+              >
+                <Upload className="w-4 h-4 mr-1" />
+                {monthlyForecastsData.length > 0 ? "Re-import" : "Import from Excel"}
+              </Button>
+            </div>
+          </div>
+        </Card>
+
         {/* Cash Forecast Chart */}
         {forecastData.length > 0 && (
           <Card className="p-6">
@@ -702,6 +912,13 @@ export default function Forecast() {
                 const allManualCats = Array.from(
                   new Set(forecastData.flatMap(p => Object.keys(p.manualByCategory)))
                 ).sort();
+                const allExcelInCats = Array.from(
+                  new Set(forecastData.flatMap(p => Object.keys(p.excelInByCategory)))
+                ).sort();
+                const allExcelOutCats = Array.from(
+                  new Set(forecastData.flatMap(p => Object.keys(p.excelOutByCategory)))
+                ).sort();
+                const hasExcel = forecastData.some(p => p.isExcel);
                 return (
               <div className="border rounded-lg overflow-hidden">
               <Table>
@@ -709,7 +926,10 @@ export default function Forecast() {
                   <TableRow>
                     <TableHead className="sticky left-0 bg-background z-10 min-w-[200px]">Category</TableHead>
                     {forecastData.map((p, i) => (
-                      <TableHead key={i} className="text-right min-w-[120px]">{p.periodLabel}</TableHead>
+                      <TableHead key={i} className="text-right min-w-[120px]">
+                        <div>{p.periodLabel}</div>
+                        {p.isExcel && <div className="text-[10px] font-normal text-primary" data-testid={`label-excel-${i}`}>Excel forecast</div>}
+                      </TableHead>
                     ))}
                   </TableRow>
                 </TableHeader>
@@ -789,6 +1009,52 @@ export default function Forecast() {
                           {forecastData.map((p, i) => (
                             <TableCell key={i} className="text-right font-mono text-destructive text-sm">
                               {p.manualByCategory[cat] ? fmt(p.manualByCategory[cat]) : "-"}
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))}
+                    </>
+                  )}
+
+                  {allExcelInCats.length > 0 && (
+                    <>
+                      <TableRow className="border-t-2 bg-muted/20" data-testid="row-excel-in-total">
+                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-foreground font-medium">+ Forecast Inflows</TableCell>
+                        {forecastData.map((p, i) => (
+                          <TableCell key={i} className="text-right font-mono text-foreground font-medium">
+                            {p.isExcel && p.excelIn > 0 ? fmt(p.excelIn) : "-"}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                      {!breakdownCollapsed && allExcelInCats.map(cat => (
+                        <TableRow key={`excel-in-${cat}`} data-testid={`row-excel-in-cat-${cat}`}>
+                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
+                          {forecastData.map((p, i) => (
+                            <TableCell key={i} className="text-right font-mono text-foreground text-sm">
+                              {p.excelInByCategory[cat] ? fmt(p.excelInByCategory[cat]) : "-"}
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))}
+                    </>
+                  )}
+
+                  {allExcelOutCats.length > 0 && (
+                    <>
+                      <TableRow className="border-t-2 bg-muted/20" data-testid="row-excel-out-total">
+                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">- Forecast Outflows</TableCell>
+                        {forecastData.map((p, i) => (
+                          <TableCell key={i} className="text-right font-mono text-destructive font-medium">
+                            {p.isExcel && p.excelOut > 0 ? fmt(p.excelOut) : "-"}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                      {!breakdownCollapsed && allExcelOutCats.map(cat => (
+                        <TableRow key={`excel-out-${cat}`} data-testid={`row-excel-out-cat-${cat}`}>
+                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
+                          {forecastData.map((p, i) => (
+                            <TableCell key={i} className="text-right font-mono text-destructive text-sm">
+                              {p.excelOutByCategory[cat] ? fmt(p.excelOutByCategory[cat]) : "-"}
                             </TableCell>
                           ))}
                         </TableRow>
@@ -1494,6 +1760,85 @@ export default function Forecast() {
                 data-testid="button-submit-outflow"
               >
                 {addOutflowMutation.isPending ? "Adding..." : "Add Outflow"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Import Excel Forecast Dialog */}
+        <Dialog open={showForecastImport} onOpenChange={setShowForecastImport}>
+          <DialogContent className="max-w-3xl max-h-[85vh] overflow-hidden flex flex-col" data-testid="dialog-forecast-import">
+            <DialogHeader>
+              <DialogTitle>Import Forecast from Excel</DialogTitle>
+            </DialogHeader>
+            <ScrollArea className="flex-1">
+              <div className="space-y-4 pr-3">
+                <div className="text-sm text-muted-foreground space-y-1">
+                  <p>Copy a block of cells from Excel (including the header row) and paste it below.</p>
+                  <ul className="list-disc pl-5 space-y-1">
+                    <li>Top row = month headers (e.g. <span className="font-mono">Sep 2026</span>, <span className="font-mono">2026-09</span>, or <span className="font-mono">9/2026</span>).</li>
+                    <li>First column = category names (Payroll, Rent, Sales, etc.).</li>
+                    <li>Enter money going <span className="font-medium">out</span> as negative numbers (e.g. <span className="font-mono">-5000</span> or <span className="font-mono">(5000)</span>).</li>
+                  </ul>
+                  <p>Saving replaces any forecast you imported before.</p>
+                </div>
+                <Textarea
+                  value={forecastPasteText}
+                  onChange={(e) => setForecastPasteText(e.target.value)}
+                  placeholder={"Category\tSep 2026\tOct 2026\tNov 2026\nSales\t120000\t130000\t125000\nPayroll\t-60000\t-60000\t-60000\nRent\t-8000\t-8000\t-8000"}
+                  className="font-mono text-xs min-h-[160px]"
+                  data-testid="input-forecast-paste"
+                />
+                {forecastPasteText.trim() !== "" && (
+                  <div className="space-y-2">
+                    {parsedForecast.error ? (
+                      <p className="text-sm text-destructive" data-testid="text-forecast-parse-error">{parsedForecast.error}</p>
+                    ) : (
+                      <p className="text-sm text-foreground" data-testid="text-forecast-parse-summary">
+                        Found {parsedForecast.rows.length} values across {parsedForecast.months.length} month{parsedForecast.months.length === 1 ? "" : "s"}: {parsedForecast.months.join(", ")}
+                      </p>
+                    )}
+                    {parsedForecast.unmatched.length > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Skipped unrecognized column header{parsedForecast.unmatched.length === 1 ? "" : "s"}: {parsedForecast.unmatched.join(", ")}
+                      </p>
+                    )}
+                    {parsedForecast.rows.length > 0 && (
+                      <div className="border rounded-lg overflow-hidden max-h-60 overflow-y-auto">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Month</TableHead>
+                              <TableHead>Category</TableHead>
+                              <TableHead className="text-right">Amount</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {parsedForecast.rows.map((r, i) => (
+                              <TableRow key={i} data-testid={`row-forecast-preview-${i}`}>
+                                <TableCell className="font-mono text-xs">{r.month}</TableCell>
+                                <TableCell className="text-sm">{r.label}</TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${r.amount >= 0 ? "text-foreground" : "text-destructive"}`}>
+                                  ${r.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </ScrollArea>
+            <div className="flex justify-end gap-2 pt-2 border-t mt-2">
+              <Button variant="ghost" onClick={() => setShowForecastImport(false)} data-testid="button-forecast-cancel">Cancel</Button>
+              <Button
+                onClick={() => saveForecastMutation.mutate(parsedForecast.rows)}
+                disabled={parsedForecast.rows.length === 0 || !!parsedForecast.error || saveForecastMutation.isPending}
+                data-testid="button-forecast-save"
+              >
+                {saveForecastMutation.isPending ? "Saving..." : `Save ${parsedForecast.rows.length} values`}
               </Button>
             </div>
           </DialogContent>

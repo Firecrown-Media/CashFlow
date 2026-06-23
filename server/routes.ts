@@ -1220,6 +1220,53 @@ export async function registerRoutes(
     res.json({ message: "Manual outflow deleted" });
   });
 
+  // Monthly Forecasts (Excel-imported long-term forecast)
+  app.get("/api/monthly-forecasts", async (_req, res) => {
+    const items = await storage.getMonthlyForecasts();
+    res.json(items);
+  });
+
+  app.post("/api/monthly-forecasts/bulk", async (req, res) => {
+    try {
+      const { forecasts } = req.body;
+      if (!Array.isArray(forecasts)) {
+        return res.status(400).json({ message: "forecasts must be an array" });
+      }
+      const rows: { month: string; label: string; amount: string }[] = [];
+      const seen = new Set<string>();
+      for (const f of forecasts) {
+        const month = String(f?.month || "").trim();
+        const label = String(f?.label || "").trim();
+        const amountNum = parseFloat(String(f?.amount).replace(/[,$]/g, ""));
+        const monthMatch = month.match(/^(\d{4})-(\d{2})$/);
+        if (!monthMatch || +monthMatch[2] < 1 || +monthMatch[2] > 12) {
+          return res.status(400).json({ message: `Invalid month "${month}". Expected YYYY-MM with month 01-12.` });
+        }
+        if (!label) {
+          return res.status(400).json({ message: "Each forecast row needs a category name." });
+        }
+        if (!Number.isFinite(amountNum)) {
+          return res.status(400).json({ message: `Invalid amount for ${label} (${month}).` });
+        }
+        const key = `${month}::${label.toLowerCase()}`;
+        if (seen.has(key)) {
+          return res.status(400).json({ message: `Duplicate category "${label}" for ${month}.` });
+        }
+        seen.add(key);
+        rows.push({ month, label, amount: String(amountNum) });
+      }
+      const saved = await storage.replaceMonthlyForecasts(rows);
+      res.json(saved);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to save monthly forecasts" });
+    }
+  });
+
+  app.delete("/api/monthly-forecasts", async (_req, res) => {
+    await storage.deleteAllMonthlyForecasts();
+    res.json({ message: "Monthly forecasts cleared" });
+  });
+
   // Seed Data
   await seedDatabase();
 

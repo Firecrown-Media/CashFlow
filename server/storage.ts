@@ -14,6 +14,7 @@ import {
   arCustomerHistory,
   manualOutflows,
   weeklyForecasts,
+  monthlyForecasts,
   pnlEntries,
   type Transaction,
   type InsertTransaction,
@@ -45,6 +46,8 @@ import {
   type ManualOutflow,
   type InsertManualOutflow,
   type WeeklyForecast,
+  type MonthlyForecast,
+  type InsertMonthlyForecast,
   type PnlEntry,
 } from "@shared/schema";
 import { eq, isNull, inArray, sql } from "drizzle-orm";
@@ -152,6 +155,11 @@ export interface IStorage {
   getManualOutflows(): Promise<ManualOutflow[]>;
   createManualOutflow(outflow: InsertManualOutflow): Promise<ManualOutflow>;
   deleteManualOutflow(id: number): Promise<void>;
+
+  // Monthly Forecasts (Excel-imported long-term forecast)
+  getMonthlyForecasts(): Promise<MonthlyForecast[]>;
+  replaceMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
+  deleteAllMonthlyForecasts(): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -675,6 +683,22 @@ export class DatabaseStorage implements IStorage {
 
   async deleteManualOutflow(id: number): Promise<void> {
     await db.delete(manualOutflows).where(eq(manualOutflows.id, id));
+  }
+
+  async getMonthlyForecasts(): Promise<MonthlyForecast[]> {
+    return await db.select().from(monthlyForecasts).orderBy(monthlyForecasts.month);
+  }
+
+  async replaceMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]> {
+    return await db.transaction(async (tx) => {
+      await tx.delete(monthlyForecasts);
+      if (forecasts.length === 0) return [];
+      return await tx.insert(monthlyForecasts).values(forecasts).returning();
+    });
+  }
+
+  async deleteAllMonthlyForecasts(): Promise<void> {
+    await db.delete(monthlyForecasts);
   }
 }
 
