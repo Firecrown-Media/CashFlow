@@ -31,6 +31,9 @@ import {
   type User,
   type ApAging,
   type InsertApAging,
+  apInstallments,
+  type ApInstallment,
+  type InsertApInstallment,
   type ArAging,
   type InsertArAging,
   type BankBalance,
@@ -135,6 +138,9 @@ export interface IStorage {
   updateApAgingCategoryBatch(ids: number[], category: string | null): Promise<ApAging[]>;
   setApAgingCategoryByVendor(vendorName: string, category: string | null): Promise<number>;
   clearApAging(): Promise<void>;
+  getApInstallments(): Promise<ApInstallment[]>;
+  replaceApInstallments(vendorName: string, invoiceNumber: string, items: InsertApInstallment[]): Promise<ApInstallment[]>;
+  deleteApInstallmentsForInvoice(vendorName: string, invoiceNumber: string): Promise<void>;
 
   // Vendor Categories (sticky vendor -> category memory)
   getVendorCategories(): Promise<VendorCategory[]>;
@@ -600,6 +606,33 @@ export class DatabaseStorage implements IStorage {
 
   async clearApAging(): Promise<void> {
     await db.delete(apAging);
+  }
+
+  // AP Installments (payment plans). Matched case/whitespace-insensitively on
+  // vendor name (+ trimmed invoice number) so they survive CSV re-imports.
+  async getApInstallments(): Promise<ApInstallment[]> {
+    return await db.select().from(apInstallments).orderBy(apInstallments.payDate);
+  }
+
+  async replaceApInstallments(vendorName: string, invoiceNumber: string, items: InsertApInstallment[]): Promise<ApInstallment[]> {
+    const vendorKey = normalizeVendorName(vendorName);
+    const invoiceKey = invoiceNumber.trim();
+    return await db.transaction(async (tx) => {
+      await tx
+        .delete(apInstallments)
+        .where(sql`lower(regexp_replace(trim(${apInstallments.vendorName}), '\\s+', ' ', 'g')) = ${vendorKey} and trim(${apInstallments.invoiceNumber}) = ${invoiceKey}`);
+      if (items.length === 0) return [];
+      const created = await tx.insert(apInstallments).values(items).returning();
+      return created;
+    });
+  }
+
+  async deleteApInstallmentsForInvoice(vendorName: string, invoiceNumber: string): Promise<void> {
+    const vendorKey = normalizeVendorName(vendorName);
+    const invoiceKey = invoiceNumber.trim();
+    await db
+      .delete(apInstallments)
+      .where(sql`lower(regexp_replace(trim(${apInstallments.vendorName}), '\\s+', ' ', 'g')) = ${vendorKey} and trim(${apInstallments.invoiceNumber}) = ${invoiceKey}`);
   }
 
   // Vendor Categories

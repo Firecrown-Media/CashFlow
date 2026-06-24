@@ -13,7 +13,7 @@ import { Pool } from "pg";
 import { Resend } from "resend";
 import { fetchRampBills } from "./ramp";
 import { setupGoogleAuth, requireAuth, requireAdmin } from "./auth";
-import { insertAllowedUserSchema } from "@shared/schema";
+import { insertAllowedUserSchema, insertApInstallmentSchema } from "@shared/schema";
 
 // Extend express-session types
 declare module "express-session" {
@@ -868,6 +868,76 @@ export async function registerRoutes(
   app.delete("/api/ap-aging", async (req, res) => {
     await storage.clearApAging();
     res.json({ message: "AP aging data cleared" });
+  });
+
+  // AP Installments (payment plans)
+  app.get("/api/ap-installments", async (_req, res) => {
+    try {
+      const installments = await storage.getApInstallments();
+      res.json(installments);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch installments" });
+    }
+  });
+
+  // Replace the full set of installments for a single invoice. An empty
+  // installments array clears the plan (reverts to single-bill behavior).
+  app.put("/api/ap-installments", async (req, res) => {
+    try {
+      const { vendorName, invoiceNumber, installments } = req.body;
+      if (!vendorName || typeof vendorName !== "string") {
+        return res.status(400).json({ message: "vendorName is required" });
+      }
+      if (!invoiceNumber || typeof invoiceNumber !== "string") {
+        return res.status(400).json({ message: "invoiceNumber is required" });
+      }
+      if (!Array.isArray(installments)) {
+        return res.status(400).json({ message: "installments array is required" });
+      }
+
+      const items = installments.map((item: any) =>
+        insertApInstallmentSchema.parse({
+          vendorName,
+          invoiceNumber,
+          payDate: item.payDate,
+          amount: item.amount,
+        })
+      );
+
+      // Reject plans that exceed the bill total (you can't schedule more than
+      // you owe). Under-total plans are allowed — the forecast represents the
+      // unscheduled remainder at the bill's normal pay date.
+      const allBills = await storage.getApAging();
+      const normVendor = vendorName.trim().toLowerCase().replace(/\s+/g, " ");
+      const bill = allBills.find(
+        b => b.vendorName.trim().toLowerCase().replace(/\s+/g, " ") === normVendor && b.invoiceNumber.trim() === invoiceNumber.trim()
+      );
+      if (bill) {
+        const planSum = items.reduce((sum, i) => sum + Number(i.amount), 0);
+        if (planSum > Number(bill.amount) + 0.01) {
+          return res.status(400).json({ message: "Installments total exceeds the bill amount" });
+        }
+      }
+
+      const saved = await storage.replaceApInstallments(vendorName, invoiceNumber, items);
+      res.json(saved);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to save installments" });
+    }
+  });
+
+  app.delete("/api/ap-installments", async (req, res) => {
+    try {
+      const vendorName = String(req.query.vendorName || "");
+      const invoiceNumber = String(req.query.invoiceNumber || "");
+      if (!vendorName || !invoiceNumber) {
+        return res.status(400).json({ message: "vendorName and invoiceNumber are required" });
+      }
+      await storage.deleteApInstallmentsForInvoice(vendorName, invoiceNumber);
+      res.json({ message: "Payment plan cleared" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to clear installments" });
+    }
   });
 
   // Monthly cash balance routes

@@ -171,6 +171,18 @@ export const apAging = pgTable("ap_aging", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// AP Installments table (payment plans): split one AP invoice into multiple
+// scheduled payments. Keyed by vendor + invoice number so they survive CSV
+// re-imports, independent of ap_aging row ids.
+export const apInstallments = pgTable("ap_installments", {
+  id: serial("id").primaryKey(),
+  vendorName: text("vendor_name").notNull(),
+  invoiceNumber: text("invoice_number").notNull(),
+  payDate: timestamp("pay_date").notNull(),
+  amount: numeric("amount").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // AR Aging table
 export const arAging = pgTable("ar_aging", {
   id: serial("id").primaryKey(),
@@ -269,6 +281,11 @@ export const insertApAgingSchema = createInsertSchema(apAging).omit({ id: true, 
   overridePayDate: z.string().or(z.date()).transform(val => new Date(val)).nullable().optional(),
 });
 
+export const insertApInstallmentSchema = createInsertSchema(apInstallments).omit({ id: true, createdAt: true }).extend({
+  amount: z.string().or(z.number()).transform(val => val.toString()).refine(val => Number(val) > 0, "Installment amount must be greater than 0"),
+  payDate: z.string().or(z.date()).transform(val => new Date(val)).refine(d => !isNaN(d.getTime()), "Invalid installment date"),
+});
+
 export const insertArAgingSchema = createInsertSchema(arAging).omit({ id: true, createdAt: true }).extend({
   amount: z.string().or(z.number()).transform(val => val.toString()),
   invoiceDate: z.string().or(z.date()).transform(val => new Date(val)),
@@ -298,6 +315,8 @@ export const insertManualOutflowSchema = createInsertSchema(manualOutflows).omit
 // AP/AR Types
 export type ApAging = typeof apAging.$inferSelect;
 export type InsertApAging = z.infer<typeof insertApAgingSchema>;
+export type ApInstallment = typeof apInstallments.$inferSelect;
+export type InsertApInstallment = z.infer<typeof insertApInstallmentSchema>;
 export type ArAging = typeof arAging.$inferSelect;
 export type InsertArAging = z.infer<typeof insertArAgingSchema>;
 export type BankBalance = typeof bankBalance.$inferSelect;

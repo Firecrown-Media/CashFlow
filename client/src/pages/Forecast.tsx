@@ -12,11 +12,11 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
-import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast } from "@shared/schema";
+import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -49,6 +49,12 @@ function parseMonthHeader(raw: string): string | null {
   return null;
 }
 
+// Normalize a vendor name for matching (lowercase, trim, collapse whitespace).
+// Mirrors the backend normalizeVendorName so payment-plan lookups line up.
+function normalizeVendorKey(name: string): string {
+  return (name || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 // Parse a cell value into a signed number. Supports $, commas, and (parentheses) = negative.
 function parseAmountCell(raw: string): number | null {
   const c = (raw || "").trim();
@@ -69,6 +75,11 @@ export default function Forecast() {
   const [overrideDateInput, setOverrideDateInput] = useState("");
   const [editingCategoryApId, setEditingCategoryApId] = useState<number | null>(null);
   const [categoryInput, setCategoryInput] = useState("");
+  const [planAp, setPlanAp] = useState<ApAging | null>(null);
+  const [planRows, setPlanRows] = useState<Array<{ payDate: string; amount: string }>>([]);
+  const [splitCount, setSplitCount] = useState("4");
+  const [splitFrequency, setSplitFrequency] = useState<"weekly" | "biweekly" | "monthly">("weekly");
+  const [splitStartDate, setSplitStartDate] = useState("");
   const [viewMode, setViewMode] = useState<"weekly" | "monthly">("weekly");
   const [apFilterVendor, setApFilterVendor] = useState("");
   const [apFilterCategory, setApFilterCategory] = useState("");
@@ -119,6 +130,23 @@ export default function Forecast() {
   const { data: monthlyForecastsData = [] } = useQuery<MonthlyForecast[]>({
     queryKey: ["/api/monthly-forecasts"],
   });
+
+  const { data: apInstallmentsData = [] } = useQuery<ApInstallment[]>({
+    queryKey: ["/api/ap-installments"],
+  });
+
+  // Group installments by invoice (normalized vendor + invoice number) so the
+  // forecast and AP table can look up a bill's payment plan quickly.
+  const installmentsByInvoice = useMemo(() => {
+    const map = new Map<string, ApInstallment[]>();
+    apInstallmentsData.forEach(inst => {
+      const key = `${normalizeVendorKey(inst.vendorName)}||${inst.invoiceNumber.trim()}`;
+      const arr = map.get(key) || [];
+      arr.push(inst);
+      map.set(key, arr);
+    });
+    return map;
+  }, [apInstallmentsData]);
 
   const saveForecastMutation = useMutation({
     mutationFn: async (forecasts: { month: string; label: string; amount: number }[]) => {
@@ -308,6 +336,115 @@ export default function Forecast() {
     },
   });
 
+  const savePlanMutation = useMutation({
+    mutationFn: async ({ vendorName, invoiceNumber, installments }: { vendorName: string; invoiceNumber: string; installments: Array<{ payDate: string; amount: number }> }) => {
+      const res = await apiRequest("PUT", "/api/ap-installments", { vendorName, invoiceNumber, installments });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-installments"] });
+      setPlanAp(null);
+      toast({ title: "Payment plan saved" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to save payment plan", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const clearPlanMutation = useMutation({
+    mutationFn: async ({ vendorName, invoiceNumber }: { vendorName: string; invoiceNumber: string }) => {
+      const params = new URLSearchParams({ vendorName, invoiceNumber });
+      await apiRequest("DELETE", `/api/ap-installments?${params.toString()}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-installments"] });
+      setPlanAp(null);
+      toast({ title: "Payment plan removed" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to remove payment plan", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const openPlanDialog = (ap: ApAging) => {
+    const key = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
+    const existing = installmentsByInvoice.get(key);
+    if (existing && existing.length > 0) {
+      setPlanRows(
+        existing.map(inst => ({
+          payDate: format(new Date(inst.payDate), "yyyy-MM-dd"),
+          amount: Number(inst.amount).toString(),
+        }))
+      );
+    } else {
+      // Seed with a single row defaulting to the bill's scheduled date + amount.
+      setPlanRows([
+        {
+          payDate: format(new Date(ap.overridePayDate || ap.dueDate), "yyyy-MM-dd"),
+          amount: Number(ap.amount).toString(),
+        },
+      ]);
+    }
+    setSplitCount("4");
+    setSplitFrequency("weekly");
+    setSplitStartDate(format(new Date(ap.overridePayDate || ap.dueDate), "yyyy-MM-dd"));
+    setPlanAp(ap);
+  };
+
+  const applyEvenSplit = () => {
+    if (!planAp) return;
+    const n = parseInt(splitCount);
+    if (!Number.isFinite(n) || n < 1) {
+      toast({ title: "Enter a valid number of payments", variant: "destructive" });
+      return;
+    }
+    const start = splitStartDate ? new Date(splitStartDate) : new Date();
+    const total = Number(planAp.amount);
+    // Split evenly, rounding each to cents and pushing the remainder into the
+    // last installment so the plan always sums to the exact bill total.
+    const per = Math.floor((total / n) * 100) / 100;
+    const rows: Array<{ payDate: string; amount: string }> = [];
+    let allocated = 0;
+    for (let i = 0; i < n; i++) {
+      const d = new Date(start);
+      if (splitFrequency === "weekly") d.setDate(d.getDate() + i * 7);
+      else if (splitFrequency === "biweekly") d.setDate(d.getDate() + i * 14);
+      else if (splitFrequency === "monthly") d.setMonth(d.getMonth() + i);
+      const amount = i === n - 1 ? Math.round((total - allocated) * 100) / 100 : per;
+      allocated += per;
+      rows.push({ payDate: format(d, "yyyy-MM-dd"), amount: amount.toString() });
+    }
+    setPlanRows(rows);
+  };
+
+  const planTotal = planRows.reduce((sum, r) => sum + (parseFloat(r.amount) || 0), 0);
+  const planBillTotal = planAp ? Number(planAp.amount) : 0;
+  const planRemaining = Math.round((planBillTotal - planTotal) * 100) / 100;
+
+  const savePlan = () => {
+    if (!planAp) return;
+    const installments = planRows
+      .filter(r => r.payDate && parseFloat(r.amount))
+      .map(r => ({ payDate: r.payDate, amount: parseFloat(r.amount) }));
+    if (installments.length === 0) {
+      toast({ title: "Add at least one installment with a date and amount", variant: "destructive" });
+      return;
+    }
+    if (installments.some(i => i.amount <= 0)) {
+      toast({ title: "Installment amounts must be greater than 0", variant: "destructive" });
+      return;
+    }
+    if (planRemaining < -0.005) {
+      toast({ title: "Installments total more than the bill amount", variant: "destructive" });
+      return;
+    }
+    savePlanMutation.mutate({
+      vendorName: planAp.vendorName,
+      invoiceNumber: planAp.invoiceNumber,
+      installments,
+    });
+  };
+
   const categoryMutation = useMutation({
     mutationFn: async ({ id, category }: { id: number; category: string | null }) => {
       const res = await apiRequest("PATCH", `/api/ap-aging/${id}/category`, { category });
@@ -485,6 +622,29 @@ export default function Forecast() {
     });
 
     apAgingData.forEach(ap => {
+      const planKey = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
+      const plan = installmentsByInvoice.get(planKey);
+      if (plan && plan.length > 0) {
+        // Bill has a payment plan: emit one outflow per installment, keeping
+        // the bill's category and id (for drilldown).
+        let planned = 0;
+        plan.forEach(inst => {
+          const payDate = new Date(inst.payDate);
+          if (payDate < today) payDate.setTime(today.getTime());
+          const amt = Number(inst.amount);
+          planned += amt;
+          events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
+        });
+        // Any unscheduled remainder still falls due at the bill's normal pay
+        // date so the full balance is never dropped from the forecast.
+        const remainder = Math.round((Number(ap.amount) - planned) * 100) / 100;
+        if (remainder > 0.005) {
+          const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
+          if (payDate < today) payDate.setTime(today.getTime());
+          events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
+        }
+        return;
+      }
       const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
       events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
@@ -518,7 +678,7 @@ export default function Forecast() {
     });
 
     return events;
-  }, [apAgingData, arWithProjectedDates, manualOutflowsData]);
+  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice]);
 
   const forecastData = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
@@ -1564,30 +1724,53 @@ export default function Forecast() {
                               <X className="w-3 h-3" />
                             </Button>
                           </div>
-                        ) : (
+                        ) : (() => {
+                          const apPlan = installmentsByInvoice.get(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
+                          const hasPlan = !!apPlan && apPlan.length > 0;
+                          return (
                           <div className="flex items-center gap-2">
-                            <span className={`font-mono ${ap.overridePayDate ? "text-primary font-semibold" : "text-muted-foreground"}`}>
-                              {format(new Date(ap.overridePayDate || ap.dueDate), "MM/dd/yyyy")}
-                            </span>
-                            {ap.overridePayDate && (
-                              <span className="text-xs text-primary">(manual)</span>
+                            {hasPlan ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary" data-testid={`badge-plan-${ap.id}`}>
+                                <CalendarClock className="w-3 h-3" />
+                                {apPlan!.length}-payment plan
+                              </span>
+                            ) : (
+                              <>
+                                <span className={`font-mono ${ap.overridePayDate ? "text-primary font-semibold" : "text-muted-foreground"}`}>
+                                  {format(new Date(ap.overridePayDate || ap.dueDate), "MM/dd/yyyy")}
+                                </span>
+                                {ap.overridePayDate && (
+                                  <span className="text-xs text-primary">(manual)</span>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-6 w-6"
+                                  onClick={() => {
+                                    setEditingApId(ap.id);
+                                    setOverrideDateInput(
+                                      format(new Date(ap.overridePayDate || ap.dueDate), "yyyy-MM-dd")
+                                    );
+                                  }}
+                                  data-testid={`button-edit-pay-date-${ap.id}`}
+                                >
+                                  <Edit2 className="w-3 h-3" />
+                                </Button>
+                              </>
                             )}
                             <Button
                               variant="ghost"
                               size="icon"
                               className="h-6 w-6"
-                              onClick={() => {
-                                setEditingApId(ap.id);
-                                setOverrideDateInput(
-                                  format(new Date(ap.overridePayDate || ap.dueDate), "yyyy-MM-dd")
-                                );
-                              }}
-                              data-testid={`button-edit-pay-date-${ap.id}`}
+                              title="Split into a payment plan"
+                              onClick={() => openPlanDialog(ap)}
+                              data-testid={`button-payment-plan-${ap.id}`}
                             >
-                              <Edit2 className="w-3 h-3" />
+                              <CalendarClock className="w-3 h-3" />
                             </Button>
                           </div>
-                        )}
+                          );
+                        })()}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -1762,6 +1945,155 @@ export default function Forecast() {
                 {addOutflowMutation.isPending ? "Adding..." : "Add Outflow"}
               </Button>
             </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Payment Plan Dialog */}
+        <Dialog open={planAp !== null} onOpenChange={(open) => { if (!open) setPlanAp(null); }}>
+          <DialogContent className="max-w-2xl max-h-[85vh] overflow-hidden flex flex-col" data-testid="dialog-payment-plan">
+            <DialogHeader>
+              <DialogTitle>Split into a Payment Plan</DialogTitle>
+            </DialogHeader>
+            {planAp && (
+              <div className="flex flex-col gap-4 overflow-y-auto">
+                <div className="rounded-md border p-3 text-sm">
+                  <div className="font-medium" data-testid="text-plan-vendor">{planAp.vendorName}</div>
+                  <div className="text-muted-foreground">Invoice {planAp.invoiceNumber}</div>
+                  <div className="mt-1 font-mono text-destructive" data-testid="text-plan-bill-total">
+                    Bill total: ${planBillTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+
+                {/* Split evenly helper */}
+                <div className="rounded-md bg-muted/40 p-3">
+                  <div className="mb-2 text-sm font-medium">Split evenly</div>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="flex flex-col gap-1">
+                      <Label className="text-xs">Payments</Label>
+                      <Input
+                        type="number"
+                        min="1"
+                        value={splitCount}
+                        onChange={(e) => setSplitCount(e.target.value)}
+                        className="h-8 w-20"
+                        data-testid="input-split-count"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <Label className="text-xs">Frequency</Label>
+                      <Select value={splitFrequency} onValueChange={(v) => setSplitFrequency(v as any)}>
+                        <SelectTrigger className="h-8 w-32" data-testid="select-split-frequency">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="weekly">Weekly</SelectItem>
+                          <SelectItem value="biweekly">Every 2 weeks</SelectItem>
+                          <SelectItem value="monthly">Monthly</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <Label className="text-xs">Starting</Label>
+                      <Input
+                        type="date"
+                        value={splitStartDate}
+                        onChange={(e) => setSplitStartDate(e.target.value)}
+                        className="h-8 w-40"
+                        data-testid="input-split-start"
+                      />
+                    </div>
+                    <Button variant="secondary" className="h-8" onClick={applyEvenSplit} data-testid="button-apply-split">
+                      Generate
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Installment rows */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium">Installments</span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      onClick={() => setPlanRows([...planRows, { payDate: "", amount: "" }])}
+                      data-testid="button-add-installment"
+                    >
+                      <Plus className="mr-1 h-3 w-3" /> Add
+                    </Button>
+                  </div>
+                  {planRows.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-2" data-testid={`row-installment-${idx}`}>
+                      <Input
+                        type="date"
+                        value={row.payDate}
+                        onChange={(e) => {
+                          const next = [...planRows];
+                          next[idx] = { ...next[idx], payDate: e.target.value };
+                          setPlanRows(next);
+                        }}
+                        className="h-8 w-44"
+                        data-testid={`input-installment-date-${idx}`}
+                      />
+                      <Input
+                        type="number"
+                        step="0.01"
+                        placeholder="Amount"
+                        value={row.amount}
+                        onChange={(e) => {
+                          const next = [...planRows];
+                          next[idx] = { ...next[idx], amount: e.target.value };
+                          setPlanRows(next);
+                        }}
+                        className="h-8 w-40 font-mono"
+                        data-testid={`input-installment-amount-${idx}`}
+                      />
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        onClick={() => setPlanRows(planRows.filter((_, i) => i !== idx))}
+                        data-testid={`button-remove-installment-${idx}`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Totals */}
+                <div className="flex items-center justify-between rounded-md border p-3 text-sm">
+                  <span>Plan total: <span className="font-mono" data-testid="text-plan-total">${planTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span></span>
+                  <span className={planRemaining === 0 ? "text-green-600" : planRemaining > 0 ? "text-amber-600" : "text-destructive"} data-testid="text-plan-remaining">
+                    {planRemaining === 0
+                      ? "Matches bill total"
+                      : planRemaining > 0
+                        ? `Unscheduled (due on bill date): $${planRemaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                        : `Over by: $${Math.abs(planRemaining).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+                  </span>
+                </div>
+
+                <div className="flex justify-between gap-2">
+                  <Button
+                    variant="ghost"
+                    className="text-destructive"
+                    onClick={() => clearPlanMutation.mutate({ vendorName: planAp.vendorName, invoiceNumber: planAp.invoiceNumber })}
+                    disabled={clearPlanMutation.isPending}
+                    data-testid="button-clear-plan"
+                  >
+                    Remove plan
+                  </Button>
+                  <div className="flex gap-2">
+                    <Button variant="outline" onClick={() => setPlanAp(null)} data-testid="button-cancel-plan">
+                      Cancel
+                    </Button>
+                    <Button onClick={savePlan} disabled={savePlanMutation.isPending} data-testid="button-save-plan">
+                      {savePlanMutation.isPending ? "Saving..." : "Save plan"}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </DialogContent>
         </Dialog>
 
