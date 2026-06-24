@@ -106,6 +106,7 @@ export default function Forecast() {
   const arFileRef = useRef<HTMLInputElement>(null);
   const [showForecastImport, setShowForecastImport] = useState(false);
   const [forecastPasteText, setForecastPasteText] = useState("");
+  const [forecastImportMode, setForecastImportMode] = useState<"sign" | "outflows" | "inflows">("sign");
 
   const { data: bankBalanceData } = useQuery<BankBalance>({
     queryKey: ["/api/bank-balance"],
@@ -214,8 +215,13 @@ export default function Forecast() {
       const label = (cells[0] || "").trim();
       if (!label) continue;
       for (const mc of monthCols) {
-        const val = parseAmountCell(cells[mc.idx] || "");
-        if (val === null) continue;
+        const raw = parseAmountCell(cells[mc.idx] || "");
+        if (raw === null) continue;
+        // Apply the import mode: "outflows" forces every amount negative
+        // (money out), "inflows" forces positive, "sign" keeps it as typed.
+        const val = forecastImportMode === "outflows" ? -Math.abs(raw)
+          : forecastImportMode === "inflows" ? Math.abs(raw)
+          : raw;
         const key = `${mc.month}::${label.toLowerCase()}`;
         const existing = agg.get(key);
         if (existing) existing.amount += val;
@@ -224,7 +230,7 @@ export default function Forecast() {
     }
     const rows = Array.from(agg.values());
     return { rows, months: monthCols.map((c) => c.month), unmatched, error: rows.length === 0 ? "No numbers found in the pasted rows." : "" };
-  }, [forecastPasteText]);
+  }, [forecastPasteText, forecastImportMode]);
 
   const updateBalanceMutation = useMutation({
     mutationFn: async (amount: string) => {
@@ -2110,9 +2116,29 @@ export default function Forecast() {
                   <ul className="list-disc pl-5 space-y-1">
                     <li>Top row = month headers (e.g. <span className="font-mono">Sep 2026</span>, <span className="font-mono">2026-09</span>, or <span className="font-mono">9/2026</span>).</li>
                     <li>First column = category names (Payroll, Rent, Sales, etc.).</li>
-                    <li>Enter money going <span className="font-medium">out</span> as negative numbers (e.g. <span className="font-mono">-5000</span> or <span className="font-mono">(5000)</span>).</li>
+                    <li>Use the option below to say whether these rows are money in or money out.</li>
                   </ul>
                   <p>Saving replaces any forecast you imported before.</p>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <Label className="text-sm">These rows are</Label>
+                  <Select value={forecastImportMode} onValueChange={(v) => setForecastImportMode(v as any)}>
+                    <SelectTrigger className="w-full sm:w-72" data-testid="select-forecast-import-mode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="sign">By sign (negative = money out)</SelectItem>
+                      <SelectItem value="outflows">All outflows (money out)</SelectItem>
+                      <SelectItem value="inflows">All inflows (money in)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    {forecastImportMode === "outflows"
+                      ? "Every pasted number will be treated as money going out — no minus signs needed."
+                      : forecastImportMode === "inflows"
+                        ? "Every pasted number will be treated as money coming in."
+                        : "Positive numbers are money in; negative numbers (or numbers in parentheses) are money out."}
+                  </p>
                 </div>
                 <Textarea
                   value={forecastPasteText}
