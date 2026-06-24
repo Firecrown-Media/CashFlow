@@ -180,7 +180,10 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
           bill?.issued_at ?? bill?.issue_date ?? bill?.invoice_date ?? bill?.accounting_date ?? bill?.posting_date ?? bill?.created_at
         );
         const dueDate = parseDate(bill?.due_at ?? bill?.due_date ?? bill?.payment_due_date);
-        const amount = extractAmount(bill);
+        const grossAmount = extractAmount(bill);
+        // Net out any credits/payments already applied so the AP aging reflects
+        // the outstanding balance owed, not the original gross invoice amount.
+        const amount = grossAmount == null ? null : Math.max(0, Math.abs(grossAmount) - extractAppliedCredits(bill));
 
         if (!vendorName || !invoiceDate || !dueDate || amount == null || isNaN(amount)) {
           skipped += 1;
@@ -201,7 +204,7 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
           vendorName,
           invoiceDate,
           dueDate,
-          amount: Math.abs(amount),
+          amount,
           paymentStatus: status || "OPEN",
         };
         // Dedupe in case a bill appears under more than one status query.
