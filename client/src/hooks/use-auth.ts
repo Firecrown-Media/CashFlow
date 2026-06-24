@@ -7,7 +7,8 @@ export type AuthUser = {
   firstName: string | null;
   lastName: string | null;
   picture: string | null;
-  role: "admin" | "limited";
+  role: string;
+  pages: string[];
 };
 
 export function useAuth() {
@@ -17,5 +18,8 @@ export function useAuth() {
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
-  return { user: data ?? null, isLoading, isAuthenticated: !!data };
+  const user = data ?? null;
+  const canAccess = (page: string) =>
+    !!user && (user.role === "admin" || (user.pages ?? []).includes(page));
+  return { user, isLoading, isAuthenticated: !!data, canAccess };
 }

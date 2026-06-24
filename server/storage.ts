@@ -41,8 +41,12 @@ import {
   vendorCategories,
   apVendorPriorities,
   allowedUsers,
+  roles,
+  APP_PAGE_KEYS,
   type AllowedUser,
   type InsertAllowedUser,
+  type Role,
+  type InsertRole,
   type VendorCategory,
   type ApVendorPriority,
   type ApPriorityStatus,
@@ -92,7 +96,16 @@ export interface IStorage {
   getAllowedUsers(): Promise<AllowedUser[]>;
   addAllowedUser(input: InsertAllowedUser): Promise<AllowedUser>;
   removeAllowedUser(id: number): Promise<boolean>;
+  updateAllowedUserRole(id: number, role: string): Promise<AllowedUser | undefined>;
   isEmailAllowed(email: string): Promise<boolean>;
+  getRoles(): Promise<Role[]>;
+  getRoleByName(name: string): Promise<Role | undefined>;
+  createRole(input: InsertRole): Promise<Role>;
+  updateRole(id: number, updates: { name?: string; pages?: string[] }): Promise<Role | undefined>;
+  deleteRole(id: number): Promise<boolean>;
+  countRoleAssignments(name: string): Promise<number>;
+  renameRoleAssignments(oldName: string, newName: string): Promise<void>;
+  ensureSystemRoles(): Promise<void>;
   
   // Subsidiaries
   getSubsidiaries(): Promise<Subsidiary[]>;
@@ -390,6 +403,84 @@ export class DatabaseStorage implements IStorage {
   async removeAllowedUser(id: number): Promise<boolean> {
     await db.delete(allowedUsers).where(eq(allowedUsers.id, id));
     return true;
+  }
+
+  async updateAllowedUserRole(id: number, role: string): Promise<AllowedUser | undefined> {
+    const [updated] = await db
+      .update(allowedUsers)
+      .set({ role })
+      .where(eq(allowedUsers.id, id))
+      .returning();
+    // Propagate to the users table so the change takes effect without re-login.
+    if (updated) {
+      await db.update(users).set({ role, updatedAt: new Date() }).where(eq(users.email, updated.email));
+    }
+    return updated;
+  }
+
+  // Roles
+  async getRoles(): Promise<Role[]> {
+    return await db.select().from(roles).orderBy(roles.name);
+  }
+
+  async getRoleByName(name: string): Promise<Role | undefined> {
+    const [role] = await db.select().from(roles).where(eq(roles.name, name));
+    return role;
+  }
+
+  async createRole(input: InsertRole): Promise<Role> {
+    const [created] = await db.insert(roles).values({
+      name: input.name,
+      pages: input.pages ?? [],
+      isSystem: false,
+    }).returning();
+    return created;
+  }
+
+  async updateRole(id: number, updates: { name?: string; pages?: string[] }): Promise<Role | undefined> {
+    const data: any = {};
+    if (updates.name !== undefined) data.name = updates.name;
+    if (updates.pages !== undefined) data.pages = updates.pages;
+    if (Object.keys(data).length === 0) {
+      const [existing] = await db.select().from(roles).where(eq(roles.id, id));
+      return existing;
+    }
+    const [updated] = await db.update(roles).set(data).where(eq(roles.id, id)).returning();
+    return updated;
+  }
+
+  async deleteRole(id: number): Promise<boolean> {
+    await db.delete(roles).where(eq(roles.id, id));
+    return true;
+  }
+
+  // How many people are currently assigned this role name (allow-list + users).
+  async countRoleAssignments(name: string): Promise<number> {
+    const allowed = await db.select().from(allowedUsers).where(eq(allowedUsers.role, name));
+    const signedIn = await db.select().from(users).where(eq(users.role, name));
+    const emails = new Set(allowed.map((a) => a.email.toLowerCase()));
+    for (const u of signedIn) emails.add(u.email.toLowerCase());
+    return emails.size;
+  }
+
+  // Repoint everyone on `oldName` to `newName` (used when a role is renamed).
+  async renameRoleAssignments(oldName: string, newName: string): Promise<void> {
+    await db.update(allowedUsers).set({ role: newName }).where(eq(allowedUsers.role, oldName));
+    await db.update(users).set({ role: newName, updatedAt: new Date() }).where(eq(users.role, oldName));
+  }
+
+  // Ensure the built-in roles exist. "admin" = full access (super-role),
+  // "limited" = everything except user/role management (preserves prior behavior).
+  async ensureSystemRoles(): Promise<void> {
+    const existing = await db.select().from(roles);
+    const byName = new Map(existing.map((r) => [r.name, r]));
+    if (!byName.has("admin")) {
+      await db.insert(roles).values({ name: "admin", pages: APP_PAGE_KEYS, isSystem: true });
+    }
+    if (!byName.has("limited")) {
+      const limitedPages = APP_PAGE_KEYS.filter((p) => p !== "users");
+      await db.insert(roles).values({ name: "limited", pages: limitedPages, isSystem: true });
+    }
   }
 
   async isEmailAllowed(email: string): Promise<boolean> {

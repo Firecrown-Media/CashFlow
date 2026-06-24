@@ -6,18 +6,19 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 
 export function Sidebar() {
   const [location] = useLocation();
-  const { user } = useAuth();
+  const { user, canAccess } = useAuth();
 
-  const links = [
-    { href: "/", label: "Dashboard", icon: LayoutDashboard },
-    { href: "/analytics", label: "Analytics", icon: BarChart3 },
-    { href: "/forecast", label: "Cash Forecast", icon: TrendingUp },
-    { href: "/ap-priority", label: "AP Priority", icon: Flag },
-    { href: "/categories", label: "Categories", icon: Tags },
-    { href: "/rules", label: "Rules engine", icon: GitBranch },
-    { href: "/subsidiaries", label: "Subsidiaries", icon: Building2 },
-    ...(user?.role === "admin" ? [{ href: "/users", label: "Users", icon: Users }] : []),
+  const allLinks = [
+    { href: "/", label: "Dashboard", icon: LayoutDashboard, page: "dashboard" },
+    { href: "/analytics", label: "Analytics", icon: BarChart3, page: "analytics" },
+    { href: "/forecast", label: "Cash Forecast", icon: TrendingUp, page: "forecast" },
+    { href: "/ap-priority", label: "AP Priority", icon: Flag, page: "ap-priority" },
+    { href: "/categories", label: "Categories", icon: Tags, page: "categories" },
+    { href: "/rules", label: "Rules engine", icon: GitBranch, page: "rules" },
+    { href: "/subsidiaries", label: "Subsidiaries", icon: Building2, page: "subsidiaries" },
+    { href: "/users", label: "Users & Roles", icon: Users, page: "users" },
   ];
+  const links = allLinks.filter((l) => canAccess(l.page));
 
   async function logout() {
     await apiRequest("POST", "/api/auth/logout");

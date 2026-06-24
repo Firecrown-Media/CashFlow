@@ -1,7 +1,7 @@
 import { pgTable, text, serial, integer, boolean, timestamp, numeric, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 
 // Export auth schema
 export * from "./models/auth";
@@ -81,17 +81,50 @@ export type InsertTransaction = z.infer<typeof insertTransactionSchema>;
 export type Rule = typeof rules.$inferSelect;
 export type InsertRule = z.infer<typeof insertRuleSchema>;
 
-// Allowed users table - only these emails can sign in
+// Catalog of pages/features that roles can grant access to. Keys are stable;
+// labels are shown in the UI. Shared by client (nav/guards) and server (perms).
+export const APP_PAGES = [
+  { key: "dashboard", label: "Dashboard" },
+  { key: "analytics", label: "Analytics" },
+  { key: "forecast", label: "Cash Forecast" },
+  { key: "ap-priority", label: "AP Priority" },
+  { key: "categories", label: "Categories" },
+  { key: "rules", label: "Rules engine" },
+  { key: "subsidiaries", label: "Subsidiaries" },
+  { key: "users", label: "Users & Roles" },
+] as const;
+export type AppPageKey = (typeof APP_PAGES)[number]["key"];
+export const APP_PAGE_KEYS: string[] = APP_PAGES.map((p) => p.key);
+
+// Named roles. Each role grants access to a set of pages. The "admin" role is a
+// built-in super-role with full access (it does not need rows in `pages`).
+export const roles = pgTable("roles", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  pages: text("pages").array().notNull().default(sql`'{}'::text[]`),
+  isSystem: boolean("is_system").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, createdAt: true }).extend({
+  name: z.string().min(1, "Role name is required"),
+  pages: z.array(z.enum(APP_PAGE_KEYS as [string, ...string[]])).default([]),
+});
+export type Role = typeof roles.$inferSelect;
+export type InsertRole = z.infer<typeof insertRoleSchema>;
+
+// Allowed users table - only these emails can sign in. `role` stores a role name
+// ("admin" is the built-in super-role; others reference roles.name).
 export const allowedUsers = pgTable("allowed_users", {
   id: serial("id").primaryKey(),
   email: text("email").notNull().unique(),
-  role: text("role").default("admin").notNull(), // admin or limited
+  role: text("role").default("admin").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
 export const insertAllowedUserSchema = createInsertSchema(allowedUsers).omit({ id: true, createdAt: true }).extend({
   email: z.string().email(),
-  role: z.enum(["admin", "limited"]).default("admin").optional(),
+  role: z.string().min(1).default("admin").optional(),
 });
 export type AllowedUser = typeof allowedUsers.$inferSelect;
 export type InsertAllowedUser = z.infer<typeof insertAllowedUserSchema>;

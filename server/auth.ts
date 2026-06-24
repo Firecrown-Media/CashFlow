@@ -3,6 +3,7 @@ import passport from "passport";
 import { Strategy as GoogleStrategy, type Profile } from "passport-google-oauth20";
 import { storage } from "./storage";
 import type { User } from "@shared/schema";
+import { APP_PAGE_KEYS } from "@shared/schema";
 
 declare global {
   namespace Express {
@@ -124,11 +125,13 @@ export function setupGoogleAuth(app: Express) {
     });
   });
 
-  app.get("/api/auth/me", (req, res) => {
+  app.get("/api/auth/me", async (req, res) => {
     if (!req.isAuthenticated || !req.isAuthenticated()) {
       return res.status(401).json({ message: "Not authenticated" });
     }
-    res.json(req.user);
+    const user = req.user as any;
+    const pages = await getPagesForRole(user.role);
+    res.json({ ...user, pages });
   });
 
   app.post("/api/auth/logout", (req, res, next) => {
@@ -155,4 +158,55 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
     return res.status(403).json({ message: "Admin only" });
   }
   next();
+}
+
+// Resolve which pages a role can access. "admin" is the built-in super-role.
+export async function getPagesForRole(role: string): Promise<string[]> {
+  if (role === "admin") return [...APP_PAGE_KEYS];
+  const r = await storage.getRoleByName(role);
+  return r?.pages ?? [];
+}
+
+// Maps an API path (relative to the /api mount) to the page(s) that use it.
+// Access is granted if the user's role includes ANY of the listed pages.
+// Paths not listed here are reference/shared data and stay open to any
+// authenticated user. GET requests to reference data (categories, subsidiaries)
+// are always allowed so dropdowns on permitted pages never break.
+const PATH_PAGE_MAP: { prefix: string; pages: string[] }[] = [
+  { prefix: "/transactions", pages: ["dashboard", "analytics"] },
+  { prefix: "/bank-balance", pages: ["dashboard", "forecast"] },
+  { prefix: "/categories", pages: ["categories"] },
+  { prefix: "/rules", pages: ["rules"] },
+  { prefix: "/subsidiaries", pages: ["subsidiaries"] },
+  { prefix: "/forecasts", pages: ["forecast"] },
+  { prefix: "/ap-aging", pages: ["forecast", "ap-priority"] },
+  { prefix: "/ap-installments", pages: ["forecast"] },
+  { prefix: "/ap-vendor-priorities", pages: ["ap-priority"] },
+  { prefix: "/ar-aging", pages: ["forecast"] },
+  { prefix: "/ar-customer-history", pages: ["forecast"] },
+  { prefix: "/manual-outflows", pages: ["forecast"] },
+  { prefix: "/monthly-forecasts", pages: ["forecast"] },
+  { prefix: "/weekly-forecasts", pages: ["analytics"] },
+  { prefix: "/monthly-cash-balances", pages: ["analytics"] },
+  { prefix: "/pnl-entries", pages: ["analytics", "forecast"] },
+];
+
+const REFERENCE_GET_PREFIXES = ["/categories", "/subsidiaries"];
+
+export async function requirePageAccess(req: Request, res: Response, next: NextFunction) {
+  const user = req.user as any;
+  if (!user) return res.status(401).json({ message: "Not authenticated" });
+  if (user.role === "admin") return next();
+
+  // Reference data reads are always allowed (used in dropdowns across pages).
+  if (req.method === "GET" && REFERENCE_GET_PREFIXES.some((p) => req.path.startsWith(p))) {
+    return next();
+  }
+
+  const entry = PATH_PAGE_MAP.find((e) => req.path.startsWith(e.prefix));
+  if (!entry) return next(); // unmapped endpoint -> open to authenticated users
+
+  const pages = await getPagesForRole(user.role);
+  if (entry.pages.some((p) => pages.includes(p))) return next();
+  return res.status(403).json({ message: "You don't have access to this feature" });
 }

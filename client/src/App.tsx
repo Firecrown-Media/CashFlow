@@ -6,6 +6,8 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { Sidebar } from "@/components/Sidebar";
+import { Lock } from "lucide-react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/Dashboard";
 import Categories from "@/pages/Categories";
@@ -17,8 +19,31 @@ import ApPriority from "@/pages/ApPriority";
 import Login from "@/pages/Login";
 import Users from "@/pages/Users";
 
+function AccessDenied() {
+  return (
+    <div className="min-h-screen bg-background">
+      <Sidebar />
+      <main className="ml-64 p-8">
+        <div className="max-w-md mx-auto mt-24 text-center">
+          <Lock className="w-10 h-10 mx-auto text-muted-foreground mb-4" />
+          <h1 className="text-xl font-bold mb-2">No access to this page</h1>
+          <p className="text-sm text-muted-foreground">
+            You don't have permission to view this page. Use the menu on the left to go to a page you can access, or ask an admin to update your role.
+          </p>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function Guarded({ page, component: Component }: { page: string; component: React.ComponentType }) {
+  const { canAccess } = useAuth();
+  if (!canAccess(page)) return <AccessDenied />;
+  return <Component />;
+}
+
 function ProtectedRouter() {
-  const { user, isLoading, isAuthenticated } = useAuth();
+  const { isLoading, isAuthenticated } = useAuth();
   const [location, setLocation] = useLocation();
 
   useEffect(() => {
@@ -48,15 +73,15 @@ function ProtectedRouter() {
 
   return (
     <Switch>
-      <Route path="/" component={Dashboard} />
-      <Route path="/analytics" component={Analytics} />
-      <Route path="/forecast" component={Forecast} />
-      <Route path="/ap-priority" component={ApPriority} />
-      <Route path="/categories" component={Categories} />
-      <Route path="/rules" component={Rules} />
-      <Route path="/subsidiaries" component={Subsidiaries} />
-      {user?.role === "admin" && <Route path="/users" component={Users} />}
-      <Route path="/login" component={Dashboard} />
+      <Route path="/"><Guarded page="dashboard" component={Dashboard} /></Route>
+      <Route path="/analytics"><Guarded page="analytics" component={Analytics} /></Route>
+      <Route path="/forecast"><Guarded page="forecast" component={Forecast} /></Route>
+      <Route path="/ap-priority"><Guarded page="ap-priority" component={ApPriority} /></Route>
+      <Route path="/categories"><Guarded page="categories" component={Categories} /></Route>
+      <Route path="/rules"><Guarded page="rules" component={Rules} /></Route>
+      <Route path="/subsidiaries"><Guarded page="subsidiaries" component={Subsidiaries} /></Route>
+      <Route path="/users"><Guarded page="users" component={Users} /></Route>
+      <Route path="/login"><Guarded page="dashboard" component={Dashboard} /></Route>
       <Route component={NotFound} />
     </Switch>
   );

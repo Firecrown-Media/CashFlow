@@ -12,8 +12,8 @@ import connectPgSimple from "connect-pg-simple";
 import { Pool } from "pg";
 import { Resend } from "resend";
 import { fetchRampBills } from "./ramp";
-import { setupGoogleAuth, requireAuth, requireAdmin } from "./auth";
-import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema } from "@shared/schema";
+import { setupGoogleAuth, requireAuth, requireAdmin, requirePageAccess } from "./auth";
+import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema } from "@shared/schema";
 
 // Extend express-session types
 declare module "express-session" {
@@ -64,15 +64,31 @@ export async function registerRoutes(
     const list = await storage.getAllowedUsers();
     res.json(list);
   });
+  // A role name is valid if it's the built-in "admin" or an existing role row.
+  const isKnownRole = async (name: string) =>
+    name === "admin" || !!(await storage.getRoleByName(name));
   app.post("/api/allowed-users", requireAdmin, async (req, res) => {
     try {
       const parsed = insertAllowedUserSchema.parse(req.body);
+      if (parsed.role && !(await isKnownRole(parsed.role))) {
+        return res.status(400).json({ message: `Unknown role "${parsed.role}"` });
+      }
       const created = await storage.addAllowedUser(parsed);
       res.status(201).json(created);
     } catch (e: any) {
       if (e?.code === "23505") return res.status(400).json({ message: "Email already allowed" });
       res.status(400).json({ message: e?.message ?? "Invalid input" });
     }
+  });
+  app.patch("/api/allowed-users/:id", requireAdmin, async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (Number.isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    const role = typeof req.body?.role === "string" ? req.body.role.trim() : "";
+    if (!role) return res.status(400).json({ message: "Role is required" });
+    if (!(await isKnownRole(role))) return res.status(400).json({ message: `Unknown role "${role}"` });
+    const updated = await storage.updateAllowedUserRole(id, role);
+    if (!updated) return res.status(404).json({ message: "User not found" });
+    res.json(updated);
   });
   app.delete("/api/allowed-users/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id, 10);
@@ -81,12 +97,72 @@ export async function registerRoutes(
     res.json({ ok: true });
   });
 
-  // Gate every other /api route behind login. Anything above (/api/auth/*, /api/allowed-users)
-  // has its own auth handling.
+  // Roles (admin only) — seed built-in roles, then expose CRUD.
+  await storage.ensureSystemRoles();
+  app.get("/api/roles", requireAdmin, async (_req, res) => {
+    const list = await storage.getRoles();
+    res.json(list);
+  });
+  app.post("/api/roles", requireAdmin, async (req, res) => {
+    try {
+      const parsed = insertRoleSchema.parse(req.body);
+      const created = await storage.createRole(parsed);
+      res.status(201).json(created);
+    } catch (e: any) {
+      if (e?.code === "23505") return res.status(400).json({ message: "A role with that name already exists" });
+      res.status(400).json({ message: e?.message ?? "Invalid input" });
+    }
+  });
+  app.patch("/api/roles/:id", requireAdmin, async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (Number.isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    const existing = (await storage.getRoles()).find((r) => r.id === id);
+    if (!existing) return res.status(404).json({ message: "Role not found" });
+    // The built-in "admin" role is always full access and can't be changed.
+    if (existing.name === "admin") return res.status(400).json({ message: "The admin role can't be changed" });
+    try {
+      const parsed = insertRoleSchema.partial().parse(req.body);
+      // Built-in roles (e.g. "limited") can have pages adjusted but not renamed.
+      const name = existing.isSystem ? undefined : parsed.name;
+      const updated = await storage.updateRole(id, { name, pages: parsed.pages });
+      // If a custom role was renamed, repoint everyone assigned to the old name
+      // so their access doesn't silently break.
+      if (name && name !== existing.name) {
+        await storage.renameRoleAssignments(existing.name, name);
+      }
+      res.json(updated);
+    } catch (e: any) {
+      if (e?.code === "23505") return res.status(400).json({ message: "A role with that name already exists" });
+      res.status(400).json({ message: e?.message ?? "Invalid input" });
+    }
+  });
+  app.delete("/api/roles/:id", requireAdmin, async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (Number.isNaN(id)) return res.status(400).json({ message: "Invalid id" });
+    const existing = (await storage.getRoles()).find((r) => r.id === id);
+    if (!existing) return res.status(404).json({ message: "Role not found" });
+    if (existing.isSystem) return res.status(400).json({ message: "Built-in roles can't be deleted" });
+    // Don't orphan people: block deletion while the role is still assigned.
+    const assigned = await storage.countRoleAssignments(existing.name);
+    if (assigned > 0) {
+      return res.status(400).json({
+        message: `This role is assigned to ${assigned} ${assigned === 1 ? "person" : "people"}. Reassign them before deleting it.`,
+      });
+    }
+    await storage.deleteRole(id);
+    res.json({ ok: true });
+  });
+
+  // Gate every other /api route behind login + page-level permissions. Anything
+  // above (/api/auth/*, /api/allowed-users, /api/roles) has its own auth handling.
   app.use("/api", (req, res, next) => {
     if (req.path.startsWith("/auth/")) return next();
     if (req.path.startsWith("/allowed-users")) return next();
-    return requireAuth(req, res, next);
+    if (req.path.startsWith("/roles")) return next();
+    if (!req.isAuthenticated || !req.isAuthenticated()) {
+      return res.status(401).json({ message: "Not authenticated" });
+    }
+    requirePageAccess(req, res, next);
   });
 
   // Legacy email/password auth endpoints — disabled now that Google SSO is the only entry point.
