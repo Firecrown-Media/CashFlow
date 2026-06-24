@@ -13,7 +13,7 @@ import { Pool } from "pg";
 import { Resend } from "resend";
 import { fetchRampBills } from "./ramp";
 import { setupGoogleAuth, requireAuth, requireAdmin } from "./auth";
-import { insertAllowedUserSchema, insertApInstallmentSchema } from "@shared/schema";
+import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema } from "@shared/schema";
 
 // Extend express-session types
 declare module "express-session" {
@@ -937,6 +937,40 @@ export async function registerRoutes(
       res.json({ message: "Payment plan cleared" });
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to clear installments" });
+    }
+  });
+
+  // AP Vendor Priority flags (AP team flags vendors reaching out + sets status)
+  app.get("/api/ap-vendor-priorities", async (_req, res) => {
+    try {
+      const priorities = await storage.getApVendorPriorities();
+      res.json(priorities);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch vendor priorities" });
+    }
+  });
+
+  app.put("/api/ap-vendor-priorities", async (req, res) => {
+    try {
+      const parsed = insertApVendorPrioritySchema.parse(req.body);
+      const saved = await storage.upsertApVendorPriority(parsed.vendorName, parsed.status, parsed.note ?? null);
+      res.json(saved);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to save vendor priority" });
+    }
+  });
+
+  app.delete("/api/ap-vendor-priorities", async (req, res) => {
+    try {
+      const vendorName = String(req.query.vendorName || "");
+      if (!vendorName) {
+        return res.status(400).json({ message: "vendorName is required" });
+      }
+      const removed = await storage.deleteApVendorPriority(vendorName);
+      if (!removed) return res.status(404).json({ message: "Vendor flag not found" });
+      res.json({ message: "Vendor flag removed" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to remove vendor priority" });
     }
   });
 

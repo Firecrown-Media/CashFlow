@@ -1,0 +1,389 @@
+import { useMemo, useState } from "react";
+import { Sidebar } from "@/components/Sidebar";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { Flag, Trash2, AlertTriangle, AlertCircle, Ban } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+import { AP_PRIORITY_STATUSES, type ApVendorPriority, type ApPriorityStatus, type ApAging } from "@shared/schema";
+
+const STATUS_META: Record<ApPriorityStatus, { label: string; className: string; icon: typeof AlertTriangle }> = {
+  critical: {
+    label: "Critical",
+    className: "bg-destructive text-destructive-foreground hover:bg-destructive",
+    icon: AlertTriangle,
+  },
+  moderate: {
+    label: "Moderate",
+    className: "bg-amber-500 text-white hover:bg-amber-500 dark:bg-amber-600 dark:hover:bg-amber-600",
+    icon: AlertCircle,
+  },
+  services_suspended: {
+    label: "Services Suspended",
+    className: "bg-zinc-800 text-white hover:bg-zinc-800 dark:bg-zinc-700 dark:hover:bg-zinc-700",
+    icon: Ban,
+  },
+};
+
+const fmtMoney = (n: number) =>
+  `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// Mirror the server's normalizeVendorName so vendor identity matches across
+// AP re-imports regardless of casing/whitespace.
+const normVendor = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+
+interface VendorRollup {
+  vendorName: string;
+  outstanding: number;
+  invoiceCount: number;
+  oldestDueDate: Date | null;
+  maxDaysPastDue: number;
+}
+
+export default function ApPriority() {
+  const { toast } = useToast();
+
+  const { data: priorities = [], isLoading: prioritiesLoading } = useQuery<ApVendorPriority[]>({
+    queryKey: ["/api/ap-vendor-priorities"],
+  });
+  const { data: apAging = [] } = useQuery<ApAging[]>({
+    queryKey: ["/api/ap-aging"],
+  });
+
+  const [newVendor, setNewVendor] = useState("");
+  const [newStatus, setNewStatus] = useState<ApPriorityStatus>("critical");
+  const [newNote, setNewNote] = useState("");
+
+  // Roll up AP aging into one row per vendor (outstanding total, invoice count,
+  // oldest due date, worst days-past-due).
+  const vendorRollups = useMemo(() => {
+    const map = new Map<string, VendorRollup>();
+    const now = Date.now();
+    for (const ap of apAging) {
+      const display = ap.vendorName.trim();
+      if (!display) continue;
+      const key = normVendor(display);
+      const existing = map.get(key) ?? {
+        vendorName: display,
+        outstanding: 0,
+        invoiceCount: 0,
+        oldestDueDate: null as Date | null,
+        maxDaysPastDue: 0,
+      };
+      existing.outstanding += Number(ap.amount) || 0;
+      existing.invoiceCount += 1;
+      const due = ap.dueDate ? new Date(ap.dueDate) : null;
+      if (due && !isNaN(due.getTime())) {
+        if (!existing.oldestDueDate || due < existing.oldestDueDate) existing.oldestDueDate = due;
+        const daysPast = Math.floor((now - due.getTime()) / 86400000);
+        if (daysPast > existing.maxDaysPastDue) existing.maxDaysPastDue = daysPast;
+      }
+      map.set(key, existing);
+    }
+    return map;
+  }, [apAging]);
+
+  const flaggedSet = useMemo(
+    () => new Set(priorities.map((p) => normVendor(p.vendorName))),
+    [priorities],
+  );
+
+  // Vendors available to flag = AP vendors not already flagged.
+  const availableVendors = useMemo(() => {
+    return Array.from(vendorRollups.values())
+      .filter((v) => !flaggedSet.has(normVendor(v.vendorName)))
+      .sort((a, b) => b.outstanding - a.outstanding);
+  }, [vendorRollups, flaggedSet]);
+
+  const upsertMutation = useMutation({
+    mutationFn: async (payload: { vendorName: string; status: ApPriorityStatus; note: string | null }) => {
+      return apiRequest("PUT", "/api/ap-vendor-priorities", payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-vendor-priorities"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Error", description: error.message || "Failed to save flag", variant: "destructive" });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (vendorName: string) => {
+      return apiRequest("DELETE", `/api/ap-vendor-priorities?vendorName=${encodeURIComponent(vendorName)}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-vendor-priorities"] });
+      toast({ title: "Flag removed" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Error", description: error.message || "Failed to remove flag", variant: "destructive" });
+    },
+  });
+
+  const handleFlag = () => {
+    if (!newVendor) {
+      toast({ title: "Pick a vendor", description: "Choose a vendor to flag.", variant: "destructive" });
+      return;
+    }
+    upsertMutation.mutate(
+      { vendorName: newVendor, status: newStatus, note: newNote.trim() || null },
+      {
+        onSuccess: () => {
+          toast({ title: "Vendor flagged", description: `${newVendor} marked ${STATUS_META[newStatus].label}.` });
+          setNewVendor("");
+          setNewNote("");
+          setNewStatus("critical");
+        },
+      },
+    );
+  };
+
+  // Sort flagged vendors by severity, then by outstanding amount.
+  const severityRank: Record<ApPriorityStatus, number> = {
+    services_suspended: 0,
+    critical: 1,
+    moderate: 2,
+  };
+  const sortedPriorities = useMemo(() => {
+    return [...priorities].sort((a, b) => {
+      const sa = severityRank[a.status as ApPriorityStatus] ?? 99;
+      const sb = severityRank[b.status as ApPriorityStatus] ?? 99;
+      if (sa !== sb) return sa - sb;
+      const oa = vendorRollups.get(normVendor(a.vendorName))?.outstanding ?? 0;
+      const ob = vendorRollups.get(normVendor(b.vendorName))?.outstanding ?? 0;
+      return ob - oa;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [priorities, vendorRollups]);
+
+  const counts = useMemo(() => {
+    const c: Record<ApPriorityStatus, number> = { critical: 0, moderate: 0, services_suspended: 0 };
+    for (const p of priorities) {
+      if (p.status in c) c[p.status as ApPriorityStatus] += 1;
+    }
+    return c;
+  }, [priorities]);
+
+  const flaggedOutstanding = useMemo(
+    () => sortedPriorities.reduce((sum, p) => sum + (vendorRollups.get(normVendor(p.vendorName))?.outstanding ?? 0), 0),
+    [sortedPriorities, vendorRollups],
+  );
+
+  return (
+    <div className="flex min-h-screen bg-background font-sans">
+      <Sidebar />
+      <main className="flex-1 ml-64 p-8 max-w-6xl">
+        <div className="mb-8">
+          <h2 className="text-3xl font-bold tracking-tight flex items-center gap-3">
+            <Flag className="w-8 h-8" />
+            AP Priority
+          </h2>
+          <p className="text-muted-foreground mt-1">
+            Flag vendors that are reaching out about overdue invoices and track their priority status.
+          </p>
+        </div>
+
+        {/* Summary cards */}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-8">
+          {AP_PRIORITY_STATUSES.map((s) => {
+            const Meta = STATUS_META[s];
+            const Icon = Meta.icon;
+            return (
+              <Card key={s} className="p-4">
+                <div className="flex items-center gap-2 text-muted-foreground mb-1">
+                  <Icon className="w-4 h-4" />
+                  <span className="text-sm">{Meta.label}</span>
+                </div>
+                <p className="text-2xl font-bold" data-testid={`text-count-${s}`}>{counts[s]}</p>
+                <p className="text-xs text-muted-foreground mt-1">flagged vendor{counts[s] === 1 ? "" : "s"}</p>
+              </Card>
+            );
+          })}
+          <Card className="p-4">
+            <div className="flex items-center gap-2 text-muted-foreground mb-1">
+              <AlertCircle className="w-4 h-4" />
+              <span className="text-sm">Flagged AP Total</span>
+            </div>
+            <p className="text-2xl font-bold text-destructive" data-testid="text-flagged-total">{fmtMoney(flaggedOutstanding)}</p>
+            <p className="text-xs text-muted-foreground mt-1">{priorities.length} vendor{priorities.length === 1 ? "" : "s"}</p>
+          </Card>
+        </div>
+
+        {/* Flag a vendor */}
+        <Card className="mb-8">
+          <CardHeader>
+            <CardTitle>Flag a vendor</CardTitle>
+            <CardDescription>
+              Pick a vendor from Accounts Payable Aging and set their priority status.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-col gap-3 md:flex-row md:items-end">
+              <div className="flex-1 min-w-0">
+                <label className="text-sm font-medium mb-1 block">Vendor</label>
+                <Select value={newVendor} onValueChange={setNewVendor}>
+                  <SelectTrigger data-testid="select-new-vendor">
+                    <SelectValue placeholder={availableVendors.length ? "Select a vendor" : "All vendors are flagged"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {availableVendors.map((v) => (
+                      <SelectItem key={v.vendorName} value={v.vendorName}>
+                        {v.vendorName} — {fmtMoney(v.outstanding)} ({v.invoiceCount})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="w-full md:w-56">
+                <label className="text-sm font-medium mb-1 block">Status</label>
+                <Select value={newStatus} onValueChange={(v) => setNewStatus(v as ApPriorityStatus)}>
+                  <SelectTrigger data-testid="select-new-status">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {AP_PRIORITY_STATUSES.map((s) => (
+                      <SelectItem key={s} value={s}>{STATUS_META[s].label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex-1 min-w-0">
+                <label className="text-sm font-medium mb-1 block">Note (optional)</label>
+                <Input
+                  placeholder="e.g. Called about overdue invoice #1234"
+                  value={newNote}
+                  onChange={(e) => setNewNote(e.target.value)}
+                  data-testid="input-new-note"
+                />
+              </div>
+              <Button
+                onClick={handleFlag}
+                disabled={upsertMutation.isPending || !newVendor}
+                data-testid="button-flag-vendor"
+              >
+                <Flag className="w-4 h-4 mr-2" />
+                Flag
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Flagged vendors table */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Flagged vendors</CardTitle>
+            <CardDescription>Vendors flagged by the AP team, sorted by priority.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {prioritiesLoading ? (
+              <p className="text-sm text-muted-foreground py-8 text-center">Loading…</p>
+            ) : sortedPriorities.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-8 text-center" data-testid="text-empty-priorities">
+                No vendors flagged yet. Use the form above to flag a vendor.
+              </p>
+            ) : (
+              <div className="border rounded-lg overflow-hidden">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Vendor</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Outstanding</TableHead>
+                      <TableHead className="text-right">Invoices</TableHead>
+                      <TableHead className="text-right">Days Past Due</TableHead>
+                      <TableHead>Note</TableHead>
+                      <TableHead className="w-12"></TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {sortedPriorities.map((p) => {
+                      const rollup = vendorRollups.get(normVendor(p.vendorName));
+                      return (
+                        <TableRow key={p.id} data-testid={`row-priority-${p.id}`}>
+                          <TableCell className="font-medium" data-testid={`text-vendor-${p.id}`}>{p.vendorName}</TableCell>
+                          <TableCell>
+                            <Select
+                              value={p.status}
+                              onValueChange={(v) =>
+                                upsertMutation.mutate(
+                                  { vendorName: p.vendorName, status: v as ApPriorityStatus, note: p.note ?? null },
+                                  { onSuccess: () => toast({ title: "Status updated" }) },
+                                )
+                              }
+                            >
+                              <SelectTrigger className="w-44 h-8" data-testid={`select-status-${p.id}`}>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {AP_PRIORITY_STATUSES.map((s) => (
+                                  <SelectItem key={s} value={s}>{STATUS_META[s].label}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </TableCell>
+                          <TableCell className="text-right font-mono">
+                            {rollup ? fmtMoney(rollup.outstanding) : "—"}
+                          </TableCell>
+                          <TableCell className="text-right">{rollup?.invoiceCount ?? "—"}</TableCell>
+                          <TableCell className="text-right">
+                            {rollup && rollup.maxDaysPastDue > 0 ? (
+                              <span className="text-destructive font-medium">{rollup.maxDaysPastDue}d</span>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                          <TableCell className="max-w-xs">
+                            <Input
+                              defaultValue={p.note ?? ""}
+                              placeholder="Add a note…"
+                              className="h-8"
+                              data-testid={`input-note-${p.id}`}
+                              onBlur={(e) => {
+                                const val = e.target.value.trim() || null;
+                                if (val !== (p.note ?? null)) {
+                                  upsertMutation.mutate({ vendorName: p.vendorName, status: p.status as ApPriorityStatus, note: val });
+                                }
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => deleteMutation.mutate(p.vendorName)}
+                              data-testid={`button-remove-${p.id}`}
+                            >
+                              <Trash2 className="w-4 h-4 text-destructive" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </main>
+    </div>
+  );
+}

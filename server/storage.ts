@@ -39,10 +39,13 @@ import {
   type BankBalance,
   type InsertBankBalance,
   vendorCategories,
+  apVendorPriorities,
   allowedUsers,
   type AllowedUser,
   type InsertAllowedUser,
   type VendorCategory,
+  type ApVendorPriority,
+  type ApPriorityStatus,
   type MonthlyCashBalance,
   type ArCustomerHistory,
   type InsertArCustomerHistory,
@@ -146,6 +149,9 @@ export interface IStorage {
   getVendorCategories(): Promise<VendorCategory[]>;
   upsertVendorCategory(vendorName: string, category: string): Promise<VendorCategory>;
   deleteVendorCategory(vendorName: string): Promise<boolean>;
+  getApVendorPriorities(): Promise<ApVendorPriority[]>;
+  upsertApVendorPriority(vendorName: string, status: ApPriorityStatus, note: string | null): Promise<ApVendorPriority>;
+  deleteApVendorPriority(vendorName: string): Promise<boolean>;
 
   // AR Aging
   getArAging(): Promise<ArAging[]>;
@@ -661,6 +667,49 @@ export class DatabaseStorage implements IStorage {
       .delete(vendorCategories)
       .where(eq(vendorCategories.vendorName, key))
       .returning({ id: vendorCategories.id });
+    return result.length > 0;
+  }
+
+  async getApVendorPriorities(): Promise<ApVendorPriority[]> {
+    return await db.select().from(apVendorPriorities);
+  }
+
+  async upsertApVendorPriority(vendorName: string, status: ApPriorityStatus, note: string | null): Promise<ApVendorPriority> {
+    // Match an existing flag case/whitespace-insensitively (same vendor identity
+    // strategy used for AP categories/installments) so re-imports with different
+    // casing don't create duplicate flags. The latest display casing is kept.
+    const display = vendorName.trim();
+    const norm = normalizeVendorName(display);
+    const existing = await db.select().from(apVendorPriorities);
+    const match = existing.find((r) => normalizeVendorName(r.vendorName) === norm);
+    if (match) {
+      const [updated] = await db
+        .update(apVendorPriorities)
+        .set({ vendorName: display, status, note: note ?? null, updatedAt: new Date() })
+        .where(eq(apVendorPriorities.id, match.id))
+        .returning();
+      return updated;
+    }
+    const [inserted] = await db
+      .insert(apVendorPriorities)
+      .values({ vendorName: display, status, note: note ?? null })
+      .onConflictDoUpdate({
+        target: apVendorPriorities.vendorName,
+        set: { status, note: note ?? null, updatedAt: new Date() },
+      })
+      .returning();
+    return inserted;
+  }
+
+  async deleteApVendorPriority(vendorName: string): Promise<boolean> {
+    const norm = normalizeVendorName(vendorName);
+    const existing = await db.select().from(apVendorPriorities);
+    const match = existing.find((r) => normalizeVendorName(r.vendorName) === norm);
+    if (!match) return false;
+    const result = await db
+      .delete(apVendorPriorities)
+      .where(eq(apVendorPriorities.id, match.id))
+      .returning({ id: apVendorPriorities.id });
     return result.length > 0;
   }
 

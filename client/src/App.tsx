@@ -13,6 +13,7 @@ import Rules from "@/pages/Rules";
 import Analytics from "@/pages/Analytics";
 import Subsidiaries from "@/pages/Subsidiaries";
 import Forecast from "@/pages/Forecast";
+import ApPriority from "@/pages/ApPriority";
 import Login from "@/pages/Login";
 import Users from "@/pages/Users";
 
@@ -50,6 +51,7 @@ function ProtectedRouter() {
       <Route path="/" component={Dashboard} />
       <Route path="/analytics" component={Analytics} />
       <Route path="/forecast" component={Forecast} />
+      <Route path="/ap-priority" component={ApPriority} />
       <Route path="/categories" component={Categories} />
       <Route path="/rules" component={Rules} />
       <Route path="/subsidiaries" component={Subsidiaries} />

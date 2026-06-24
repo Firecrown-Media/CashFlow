@@ -220,6 +220,17 @@ export const vendorCategories = pgTable("vendor_categories", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+// AP Vendor Priority flags: the AP team flags a vendor (e.g. when the vendor is
+// reaching out about overdue invoices) and assigns a priority status. One row
+// per vendor.
+export const apVendorPriorities = pgTable("ap_vendor_priorities", {
+  id: serial("id").primaryKey(),
+  vendorName: text("vendor_name").notNull().unique(),
+  status: text("status").notNull(), // critical | moderate | services_suspended
+  note: text("note"),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 // AR Customer History table (avg days to pay per customer)
 export const arCustomerHistory = pgTable("ar_customer_history", {
   id: serial("id").primaryKey(),
@@ -300,6 +311,17 @@ export const insertMonthlyCashBalanceSchema = createInsertSchema(monthlyCashBala
   month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
   amount: z.string().or(z.number()).transform(val => val.toString()),
 });
+
+export const AP_PRIORITY_STATUSES = ["critical", "moderate", "services_suspended"] as const;
+export type ApPriorityStatus = (typeof AP_PRIORITY_STATUSES)[number];
+
+export const insertApVendorPrioritySchema = createInsertSchema(apVendorPriorities).omit({ id: true, updatedAt: true }).extend({
+  vendorName: z.string().min(1, "Vendor name is required"),
+  status: z.enum(AP_PRIORITY_STATUSES),
+  note: z.string().nullable().optional(),
+});
+export type ApVendorPriority = typeof apVendorPriorities.$inferSelect;
+export type InsertApVendorPriority = z.infer<typeof insertApVendorPrioritySchema>;
 
 export const insertArCustomerHistorySchema = createInsertSchema(arCustomerHistory).omit({ id: true, lastUpdated: true }).extend({
   avgDaysToPay: z.number().int().min(0),
