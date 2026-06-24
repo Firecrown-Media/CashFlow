@@ -73,8 +73,9 @@ function extractVendorName(bill: any): string {
   );
 }
 
-function extractAmount(bill: any): number | null {
-  const a = bill?.amount;
+// Convert a Ramp money object ({ amount, minor_unit_conversion_rate }) or a
+// plain number into a dollar value.
+function moneyValue(a: any): number | null {
   if (typeof a === "number") return a;
   if (a && typeof a.amount === "number") {
     const divisor = typeof a.minor_unit_conversion_rate === "number" && a.minor_unit_conversion_rate > 0
@@ -82,8 +83,29 @@ function extractAmount(bill: any): number | null {
       : 100;
     return a.amount / divisor;
   }
+  return null;
+}
+
+function extractAmount(bill: any): number | null {
+  const a = moneyValue(bill?.amount);
+  if (a != null) return a;
   if (typeof bill?.total_amount === "number") return bill.total_amount / 100;
   return null;
+}
+
+// Sum any vendor credits / payments already applied against this bill. Ramp's
+// `amount` is the gross invoice total; `applied_vendor_credits` holds amounts
+// that have been applied against it, so the outstanding balance owed is
+// `amount - applied credits`.
+function extractAppliedCredits(bill: any): number {
+  const credits = bill?.applied_vendor_credits;
+  if (!Array.isArray(credits)) return 0;
+  let total = 0;
+  for (const c of credits) {
+    const v = moneyValue(c?.amount ?? c);
+    if (v != null && !isNaN(v)) total += Math.abs(v);
+  }
+  return total;
 }
 
 function parseDate(input: any): Date | null {
