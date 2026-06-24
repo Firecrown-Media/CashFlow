@@ -1408,7 +1408,7 @@ export async function registerRoutes(
 
   app.post("/api/monthly-forecasts/bulk", async (req, res) => {
     try {
-      const { forecasts } = req.body;
+      const { forecasts, mode } = req.body;
       if (!Array.isArray(forecasts)) {
         return res.status(400).json({ message: "forecasts must be an array" });
       }
@@ -1435,7 +1435,9 @@ export async function registerRoutes(
         seen.add(key);
         rows.push({ month, label, amount: String(amountNum) });
       }
-      const saved = await storage.replaceMonthlyForecasts(rows);
+      const saved = mode === "merge"
+        ? await storage.mergeMonthlyForecasts(rows)
+        : await storage.replaceMonthlyForecasts(rows);
       res.json(saved);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to save monthly forecasts" });

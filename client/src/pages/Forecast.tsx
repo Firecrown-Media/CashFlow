@@ -108,6 +108,7 @@ export default function Forecast() {
   const [showForecastImport, setShowForecastImport] = useState(false);
   const [forecastPasteText, setForecastPasteText] = useState("");
   const [forecastImportMode, setForecastImportMode] = useState<"sign" | "outflows" | "inflows">("sign");
+  const [forecastImportMerge, setForecastImportMerge] = useState(false);
 
   const { data: bankBalanceData } = useQuery<BankBalance>({
     queryKey: ["/api/bank-balance"],
@@ -151,8 +152,8 @@ export default function Forecast() {
   }, [apInstallmentsData]);
 
   const saveForecastMutation = useMutation({
-    mutationFn: async (forecasts: { month: string; label: string; amount: number }[]) => {
-      const res = await apiRequest("POST", "/api/monthly-forecasts/bulk", { forecasts });
+    mutationFn: async (args: { forecasts: { month: string; label: string; amount: number }[]; mode: "replace" | "merge" }) => {
+      const res = await apiRequest("POST", "/api/monthly-forecasts/bulk", { forecasts: args.forecasts, mode: args.mode });
       return res.json();
     },
     onSuccess: (data: MonthlyForecast[]) => {
@@ -160,7 +161,7 @@ export default function Forecast() {
       setShowForecastImport(false);
       setForecastPasteText("");
       setViewMode("monthly");
-      toast({ title: "Forecast imported", description: `${data.length} forecast values saved. Switched to monthly view.` });
+      toast({ title: "Forecast imported", description: `Forecast now has ${data.length} values. Switched to monthly view.` });
     },
     onError: (error: any) => {
       toast({ title: "Failed to import forecast", description: error.message, variant: "destructive" });
@@ -1081,7 +1082,7 @@ export default function Forecast() {
               </Button>
               <h3 className="text-lg font-semibold" data-testid="text-breakdown-title">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
             </div>
-            <ScrollArea className="w-full">
+            <div className="w-full">
               {(() => {
                 const fmt = (v: number) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
                 const allApCats = Array.from(
@@ -1098,13 +1099,13 @@ export default function Forecast() {
                 ).sort();
                 const hasExcel = forecastData.some(p => p.isExcel);
                 return (
-              <div className="border rounded-lg overflow-hidden">
-              <Table>
+              <div className="relative max-h-[70vh] overflow-auto border rounded-lg">
+              <table className="w-full caption-bottom text-sm">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="sticky left-0 bg-background z-10 min-w-[200px]">Category</TableHead>
+                    <TableHead className="sticky left-0 top-0 bg-background z-30 min-w-[200px]">Category</TableHead>
                     {forecastData.map((p, i) => (
-                      <TableHead key={i} className="text-right min-w-[120px]">
+                      <TableHead key={i} className="text-right min-w-[120px] sticky top-0 bg-background z-20">
                         <div>{p.periodLabel}</div>
                         {p.isExcel && <div className="text-[10px] font-normal text-primary" data-testid={`label-excel-${i}`}>Excel forecast</div>}
                       </TableHead>
@@ -1249,11 +1250,11 @@ export default function Forecast() {
                     ))}
                   </TableRow>
                 </TableBody>
-              </Table>
+              </table>
               </div>
                 );
               })()}
-            </ScrollArea>
+            </div>
           </Card>
         )}
 
@@ -2130,7 +2131,7 @@ export default function Forecast() {
                     <li>First column = category names (Payroll, Rent, Sales, etc.).</li>
                     <li>Use the option below to say whether these rows are money in or money out.</li>
                   </ul>
-                  <p>Saving replaces any forecast you imported before.</p>
+                  <p>By default, saving replaces any forecast you imported before. To upload money-in and money-out separately, turn on <span className="font-medium">"Add to existing forecast"</span> below so the second import doesn't wipe the first.</p>
                 </div>
                 <div className="flex flex-col gap-1">
                   <Label className="text-sm">These rows are</Label>
@@ -2152,6 +2153,20 @@ export default function Forecast() {
                         : "Positive numbers are money in; negative numbers (or numbers in parentheses) are money out."}
                   </p>
                 </div>
+                <label className="flex items-start gap-2 cursor-pointer" data-testid="checkbox-forecast-merge-label">
+                  <Checkbox
+                    checked={forecastImportMerge}
+                    onCheckedChange={(v) => setForecastImportMerge(v === true)}
+                    data-testid="checkbox-forecast-merge"
+                    className="mt-0.5"
+                  />
+                  <span className="text-sm">
+                    Add to existing forecast
+                    <span className="block text-xs text-muted-foreground">
+                      Keep what's already imported and only update the categories in this paste. Leave off to replace the whole forecast.
+                    </span>
+                  </span>
+                </label>
                 <Textarea
                   value={forecastPasteText}
                   onChange={(e) => setForecastPasteText(e.target.value)}
@@ -2204,11 +2219,13 @@ export default function Forecast() {
             <div className="flex justify-end gap-2 pt-2 border-t mt-2">
               <Button variant="ghost" onClick={() => setShowForecastImport(false)} data-testid="button-forecast-cancel">Cancel</Button>
               <Button
-                onClick={() => saveForecastMutation.mutate(parsedForecast.rows)}
+                onClick={() => saveForecastMutation.mutate({ forecasts: parsedForecast.rows, mode: forecastImportMerge ? "merge" : "replace" })}
                 disabled={parsedForecast.rows.length === 0 || !!parsedForecast.error || saveForecastMutation.isPending}
                 data-testid="button-forecast-save"
               >
-                {saveForecastMutation.isPending ? "Saving..." : `Save ${parsedForecast.rows.length} values`}
+                {saveForecastMutation.isPending
+                  ? "Saving..."
+                  : `${forecastImportMerge ? "Add" : "Save"} ${parsedForecast.rows.length} values`}
               </Button>
             </div>
           </DialogContent>

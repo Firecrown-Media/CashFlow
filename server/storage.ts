@@ -60,7 +60,7 @@ import {
   type InsertMonthlyForecast,
   type PnlEntry,
 } from "@shared/schema";
-import { eq, isNull, inArray, sql } from "drizzle-orm";
+import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
 
 export function normalizeVendorName(name: string): string {
@@ -184,6 +184,7 @@ export interface IStorage {
   // Monthly Forecasts (Excel-imported long-term forecast)
   getMonthlyForecasts(): Promise<MonthlyForecast[]>;
   replaceMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
+  mergeMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
   deleteAllMonthlyForecasts(): Promise<void>;
 }
 
@@ -867,6 +868,20 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(monthlyForecasts);
       if (forecasts.length === 0) return [];
       return await tx.insert(monthlyForecasts).values(forecasts).returning();
+    });
+  }
+
+  // Add to the existing forecast: only the (month, category) pairs in this batch
+  // are overwritten; everything else (e.g. a prior inflows-only import) is kept.
+  async mergeMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]> {
+    return await db.transaction(async (tx) => {
+      for (const f of forecasts) {
+        await tx
+          .delete(monthlyForecasts)
+          .where(and(eq(monthlyForecasts.month, f.month), sql`lower(${monthlyForecasts.label}) = lower(${f.label})`));
+      }
+      if (forecasts.length > 0) await tx.insert(monthlyForecasts).values(forecasts);
+      return await tx.select().from(monthlyForecasts).orderBy(monthlyForecasts.month);
     });
   }
 
