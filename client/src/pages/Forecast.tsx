@@ -756,7 +756,10 @@ export default function Forecast() {
       }
     }
 
-    const sortedPeriods = Array.from(periodMap.entries()).sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
+    // Hide anything beyond 2026 for now.
+    const sortedPeriods = Array.from(periodMap.entries())
+      .filter(([, period]) => period.periodStart.getFullYear() <= 2026)
+      .sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
 
     let runningBalance = currentBalance;
     return sortedPeriods.map(([, period]) => {
