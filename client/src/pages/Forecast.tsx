@@ -81,6 +81,7 @@ export default function Forecast() {
   const [splitFrequency, setSplitFrequency] = useState<"weekly" | "biweekly" | "monthly">("weekly");
   const [splitStartDate, setSplitStartDate] = useState("");
   const [viewMode, setViewMode] = useState<"weekly" | "monthly">("weekly");
+  const [showBeyond2026, setShowBeyond2026] = useState(false);
   const [apFilterVendor, setApFilterVendor] = useState("");
   const [apFilterCategory, setApFilterCategory] = useState("");
   const [selectedApIds, setSelectedApIds] = useState<Set<number>>(new Set());
@@ -756,9 +757,9 @@ export default function Forecast() {
       }
     }
 
-    // Hide anything beyond 2026 for now.
+    // Hide anything beyond 2026 unless the user opts in to see 2027+.
     const sortedPeriods = Array.from(periodMap.entries())
-      .filter(([, period]) => period.periodStart.getFullYear() <= 2026)
+      .filter(([, period]) => showBeyond2026 || period.periodStart.getFullYear() <= 2026)
       .sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
 
     let runningBalance = currentBalance;
@@ -808,7 +809,7 @@ export default function Forecast() {
         endingBalance: round(runningBalance),
       };
     });
-  }, [bankBalanceData, forecastEvents, viewMode, excelByMonth]);
+  }, [bankBalanceData, forecastEvents, viewMode, excelByMonth, showBeyond2026]);
 
   const summaryMetrics = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
@@ -1019,6 +1020,14 @@ export default function Forecast() {
                   Monthly
                 </Button>
               </div>
+              <Button
+                variant={showBeyond2026 ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowBeyond2026((v) => !v)}
+                data-testid="button-toggle-beyond-2026"
+              >
+                {showBeyond2026 ? "Hide 2027+" : "Show 2027+"}
+              </Button>
             </div>
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
