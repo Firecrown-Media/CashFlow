@@ -854,10 +854,10 @@ export default function Forecast() {
     const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; manualIn: number; apCategory?: string; manualCategory?: string; manualInCategory?: string; apId?: number; arId?: number }> = [];
 
     arWithProjectedDates.forEach(ar => {
-      // In-collections invoices and credit balances (negative Total Due from the
-      // "Cash & Credits" column) are not invoices due, so they are excluded from
-      // the projected inflows.
-      if (ar.inCollections || Number(ar.amount) <= 0) return;
+      // In-collections invoices, written-off invoices, and credit balances
+      // (negative Total Due from the "Cash & Credits" column) are not invoices
+      // expected to be collected, so they are excluded from projected inflows.
+      if (ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) return;
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
       events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, manualIn: 0, arId: ar.id });
@@ -2712,7 +2712,7 @@ export default function Forecast() {
                 </TableHeader>
                 <TableBody>
                   {arWithProjectedDates.map((ar) => (
-                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`} className={(ar.inCollections || Number(ar.amount) <= 0) ? "opacity-60" : ""}>
+                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`} className={(ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) ? "opacity-60" : ""}>
                       <TableCell className="font-medium">
                         {ar.customerName}
                         {ar.inCollections && (
@@ -2720,7 +2720,12 @@ export default function Forecast() {
                             In Collections
                           </Badge>
                         )}
-                        {!ar.inCollections && Number(ar.amount) <= 0 && (
+                        {ar.writtenOff && (
+                          <Badge variant="outline" className="ml-2 text-destructive border-destructive" data-testid={`badge-writeoff-${ar.id}`}>
+                            Written Off
+                          </Badge>
+                        )}
+                        {!ar.inCollections && !ar.writtenOff && Number(ar.amount) <= 0 && (
                           <Badge variant="outline" className="ml-2 text-muted-foreground" data-testid={`badge-credit-${ar.id}`}>
                             Credit on account
                           </Badge>
@@ -2748,9 +2753,11 @@ export default function Forecast() {
                       <TableCell className="font-mono font-semibold text-primary">
                         {ar.inCollections
                           ? <span className="text-muted-foreground">Excluded</span>
-                          : Number(ar.amount) <= 0
-                            ? <span className="text-muted-foreground">Credit</span>
-                            : format(ar.projectedCollectionDate, "MM/dd/yyyy")}
+                          : ar.writtenOff
+                            ? <span className="text-muted-foreground">Written off</span>
+                            : Number(ar.amount) <= 0
+                              ? <span className="text-muted-foreground">Credit</span>
+                              : format(ar.projectedCollectionDate, "MM/dd/yyyy")}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -2770,11 +2777,14 @@ export default function Forecast() {
         {/* Customer Payment History */}
         {customerHistory.length > 0 && (
           <Card className="p-6">
-            <h3 className="text-lg font-semibold mb-4">Customer Payment History</h3>
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="text-lg font-semibold">Customer Payment History</h3>
+              <span className="text-sm text-muted-foreground" data-testid="text-customer-history-count">{customerHistory.length} customers</span>
+            </div>
             <p className="text-sm text-muted-foreground mb-3">Average days to pay calculated from AR aging data</p>
-            <div className="border rounded-lg overflow-hidden">
+            <ScrollArea className="h-64 border rounded-lg">
               <Table>
-                <TableHeader>
+                <TableHeader className="sticky top-0 bg-background z-10">
                   <TableRow>
                     <TableHead>Customer</TableHead>
                     <TableHead className="text-right">Avg Days to Pay</TableHead>
@@ -2795,7 +2805,7 @@ export default function Forecast() {
                   ))}
                 </TableBody>
               </Table>
-            </div>
+            </ScrollArea>
           </Card>
         )}
       </main>

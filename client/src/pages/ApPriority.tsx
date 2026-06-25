@@ -68,6 +68,8 @@ export default function ApPriority() {
   });
 
   const [newVendor, setNewVendor] = useState("");
+  const [customVendor, setCustomVendor] = useState("");
+  const [vendorMode, setVendorMode] = useState<"ap" | "custom">("ap");
   const [newStatus, setNewStatus] = useState<ApPriorityStatus>("critical");
   const [newNote, setNewNote] = useState("");
 
@@ -138,16 +140,22 @@ export default function ApPriority() {
   });
 
   const handleFlag = () => {
-    if (!newVendor) {
-      toast({ title: "Pick a vendor", description: "Choose a vendor to flag.", variant: "destructive" });
+    const vendorName = vendorMode === "custom" ? customVendor.trim() : newVendor;
+    if (!vendorName) {
+      toast({ title: "Pick a vendor", description: vendorMode === "custom" ? "Enter a vendor name to flag." : "Choose a vendor to flag.", variant: "destructive" });
+      return;
+    }
+    if (vendorMode === "custom" && flaggedSet.has(normVendor(vendorName))) {
+      toast({ title: "Already flagged", description: `${vendorName} is already on the list.`, variant: "destructive" });
       return;
     }
     upsertMutation.mutate(
-      { vendorName: newVendor, status: newStatus, note: newNote.trim() || null },
+      { vendorName, status: newStatus, note: newNote.trim() || null },
       {
         onSuccess: () => {
-          toast({ title: "Vendor flagged", description: `${newVendor} marked ${STATUS_META[newStatus].label}.` });
+          toast({ title: "Vendor flagged", description: `${vendorName} marked ${STATUS_META[newStatus].label}.` });
           setNewVendor("");
+          setCustomVendor("");
           setNewNote("");
           setNewStatus("critical");
         },
@@ -231,25 +239,46 @@ export default function ApPriority() {
           <CardHeader>
             <CardTitle>Flag a vendor</CardTitle>
             <CardDescription>
-              Pick a vendor from Accounts Payable Aging and set their priority status.
+              Pick a vendor from Accounts Payable Aging, or add a misc vendor that isn't in Ramp/AP, and set their priority status.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="flex flex-col gap-3 md:flex-row md:items-end">
               <div className="flex-1 min-w-0">
                 <label className="text-sm font-medium mb-1 block">Vendor</label>
-                <Select value={newVendor} onValueChange={setNewVendor}>
-                  <SelectTrigger data-testid="select-new-vendor">
-                    <SelectValue placeholder={availableVendors.length ? "Select a vendor" : "All vendors are flagged"} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {availableVendors.map((v) => (
-                      <SelectItem key={v.vendorName} value={v.vendorName}>
-                        {v.vendorName} — {fmtMoney(v.outstanding)} ({v.invoiceCount})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="flex gap-2">
+                  <Select value={vendorMode} onValueChange={(v) => setVendorMode(v as "ap" | "custom")}>
+                    <SelectTrigger className="w-36 shrink-0" data-testid="select-vendor-mode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ap">From AP aging</SelectItem>
+                      <SelectItem value="custom">Other vendor</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {vendorMode === "custom" ? (
+                    <Input
+                      className="flex-1 min-w-0"
+                      placeholder="Enter vendor name"
+                      value={customVendor}
+                      onChange={(e) => setCustomVendor(e.target.value)}
+                      data-testid="input-custom-vendor"
+                    />
+                  ) : (
+                    <Select value={newVendor} onValueChange={setNewVendor}>
+                      <SelectTrigger className="flex-1 min-w-0" data-testid="select-new-vendor">
+                        <SelectValue placeholder={availableVendors.length ? "Select a vendor" : "All vendors are flagged"} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableVendors.map((v) => (
+                          <SelectItem key={v.vendorName} value={v.vendorName}>
+                            {v.vendorName} — {fmtMoney(v.outstanding)} ({v.invoiceCount})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
               </div>
               <div className="w-full md:w-56">
                 <label className="text-sm font-medium mb-1 block">Status</label>
@@ -275,7 +304,7 @@ export default function ApPriority() {
               </div>
               <Button
                 onClick={handleFlag}
-                disabled={upsertMutation.isPending || !newVendor}
+                disabled={upsertMutation.isPending || (vendorMode === "custom" ? !customVendor.trim() : !newVendor)}
                 data-testid="button-flag-vendor"
               >
                 <Flag className="w-4 h-4 mr-2" />
@@ -317,7 +346,12 @@ export default function ApPriority() {
                       const rollup = vendorRollups.get(normVendor(p.vendorName));
                       return (
                         <TableRow key={p.id} data-testid={`row-priority-${p.id}`}>
-                          <TableCell className="font-medium" data-testid={`text-vendor-${p.id}`}>{p.vendorName}</TableCell>
+                          <TableCell className="font-medium" data-testid={`text-vendor-${p.id}`}>
+                            {p.vendorName}
+                            {!rollup && (
+                              <span className="ml-2 text-xs text-muted-foreground font-normal" data-testid={`text-not-in-ap-${p.id}`}>Not in AP</span>
+                            )}
+                          </TableCell>
                           <TableCell>
                             <Select
                               value={p.status}

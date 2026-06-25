@@ -1297,6 +1297,11 @@ export async function registerRoutes(
           // An amount in the "Collections" aging bucket means the invoice is in
           // collections and should not be projected as an inflow.
           const inCollections = collectionsAmount > 0;
+          const writeOffStr = row["Write Off"] || row["Write-Off"] || row["Write off"] || row["write_off"] || row["Written Off"] || row["Writeoff"] || row["Bad Debt"] || "";
+          const writeOffAmount = parseFloat((writeOffStr || "").replace(/[,$]/g, "")) || 0;
+          // An amount in the "Write Off" aging bucket means the invoice has been
+          // written off and should not be projected as an inflow.
+          const writtenOff = writeOffAmount > 0;
 
           if (!customerName.trim()) {
             errors.push({ row: i + 2, reason: "Missing customer name" });
@@ -1330,6 +1335,7 @@ export async function registerRoutes(
             daysPastDue: isNaN(daysPastDue) ? 0 : daysPastDue,
             status: "open",
             inCollections,
+            writtenOff,
             importBatchId: batchId,
           });
         } catch (err) {

@@ -227,6 +227,7 @@ export const arAging = pgTable("ar_aging", {
   daysPastDue: integer("days_past_due").default(0),
   status: text("status").notNull().default("open"),
   inCollections: boolean("in_collections").default(false),
+  writtenOff: boolean("written_off").default(false),
   importBatchId: text("import_batch_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
