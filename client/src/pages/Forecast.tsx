@@ -89,7 +89,15 @@ export default function Forecast() {
   const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
   const [bulkCategoryInput, setBulkCategoryInput] = useState("");
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
-  const [breakdownCollapsed, setBreakdownCollapsed] = useState(false);
+  const BREAKDOWN_SECTIONS = ["ap", "manual", "excelIn", "excelOut"] as const;
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+  const toggleSection = (key: string) =>
+    setCollapsedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const [drilldownCategory, setDrilldownCategory] = useState<string | null>(null);
   const [drilldownPeriodIndex, setDrilldownPeriodIndex] = useState<number | null>(null);
   const [drilldownType, setDrilldownType] = useState<"ap" | "ar">("ap");
@@ -1074,11 +1082,11 @@ export default function Forecast() {
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7"
-                onClick={() => setBreakdownCollapsed((c) => !c)}
-                aria-label={breakdownCollapsed ? "Expand breakdown" : "Collapse breakdown"}
+                onClick={() => setCollapsedSections((prev) => prev.size >= BREAKDOWN_SECTIONS.length ? new Set() : new Set(BREAKDOWN_SECTIONS))}
+                aria-label={collapsedSections.size >= BREAKDOWN_SECTIONS.length ? "Expand all categories" : "Collapse all categories"}
                 data-testid="button-toggle-breakdown-collapse"
               >
-                {breakdownCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                {collapsedSections.size >= BREAKDOWN_SECTIONS.length ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </Button>
               <h3 className="text-lg font-semibold" data-testid="text-breakdown-title">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
             </div>
@@ -1137,7 +1145,16 @@ export default function Forecast() {
                   </TableRow>
 
                   <TableRow className="border-t-2 bg-muted/20" data-testid="row-ap-total">
-                    <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">- AP Aging Total</TableCell>
+                    <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">
+                      {allApCats.length > 0 ? (
+                        <button type="button" onClick={() => toggleSection("ap")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-ap">
+                          {collapsedSections.has("ap") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          <span>- AP Aging Total</span>
+                        </button>
+                      ) : (
+                        <span>- AP Aging Total</span>
+                      )}
+                    </TableCell>
                     {forecastData.map((p, i) => {
                       const allApIds = Object.values(p.apIdsByCategory).flat();
                       return (
@@ -1153,7 +1170,7 @@ export default function Forecast() {
                     })}
                   </TableRow>
 
-                  {!breakdownCollapsed && allApCats.map(cat => (
+                  {!collapsedSections.has("ap") && allApCats.map(cat => (
                     <TableRow key={`ap-${cat}`} data-testid={`row-ap-cat-${cat}`}>
                       <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
                       {forecastData.map((p, i) => {
@@ -1172,17 +1189,22 @@ export default function Forecast() {
                     </TableRow>
                   ))}
 
-                  {!breakdownCollapsed && allManualCats.length > 0 && (
+                  {allManualCats.length > 0 && (
                     <>
                       <TableRow className="border-t-2 bg-muted/20" data-testid="row-manual-total">
-                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">- Other Outflows Total</TableCell>
+                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">
+                          <button type="button" onClick={() => toggleSection("manual")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-manual">
+                            {collapsedSections.has("manual") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            <span>- Other Outflows Total</span>
+                          </button>
+                        </TableCell>
                         {forecastData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-destructive font-medium">
                             {p.manualOut > 0 ? fmt(p.manualOut) : "-"}
                           </TableCell>
                         ))}
                       </TableRow>
-                      {allManualCats.map(cat => (
+                      {!collapsedSections.has("manual") && allManualCats.map(cat => (
                         <TableRow key={`manual-${cat}`} data-testid={`row-manual-cat-${cat}`}>
                           <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
                           {forecastData.map((p, i) => (
@@ -1198,14 +1220,19 @@ export default function Forecast() {
                   {allExcelInCats.length > 0 && (
                     <>
                       <TableRow className="border-t-2 bg-muted/20" data-testid="row-excel-in-total">
-                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-foreground font-medium">+ Forecast Inflows</TableCell>
+                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-foreground font-medium">
+                          <button type="button" onClick={() => toggleSection("excelIn")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-excel-in">
+                            {collapsedSections.has("excelIn") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            <span>+ Forecast Inflows</span>
+                          </button>
+                        </TableCell>
                         {forecastData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-foreground font-medium">
                             {p.isExcel && p.excelIn > 0 ? fmt(p.excelIn) : "-"}
                           </TableCell>
                         ))}
                       </TableRow>
-                      {!breakdownCollapsed && allExcelInCats.map(cat => (
+                      {!collapsedSections.has("excelIn") && allExcelInCats.map(cat => (
                         <TableRow key={`excel-in-${cat}`} data-testid={`row-excel-in-cat-${cat}`}>
                           <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
                           {forecastData.map((p, i) => (
@@ -1221,14 +1248,19 @@ export default function Forecast() {
                   {allExcelOutCats.length > 0 && (
                     <>
                       <TableRow className="border-t-2 bg-muted/20" data-testid="row-excel-out-total">
-                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">- Forecast Outflows</TableCell>
+                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">
+                          <button type="button" onClick={() => toggleSection("excelOut")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-excel-out">
+                            {collapsedSections.has("excelOut") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            <span>- Forecast Outflows</span>
+                          </button>
+                        </TableCell>
                         {forecastData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-destructive font-medium">
                             {p.isExcel && p.excelOut > 0 ? fmt(p.excelOut) : "-"}
                           </TableCell>
                         ))}
                       </TableRow>
-                      {!breakdownCollapsed && allExcelOutCats.map(cat => (
+                      {!collapsedSections.has("excelOut") && allExcelOutCats.map(cat => (
                         <TableRow key={`excel-out-${cat}`} data-testid={`row-excel-out-cat-${cat}`}>
                           <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
                           {forecastData.map((p, i) => (
