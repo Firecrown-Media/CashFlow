@@ -166,6 +166,7 @@ export interface IStorage {
   getApVendorPriorities(): Promise<ApVendorPriority[]>;
   upsertApVendorPriority(vendorName: string, status: ApPriorityStatus, note: string | null, invoiceNumber: string | null): Promise<ApVendorPriority>;
   deleteApVendorPriority(vendorName: string): Promise<boolean>;
+  removePaidVendorPriorities(previousAp: ApAging[], currentAp: ApAging[]): Promise<number>;
 
   // AR Aging
   getArAging(): Promise<ArAging[]>;
@@ -807,6 +808,49 @@ export class DatabaseStorage implements IStorage {
       .where(eq(apVendorPriorities.id, match.id))
       .returning({ id: apVendorPriorities.id });
     return result.length > 0;
+  }
+
+  // Remove vendor flags whose underlying AP was paid off (e.g. after a Ramp
+  // sync removes paid bills from the open-bills list). A flag is only dropped
+  // when its target was present BEFORE the refresh but is gone AFTER it, so
+  // custom/non-AP flags (never in AP to begin with) are never touched.
+  async removePaidVendorPriorities(previousAp: ApAging[], currentAp: ApAging[]): Promise<number> {
+    const invKey = (vendor: string, invoice: string) =>
+      `${normalizeVendorName(vendor)}||${invoice.trim().toLowerCase()}`;
+
+    const prevInvoices = new Set<string>();
+    const prevVendors = new Set<string>();
+    for (const ap of previousAp) {
+      prevVendors.add(normalizeVendorName(ap.vendorName));
+      if (ap.invoiceNumber) prevInvoices.add(invKey(ap.vendorName, ap.invoiceNumber));
+    }
+    const currInvoices = new Set<string>();
+    const currVendors = new Set<string>();
+    for (const ap of currentAp) {
+      currVendors.add(normalizeVendorName(ap.vendorName));
+      if (ap.invoiceNumber) currInvoices.add(invKey(ap.vendorName, ap.invoiceNumber));
+    }
+
+    const priorities = await db.select().from(apVendorPriorities);
+    const idsToRemove: number[] = [];
+    for (const p of priorities) {
+      const vendorNorm = normalizeVendorName(p.vendorName);
+      if (p.invoiceNumber) {
+        const key = invKey(p.vendorName, p.invoiceNumber);
+        // Invoice-scoped flag: drop it when that specific invoice was paid off.
+        if (prevInvoices.has(key) && !currInvoices.has(key)) idsToRemove.push(p.id);
+      } else {
+        // Vendor-level flag: drop it once all of the vendor's bills are gone.
+        if (prevVendors.has(vendorNorm) && !currVendors.has(vendorNorm)) idsToRemove.push(p.id);
+      }
+    }
+
+    if (idsToRemove.length === 0) return 0;
+    const result = await db
+      .delete(apVendorPriorities)
+      .where(inArray(apVendorPriorities.id, idsToRemove))
+      .returning({ id: apVendorPriorities.id });
+    return result.length;
   }
 
   // AR Aging methods

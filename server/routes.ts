@@ -1244,12 +1244,17 @@ export async function registerRoutes(
         }
       }
 
+      // Drop vendor priority flags whose bills/invoices were paid off in Ramp
+      // (present before this sync, gone after it).
+      const flagsRemoved = await storage.removePaidVendorPriorities(existingAp, created);
+
       res.json({
         message: "Ramp AP aging sync complete",
         importedCount: created.length,
         skippedCount: skipped,
         rawCount,
         overridesRestored,
+        flagsRemoved,
         skipReasons,
       });
     } catch (err: any) {

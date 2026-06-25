@@ -68,6 +68,14 @@ interface InvoiceInfo {
 // dropdown (an empty SelectItem value is not allowed by the component).
 const ALL_INVOICES = "__all__";
 
+// A real, identifiable invoice number. Ramp uses "N/A" as a placeholder for
+// bills with no invoice number, and several of those can't be told apart, so
+// they can't be used to scope a flag to a single bill.
+const isRealInvoice = (inv: string | null | undefined) => {
+  const v = (inv ?? "").trim();
+  return v !== "" && v.toLowerCase() !== "n/a";
+};
+
 export default function ApPriority() {
   const { toast } = useToast();
 
@@ -123,7 +131,7 @@ export default function ApPriority() {
     for (const ap of apAging) {
       const display = ap.vendorName.trim();
       const inv = (ap.invoiceNumber ?? "").trim();
-      if (!display || !inv) continue;
+      if (!display || !isRealInvoice(inv)) continue;
       const due = ap.dueDate ? new Date(ap.dueDate) : null;
       const validDue = due && !isNaN(due.getTime()) ? due : null;
       const daysPast = validDue ? Math.floor((now - validDue.getTime()) / 86400000) : 0;
@@ -155,7 +163,7 @@ export default function ApPriority() {
     if (vendorMode !== "ap" || !newVendor) return [] as InvoiceInfo[];
     const key = normVendor(newVendor);
     return apAging
-      .filter((ap) => normVendor(ap.vendorName) === key && (ap.invoiceNumber ?? "").trim())
+      .filter((ap) => normVendor(ap.vendorName) === key && isRealInvoice(ap.invoiceNumber))
       .map((ap) => invoiceMap.get(`${key}||${(ap.invoiceNumber ?? "").trim()}`))
       .filter((x): x is InvoiceInfo => Boolean(x))
       .sort((a, b) => b.daysPastDue - a.daysPastDue);
