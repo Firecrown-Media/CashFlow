@@ -161,6 +161,7 @@ export default function Forecast() {
   const [showBeyond2026, setShowBeyond2026] = useState(false);
   const [apFilterVendor, setApFilterVendor] = useState("");
   const [apFilterCategory, setApFilterCategory] = useState("");
+  const [breakdownVendor, setBreakdownVendor] = useState("");
   const [selectedApIds, setSelectedApIds] = useState<Set<number>>(new Set());
   const [bulkDateInput, setBulkDateInput] = useState("");
   const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
@@ -851,7 +852,7 @@ export default function Forecast() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; manualIn: number; apCategory?: string; manualCategory?: string; manualInCategory?: string; apId?: number; arId?: number }> = [];
+    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; manualIn: number; apCategory?: string; manualCategory?: string; manualInCategory?: string; apId?: number; arId?: number; apVendor?: string }> = [];
 
     arWithProjectedDates.forEach(ar => {
       // In-collections invoices, written-off invoices, and credit balances
@@ -875,7 +876,7 @@ export default function Forecast() {
           if (payDate < today) payDate.setTime(today.getTime());
           const amt = Number(inst.amount);
           planned += amt;
-          events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
+          events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName });
         });
         // Any unscheduled remainder still falls due at the bill's normal pay
         // date so the full balance is never dropped from the forecast.
@@ -883,13 +884,13 @@ export default function Forecast() {
         if (remainder > 0.005) {
           const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
           if (payDate < today) payDate.setTime(today.getTime());
-          events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
+          events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName });
         }
         return;
       }
       const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
+      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName });
     });
 
     manualOutflowsData.forEach(outflow => {
@@ -928,12 +929,22 @@ export default function Forecast() {
     return events;
   }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice]);
 
-  const forecastData = useMemo(() => {
+  // Builds the period-by-period forecast. `vendorKey` (normalized) optionally
+  // scopes the result to a single vendor's AP outflows for the breakdown table's
+  // vendor filter; passing "" produces the full, unfiltered forecast used by the
+  // summary metrics and the projection chart.
+  const computeForecast = (vendorKey: string) => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
     const isMonthly = viewMode === "monthly";
-    // Excel/grid forecast only applies in the monthly view (the data is monthly).
-    const excelMonths = isMonthly ? new Set(excelByMonth.keys()) : new Set<string>();
-    if (forecastEvents.length === 0 && excelMonths.size === 0) return [];
+    // When a vendor filter is active, keep just that vendor's AP events and drop
+    // AR / manual / Excel rows (which aren't vendor-specific).
+    const scopedEvents = vendorKey
+      ? forecastEvents.filter(e => e.apVendor && normalizeVendorKey(e.apVendor) === vendorKey)
+      : forecastEvents;
+    // Excel/grid forecast only applies in the monthly view (the data is monthly)
+    // and is suppressed while filtering by vendor.
+    const excelMonths = (isMonthly && !vendorKey) ? new Set(excelByMonth.keys()) : new Set<string>();
+    if (scopedEvents.length === 0 && excelMonths.size === 0) return [];
 
     const emptyPeriod = (periodStart: Date) => ({
       periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, manualIn: 0,
@@ -945,7 +956,7 @@ export default function Forecast() {
 
     const periodMap = new Map<string, ReturnType<typeof emptyPeriod>>();
 
-    forecastEvents.forEach(event => {
+    scopedEvents.forEach(event => {
       let periodKey: string;
       let periodStart: Date;
 
@@ -990,7 +1001,8 @@ export default function Forecast() {
     // Merge Excel/grid forecast rows ADDITIVELY into the same monthly periods
     // (monthly view only). These add to AR/AP/manual flows rather than replacing
     // them, so a typed forecast and imported invoices can coexist in one month.
-    if (isMonthly) {
+    // Suppressed while a vendor filter is active.
+    if (isMonthly && !vendorKey) {
       for (const [month, rows] of Array.from(excelByMonth.entries())) {
         const periodStart = startOfMonth(new Date(`${month}-01T00:00:00`));
         if (!periodMap.has(month)) periodMap.set(month, emptyPeriod(periodStart));
@@ -1064,7 +1076,29 @@ export default function Forecast() {
         endingBalance: round(runningBalance),
       };
     });
-  }, [bankBalanceData, forecastEvents, viewMode, excelByMonth, showBeyond2026]);
+  };
+
+  // Full, unfiltered forecast — powers the summary metrics and projection chart.
+  const forecastData = useMemo(
+    () => computeForecast(""),
+    [bankBalanceData, forecastEvents, viewMode, excelByMonth, showBeyond2026],
+  );
+
+  // Forecast scoped to the selected vendor (if any) — powers only the breakdown
+  // table. Falls back to the full forecast when no vendor is selected.
+  const breakdownData = useMemo(
+    () => (breakdownVendor ? computeForecast(normalizeVendorKey(breakdownVendor)) : forecastData),
+    [bankBalanceData, forecastEvents, viewMode, excelByMonth, showBeyond2026, breakdownVendor, forecastData],
+  );
+
+  const breakdownVendorOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    apAgingData.forEach(ap => {
+      const key = normalizeVendorKey(ap.vendorName);
+      if (key && !seen.has(key)) seen.set(key, ap.vendorName.trim());
+    });
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [apAgingData]);
 
   const summaryMetrics = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
@@ -1335,24 +1369,53 @@ export default function Forecast() {
                 {collapsedSections.size >= BREAKDOWN_SECTIONS.length ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </Button>
               <h3 className="text-lg font-semibold" data-testid="text-breakdown-title">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
+              <div className="ml-auto flex items-center gap-2">
+                <Filter className="w-4 h-4 text-muted-foreground" />
+                <Select value={breakdownVendor || "__all__"} onValueChange={(val) => setBreakdownVendor(val === "__all__" ? "" : val)}>
+                  <SelectTrigger className="w-[220px] h-9" data-testid="select-breakdown-vendor">
+                    <SelectValue placeholder="All vendors" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">All vendors</SelectItem>
+                    {breakdownVendorOptions.map((v) => (
+                      <SelectItem key={v} value={v}>{v}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {breakdownVendor && (
+                  <Button variant="ghost" size="sm" className="h-9" onClick={() => setBreakdownVendor("")} data-testid="button-clear-breakdown-vendor">
+                    <X className="w-4 h-4" />
+                  </Button>
+                )}
+              </div>
             </div>
+            {breakdownVendor && (
+              <p className="text-sm text-muted-foreground mb-3" data-testid="text-breakdown-vendor-active">
+                Showing forecasted payments for <span className="font-medium text-foreground">{breakdownVendor}</span> only.
+              </p>
+            )}
+            {breakdownData.length === 0 ? (
+              <div className="text-sm text-muted-foreground py-8 text-center border rounded-lg" data-testid="text-breakdown-empty">
+                No forecasted payments for this vendor in the selected period.
+              </div>
+            ) : (
             <div className="w-full">
               {(() => {
                 const fmt = (v: number) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
                 const allApCats = Array.from(
-                  new Set(forecastData.flatMap(p => Object.keys(p.apByCategory)))
+                  new Set(breakdownData.flatMap(p => Object.keys(p.apByCategory)))
                 ).sort((a, b) => a === "Uncategorized" ? 1 : b === "Uncategorized" ? -1 : a.localeCompare(b));
                 const allManualCats = Array.from(
-                  new Set(forecastData.flatMap(p => Object.keys(p.manualByCategory)))
+                  new Set(breakdownData.flatMap(p => Object.keys(p.manualByCategory)))
                 ).sort();
                 const allManualInCats = Array.from(
-                  new Set(forecastData.flatMap(p => Object.keys(p.manualInByCategory)))
+                  new Set(breakdownData.flatMap(p => Object.keys(p.manualInByCategory)))
                 ).sort();
                 const allExcelInCats = Array.from(
-                  new Set(forecastData.flatMap(p => Object.keys(p.excelInByCategory)))
+                  new Set(breakdownData.flatMap(p => Object.keys(p.excelInByCategory)))
                 ).sort();
                 const allExcelOutCats = Array.from(
-                  new Set(forecastData.flatMap(p => Object.keys(p.excelOutByCategory)))
+                  new Set(breakdownData.flatMap(p => Object.keys(p.excelOutByCategory)))
                 ).sort();
                 return (
               <div className="relative max-h-[70vh] overflow-auto border rounded-lg">
@@ -1360,7 +1423,7 @@ export default function Forecast() {
                 <TableHeader>
                   <TableRow>
                     <TableHead className="sticky left-0 top-0 bg-background z-30 min-w-[200px]">Category</TableHead>
-                    {forecastData.map((p, i) => (
+                    {breakdownData.map((p, i) => (
                       <TableHead key={i} className="text-right min-w-[120px] sticky top-0 bg-background z-20">
                         <div>{p.periodLabel}</div>
                       </TableHead>
@@ -1368,18 +1431,21 @@ export default function Forecast() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {!breakdownVendor && (
                   <TableRow className="bg-muted/30 font-semibold" data-testid="row-beginning-balance">
                     <TableCell className="sticky left-0 bg-muted/30 z-10">Beginning Balance</TableCell>
-                    {forecastData.map((p, i) => (
+                    {breakdownData.map((p, i) => (
                       <TableCell key={i} className={`text-right font-mono ${p.beginningBalance >= 0 ? "text-foreground" : "text-destructive"}`}>
                         {fmt(p.beginningBalance)}
                       </TableCell>
                     ))}
                   </TableRow>
+                  )}
 
+                  {!breakdownVendor && (
                   <TableRow className="border-t-2" data-testid="row-ar-collections">
                     <TableCell className="sticky left-0 bg-background z-10 text-foreground font-medium">+ AR Collections</TableCell>
-                    {forecastData.map((p, i) => (
+                    {breakdownData.map((p, i) => (
                       <TableCell
                         key={i}
                         className={`text-right font-mono text-foreground ${p.arIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
@@ -1390,6 +1456,7 @@ export default function Forecast() {
                       </TableCell>
                     ))}
                   </TableRow>
+                  )}
 
                   {allManualInCats.length > 0 && (
                     <>
@@ -1400,7 +1467,7 @@ export default function Forecast() {
                             <span>+ Recurring Inflows</span>
                           </button>
                         </TableCell>
-                        {forecastData.map((p, i) => (
+                        {breakdownData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-foreground font-medium">
                             {p.manualIn > 0 ? fmt(p.manualIn) : "-"}
                           </TableCell>
@@ -1409,7 +1476,7 @@ export default function Forecast() {
                       {!collapsedSections.has("manualIn") && allManualInCats.map(cat => (
                         <TableRow key={`manual-in-${cat}`} data-testid={`row-manual-in-cat-${cat}`}>
                           <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                          {forecastData.map((p, i) => (
+                          {breakdownData.map((p, i) => (
                             <TableCell key={i} className="text-right font-mono text-foreground text-sm">
                               {p.manualInByCategory[cat] ? fmt(p.manualInByCategory[cat]) : "-"}
                             </TableCell>
@@ -1430,7 +1497,7 @@ export default function Forecast() {
                         <span>- AP Aging Total</span>
                       )}
                     </TableCell>
-                    {forecastData.map((p, i) => {
+                    {breakdownData.map((p, i) => {
                       const allApIds = Object.values(p.apIdsByCategory).flat();
                       return (
                       <TableCell
@@ -1448,7 +1515,7 @@ export default function Forecast() {
                   {!collapsedSections.has("ap") && allApCats.map(cat => (
                     <TableRow key={`ap-${cat}`} data-testid={`row-ap-cat-${cat}`}>
                       <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                      {forecastData.map((p, i) => {
+                      {breakdownData.map((p, i) => {
                         const ids = p.apIdsByCategory[cat] || [];
                         return (
                         <TableCell
@@ -1473,7 +1540,7 @@ export default function Forecast() {
                             <span>- Other Outflows Total</span>
                           </button>
                         </TableCell>
-                        {forecastData.map((p, i) => (
+                        {breakdownData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-destructive font-medium">
                             {p.manualOut > 0 ? fmt(p.manualOut) : "-"}
                           </TableCell>
@@ -1482,7 +1549,7 @@ export default function Forecast() {
                       {!collapsedSections.has("manual") && allManualCats.map(cat => (
                         <TableRow key={`manual-${cat}`} data-testid={`row-manual-cat-${cat}`}>
                           <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                          {forecastData.map((p, i) => (
+                          {breakdownData.map((p, i) => (
                             <TableCell key={i} className="text-right font-mono text-destructive text-sm">
                               {p.manualByCategory[cat] ? fmt(p.manualByCategory[cat]) : "-"}
                             </TableCell>
@@ -1501,7 +1568,7 @@ export default function Forecast() {
                             <span>+ Forecast Inflows</span>
                           </button>
                         </TableCell>
-                        {forecastData.map((p, i) => (
+                        {breakdownData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-foreground font-medium">
                             {p.excelIn > 0 ? fmt(p.excelIn) : "-"}
                           </TableCell>
@@ -1510,7 +1577,7 @@ export default function Forecast() {
                       {!collapsedSections.has("excelIn") && allExcelInCats.map(cat => (
                         <TableRow key={`excel-in-${cat}`} data-testid={`row-excel-in-cat-${cat}`}>
                           <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                          {forecastData.map((p, i) => (
+                          {breakdownData.map((p, i) => (
                             <TableCell key={i} className="text-right font-mono text-foreground text-sm">
                               {p.excelInByCategory[cat] ? fmt(p.excelInByCategory[cat]) : "-"}
                             </TableCell>
@@ -1529,7 +1596,7 @@ export default function Forecast() {
                             <span>- Forecast Outflows</span>
                           </button>
                         </TableCell>
-                        {forecastData.map((p, i) => (
+                        {breakdownData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-destructive font-medium">
                             {p.excelOut > 0 ? fmt(p.excelOut) : "-"}
                           </TableCell>
@@ -1538,7 +1605,7 @@ export default function Forecast() {
                       {!collapsedSections.has("excelOut") && allExcelOutCats.map(cat => (
                         <TableRow key={`excel-out-${cat}`} data-testid={`row-excel-out-cat-${cat}`}>
                           <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                          {forecastData.map((p, i) => (
+                          {breakdownData.map((p, i) => (
                             <TableCell key={i} className="text-right font-mono text-destructive text-sm">
                               {p.excelOutByCategory[cat] ? fmt(p.excelOutByCategory[cat]) : "-"}
                             </TableCell>
@@ -1548,28 +1615,31 @@ export default function Forecast() {
                     </>
                   )}
 
+                  {!breakdownVendor && (
                   <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-ending-balance">
                     <TableCell className="sticky left-0 bg-muted/30 z-10">Ending Balance</TableCell>
-                    {forecastData.map((p, i) => (
+                    {breakdownData.map((p, i) => (
                       <TableCell key={i} className={`text-right font-mono font-bold ${p.endingBalance >= 0 ? "text-foreground" : "text-destructive"}`}>
                         {fmt(p.endingBalance)}
                       </TableCell>
                     ))}
                   </TableRow>
+                  )}
                 </TableBody>
               </table>
               </div>
                 );
               })()}
             </div>
+            )}
           </Card>
         )}
 
         {/* Drilldown Dialog */}
         <Dialog open={drilldownPeriodIndex !== null} onOpenChange={(open) => { if (!open) { setDrilldownPeriodIndex(null); setDrilldownCategory(null); setDrilldownEditId(null); } }}>
           <DialogContent className="max-w-3xl max-h-[80vh] overflow-hidden flex flex-col" data-testid="dialog-drilldown">
-            {drilldownPeriodIndex !== null && forecastData[drilldownPeriodIndex] && (() => {
-              const period = forecastData[drilldownPeriodIndex];
+            {drilldownPeriodIndex !== null && breakdownData[drilldownPeriodIndex] && (() => {
+              const period = breakdownData[drilldownPeriodIndex];
               const periodLabel = period.periodLabel;
 
               if (drilldownType === "ar") {
