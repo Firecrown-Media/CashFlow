@@ -633,7 +633,10 @@ export default function Forecast() {
     const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; apCategory?: string; manualCategory?: string; apId?: number; arId?: number }> = [];
 
     arWithProjectedDates.forEach(ar => {
-      if (ar.inCollections) return; // in-collections invoices are excluded from inflow projection
+      // In-collections invoices and credit balances (negative Total Due from the
+      // "Cash & Credits" column) are not invoices due, so they are excluded from
+      // the projected inflows.
+      if (ar.inCollections || Number(ar.amount) <= 0) return;
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
       events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, arId: ar.id });
@@ -2329,12 +2332,17 @@ export default function Forecast() {
                 </TableHeader>
                 <TableBody>
                   {arWithProjectedDates.map((ar) => (
-                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`} className={ar.inCollections ? "opacity-60" : ""}>
+                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`} className={(ar.inCollections || Number(ar.amount) <= 0) ? "opacity-60" : ""}>
                       <TableCell className="font-medium">
                         {ar.customerName}
                         {ar.inCollections && (
                           <Badge variant="outline" className="ml-2 text-destructive border-destructive" data-testid={`badge-collections-${ar.id}`}>
                             In Collections
+                          </Badge>
+                        )}
+                        {!ar.inCollections && Number(ar.amount) <= 0 && (
+                          <Badge variant="outline" className="ml-2 text-muted-foreground" data-testid={`badge-credit-${ar.id}`}>
+                            Credit on account
                           </Badge>
                         )}
                       </TableCell>
@@ -2345,7 +2353,7 @@ export default function Forecast() {
                       <TableCell className="font-mono text-muted-foreground">
                         {format(new Date(ar.dueDate), "MM/dd/yyyy")}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-foreground">
+                      <TableCell className={`text-right font-mono ${Number(ar.amount) < 0 ? "text-muted-foreground" : "text-foreground"}`}>
                         ${Number(ar.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell className={`font-mono ${(ar.daysPastDue || 0) > 0 ? "text-destructive" : "text-muted-foreground"}`}>
@@ -2358,7 +2366,11 @@ export default function Forecast() {
                         )}
                       </TableCell>
                       <TableCell className="font-mono font-semibold text-primary">
-                        {ar.inCollections ? <span className="text-muted-foreground">Excluded</span> : format(ar.projectedCollectionDate, "MM/dd/yyyy")}
+                        {ar.inCollections
+                          ? <span className="text-muted-foreground">Excluded</span>
+                          : Number(ar.amount) <= 0
+                            ? <span className="text-muted-foreground">Credit</span>
+                            : format(ar.projectedCollectionDate, "MM/dd/yyyy")}
                       </TableCell>
                     </TableRow>
                   ))}
