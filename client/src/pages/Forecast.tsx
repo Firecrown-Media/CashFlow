@@ -1,6 +1,7 @@
 import { useState, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -632,6 +633,7 @@ export default function Forecast() {
     const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; apCategory?: string; manualCategory?: string; apId?: number; arId?: number }> = [];
 
     arWithProjectedDates.forEach(ar => {
+      if (ar.inCollections) return; // in-collections invoices are excluded from inflow projection
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
       events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, arId: ar.id });
@@ -2327,8 +2329,15 @@ export default function Forecast() {
                 </TableHeader>
                 <TableBody>
                   {arWithProjectedDates.map((ar) => (
-                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`}>
-                      <TableCell className="font-medium">{ar.customerName}</TableCell>
+                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`} className={ar.inCollections ? "opacity-60" : ""}>
+                      <TableCell className="font-medium">
+                        {ar.customerName}
+                        {ar.inCollections && (
+                          <Badge variant="outline" className="ml-2 text-destructive border-destructive" data-testid={`badge-collections-${ar.id}`}>
+                            In Collections
+                          </Badge>
+                        )}
+                      </TableCell>
                       <TableCell className="text-muted-foreground">{ar.invoiceNumber}</TableCell>
                       <TableCell className="font-mono text-muted-foreground">
                         {format(new Date(ar.invoiceDate), "MM/dd/yyyy")}
@@ -2349,7 +2358,7 @@ export default function Forecast() {
                         )}
                       </TableCell>
                       <TableCell className="font-mono font-semibold text-primary">
-                        {format(ar.projectedCollectionDate, "MM/dd/yyyy")}
+                        {ar.inCollections ? <span className="text-muted-foreground">Excluded</span> : format(ar.projectedCollectionDate, "MM/dd/yyyy")}
                       </TableCell>
                     </TableRow>
                   ))}

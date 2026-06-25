@@ -1270,6 +1270,13 @@ export async function registerRoutes(
           const dueDateStr = row["Due Date"] || row["due_date"] || row["Bill Due At"] || row["Due"] || "";
           const amountStr = row["Amount"] || row["amount"] || row["Total Due"] || row["total_due"] || row["Total"] || row["Balance"] || row["Open Balance"] || row["Subtotal"] || "";
           const daysPastDueStr = row["Days Past Due"] || row["days_past_due"] || row["Past Due"] || row["Days Outstanding"] || row["DPD"] || "";
+          const collectionsStr = row["Collections"] || row["collections"] || row["In Collections"] || row["Collection Status"] || row["Collection"] || "";
+          const statusStr = row["Status"] || row["status"] || "";
+          const truthy = (v: string) => {
+            const t = (v || "").trim().toLowerCase();
+            return t === "yes" || t === "y" || t === "true" || t === "1" || t === "x" || t === "collections" || t === "in collections" || t === "collection";
+          };
+          const inCollections = truthy(collectionsStr) || truthy(statusStr);
 
           if (!customerName.trim()) {
             errors.push({ row: i + 2, reason: "Missing customer name" });
@@ -1302,6 +1309,7 @@ export async function registerRoutes(
             amount: String(Math.abs(amount)),
             daysPastDue: isNaN(daysPastDue) ? 0 : daysPastDue,
             status: "open",
+            inCollections,
             importBatchId: batchId,
           });
         } catch (err) {
