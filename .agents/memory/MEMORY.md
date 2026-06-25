@@ -1,1 +1,2 @@
 - [Ramp outstanding balance](ramp-outstanding-balance.md) — Ramp bill `amount` is gross; net out credits + only APPLIED partial payments (NOT scheduled/PENDING payouts) or you'll zero out AP.
+- [drizzle-kit push interactive prompts](drizzle-push-interactive.md) — type-change column prompts can't be answered via piped stdin; apply DDL with executeSql then re-run push to confirm no diff.

@@ -18,9 +18,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { Flag, Trash2, AlertTriangle, AlertCircle, Ban } from "lucide-react";
+import { Flag, Trash2, AlertTriangle, AlertCircle, Ban, ChevronsUpDown, Check } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { AP_PRIORITY_STATUSES, type ApVendorPriority, type ApPriorityStatus, type ApAging } from "@shared/schema";
 
@@ -64,10 +74,6 @@ interface InvoiceInfo {
   daysPastDue: number;
 }
 
-// Sentinel value for the "entire balance / all invoices" option in the invoice
-// dropdown (an empty SelectItem value is not allowed by the component).
-const ALL_INVOICES = "__all__";
-
 // A real, identifiable invoice number. Ramp uses "N/A" as a placeholder for
 // bills with no invoice number, and several of those can't be told apart, so
 // they can't be used to scope a flag to a single bill.
@@ -91,7 +97,9 @@ export default function ApPriority() {
   const [vendorMode, setVendorMode] = useState<"ap" | "custom">("ap");
   const [newStatus, setNewStatus] = useState<ApPriorityStatus>("critical");
   const [newNote, setNewNote] = useState("");
-  const [newInvoice, setNewInvoice] = useState<string>(ALL_INVOICES);
+  const [newInvoices, setNewInvoices] = useState<string[]>([]);
+  const [vendorPickerOpen, setVendorPickerOpen] = useState(false);
+  const [invoicePickerOpen, setInvoicePickerOpen] = useState(false);
 
   // Roll up AP aging into one row per vendor (outstanding total, invoice count,
   // oldest due date, worst days-past-due).
@@ -170,7 +178,7 @@ export default function ApPriority() {
   }, [vendorMode, newVendor, apAging, invoiceMap]);
 
   const upsertMutation = useMutation({
-    mutationFn: async (payload: { vendorName: string; status: ApPriorityStatus; note: string | null; invoiceNumber?: string | null }) => {
+    mutationFn: async (payload: { vendorName: string; status: ApPriorityStatus; note: string | null; invoiceNumbers?: string[] | null }) => {
       return apiRequest("PUT", "/api/ap-vendor-priorities", payload);
     },
     onSuccess: () => {
@@ -204,9 +212,9 @@ export default function ApPriority() {
       toast({ title: "Already flagged", description: `${vendorName} is already on the list.`, variant: "destructive" });
       return;
     }
-    const invoiceNumber = vendorMode === "ap" && newInvoice !== ALL_INVOICES ? newInvoice : null;
+    const invoiceNumbers = vendorMode === "ap" && newInvoices.length ? newInvoices : null;
     upsertMutation.mutate(
-      { vendorName, status: newStatus, note: newNote.trim() || null, invoiceNumber },
+      { vendorName, status: newStatus, note: newNote.trim() || null, invoiceNumbers },
       {
         onSuccess: () => {
           toast({ title: "Vendor flagged", description: `${vendorName} marked ${STATUS_META[newStatus].label}.` });
@@ -214,7 +222,7 @@ export default function ApPriority() {
           setCustomVendor("");
           setNewNote("");
           setNewStatus("critical");
-          setNewInvoice(ALL_INVOICES);
+          setNewInvoices([]);
         },
       },
     );
@@ -249,9 +257,13 @@ export default function ApPriority() {
   const flaggedOutstanding = useMemo(
     () =>
       sortedPriorities.reduce((sum, p) => {
-        if (p.invoiceNumber) {
-          const inv = invoiceMap.get(`${normVendor(p.vendorName)}||${p.invoiceNumber.trim()}`);
-          return sum + (inv?.amount ?? 0);
+        const scoped = p.invoiceNumbers ?? [];
+        if (scoped.length > 0) {
+          const key = normVendor(p.vendorName);
+          return (
+            sum +
+            scoped.reduce((s, inv) => s + (invoiceMap.get(`${key}||${inv.trim()}`)?.amount ?? 0), 0)
+          );
         }
         return sum + (vendorRollups.get(normVendor(p.vendorName))?.outstanding ?? 0);
       }, 0),
@@ -311,7 +323,7 @@ export default function ApPriority() {
               <div className="flex-1 min-w-0">
                 <label className="text-sm font-medium mb-1 block">Vendor</label>
                 <div className="flex gap-2">
-                  <Select value={vendorMode} onValueChange={(v) => { setVendorMode(v as "ap" | "custom"); setNewInvoice(ALL_INVOICES); }}>
+                  <Select value={vendorMode} onValueChange={(v) => { setVendorMode(v as "ap" | "custom"); setNewVendor(""); setNewInvoices([]); }}>
                     <SelectTrigger className="w-36 shrink-0" data-testid="select-vendor-mode">
                       <SelectValue />
                     </SelectTrigger>
@@ -329,38 +341,119 @@ export default function ApPriority() {
                       data-testid="input-custom-vendor"
                     />
                   ) : (
-                    <Select value={newVendor} onValueChange={(v) => { setNewVendor(v); setNewInvoice(ALL_INVOICES); }}>
-                      <SelectTrigger className="flex-1 min-w-0" data-testid="select-new-vendor">
-                        <SelectValue placeholder={availableVendors.length ? "Select a vendor" : "All vendors are flagged"} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {availableVendors.map((v) => (
-                          <SelectItem key={v.vendorName} value={v.vendorName}>
-                            {v.vendorName} — {fmtMoney(v.outstanding)} ({v.invoiceCount})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <Popover open={vendorPickerOpen} onOpenChange={setVendorPickerOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="outline"
+                          role="combobox"
+                          aria-expanded={vendorPickerOpen}
+                          className="flex-1 min-w-0 justify-between font-normal"
+                          disabled={!availableVendors.length}
+                          data-testid="select-new-vendor"
+                        >
+                          <span className="truncate">
+                            {newVendor || (availableVendors.length ? "Search a vendor…" : "All vendors are flagged")}
+                          </span>
+                          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                        <Command>
+                          <CommandInput placeholder="Type a vendor name…" data-testid="input-vendor-search" />
+                          <CommandList>
+                            <CommandEmpty>No vendor found.</CommandEmpty>
+                            <CommandGroup>
+                              {availableVendors.map((v) => (
+                                <CommandItem
+                                  key={v.vendorName}
+                                  value={v.vendorName}
+                                  onSelect={() => {
+                                    setNewVendor(v.vendorName === newVendor ? "" : v.vendorName);
+                                    setNewInvoices([]);
+                                    setVendorPickerOpen(false);
+                                  }}
+                                  data-testid={`option-vendor-${v.vendorName}`}
+                                >
+                                  <Check className={`mr-2 h-4 w-4 ${newVendor === v.vendorName ? "opacity-100" : "opacity-0"}`} />
+                                  <span className="flex-1 truncate">{v.vendorName}</span>
+                                  <span className="ml-2 text-xs text-muted-foreground shrink-0">
+                                    {fmtMoney(v.outstanding)} ({v.invoiceCount})
+                                  </span>
+                                </CommandItem>
+                              ))}
+                            </CommandGroup>
+                          </CommandList>
+                        </Command>
+                      </PopoverContent>
+                    </Popover>
                   )}
                 </div>
               </div>
               {vendorMode === "ap" && newVendor && availableInvoices.length > 0 && (
                 <div className="w-full md:w-72">
-                  <label className="text-sm font-medium mb-1 block">Invoice (optional)</label>
-                  <Select value={newInvoice} onValueChange={setNewInvoice}>
-                    <SelectTrigger data-testid="select-new-invoice">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={ALL_INVOICES}>Entire balance ({availableInvoices.length} invoices)</SelectItem>
-                      {availableInvoices.map((inv) => (
-                        <SelectItem key={inv.invoiceNumber} value={inv.invoiceNumber}>
-                          #{inv.invoiceNumber} — {fmtMoney(inv.amount)}
-                          {inv.daysPastDue > 0 ? ` (${inv.daysPastDue}d past due)` : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <label className="text-sm font-medium mb-1 block">Invoices (optional)</label>
+                  <Popover open={invoicePickerOpen} onOpenChange={setInvoicePickerOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={invoicePickerOpen}
+                        className="w-full justify-between font-normal"
+                        data-testid="select-new-invoice"
+                      >
+                        <span className="truncate">
+                          {newInvoices.length === 0
+                            ? `Entire balance (${availableInvoices.length} invoices)`
+                            : `${newInvoices.length} invoice${newInvoices.length === 1 ? "" : "s"} selected`}
+                        </span>
+                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                      <Command>
+                        <CommandInput placeholder="Search invoices…" data-testid="input-invoice-search" />
+                        <CommandList>
+                          <CommandEmpty>No invoice found.</CommandEmpty>
+                          <CommandGroup>
+                            {availableInvoices.map((inv) => {
+                              const checked = newInvoices.includes(inv.invoiceNumber);
+                              return (
+                                <CommandItem
+                                  key={inv.invoiceNumber}
+                                  value={inv.invoiceNumber}
+                                  onSelect={() => {
+                                    setNewInvoices((prev) =>
+                                      prev.includes(inv.invoiceNumber)
+                                        ? prev.filter((x) => x !== inv.invoiceNumber)
+                                        : [...prev, inv.invoiceNumber],
+                                    );
+                                  }}
+                                  data-testid={`option-invoice-${inv.invoiceNumber}`}
+                                >
+                                  <Checkbox checked={checked} className="mr-2 pointer-events-none" />
+                                  <span className="flex-1 truncate">#{inv.invoiceNumber}</span>
+                                  <span className="ml-2 text-xs text-muted-foreground shrink-0">
+                                    {fmtMoney(inv.amount)}
+                                    {inv.daysPastDue > 0 ? ` · ${inv.daysPastDue}d` : ""}
+                                  </span>
+                                </CommandItem>
+                              );
+                            })}
+                          </CommandGroup>
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
+                  {newInvoices.length > 0 && (
+                    <button
+                      type="button"
+                      className="mt-1 text-xs text-muted-foreground hover:text-foreground underline"
+                      onClick={() => setNewInvoices([])}
+                      data-testid="button-clear-invoices"
+                    >
+                      Clear selection (use entire balance)
+                    </button>
+                  )}
                 </div>
               )}
               <div className="w-full md:w-56">
@@ -427,25 +520,36 @@ export default function ApPriority() {
                   <TableBody>
                     {sortedPriorities.map((p) => {
                       const rollup = vendorRollups.get(normVendor(p.vendorName));
-                      const invoice = p.invoiceNumber
-                        ? invoiceMap.get(`${normVendor(p.vendorName)}||${p.invoiceNumber.trim()}`)
-                        : undefined;
-                      // When a flag is scoped to one invoice, show that invoice's
-                      // amount/days-past-due instead of the vendor's whole balance.
-                      const amount = p.invoiceNumber ? invoice?.amount : rollup?.outstanding;
-                      const daysPastDue = p.invoiceNumber ? invoice?.daysPastDue : rollup?.maxDaysPastDue;
-                      const invoiceCount = p.invoiceNumber ? (invoice ? 1 : 0) : rollup?.invoiceCount;
+                      const scoped = p.invoiceNumbers ?? [];
+                      const isScoped = scoped.length > 0;
+                      const key = normVendor(p.vendorName);
+                      // Look up each scoped invoice; ones no longer in AP are "closed".
+                      const scopedInvoices = scoped.map((inv) => ({
+                        invoiceNumber: inv,
+                        info: invoiceMap.get(`${key}||${inv.trim()}`),
+                      }));
+                      const openScoped = scopedInvoices.filter((s) => s.info);
+                      // When a flag is scoped to invoices, show those invoices'
+                      // total amount/worst days-past-due instead of the whole balance.
+                      const amount = isScoped
+                        ? openScoped.reduce((s, x) => s + (x.info?.amount ?? 0), 0)
+                        : rollup?.outstanding;
+                      const daysPastDue = isScoped
+                        ? openScoped.reduce((m, x) => Math.max(m, x.info?.daysPastDue ?? 0), 0)
+                        : rollup?.maxDaysPastDue;
+                      const invoiceCount = isScoped ? openScoped.length : rollup?.invoiceCount;
                       return (
                         <TableRow key={p.id} data-testid={`row-priority-${p.id}`}>
                           <TableCell className="font-medium" data-testid={`text-vendor-${p.id}`}>
                             {p.vendorName}
-                            {p.invoiceNumber && (
+                            {isScoped && (
                               <span className="ml-2 text-xs font-normal text-muted-foreground" data-testid={`text-invoice-${p.id}`}>
-                                Invoice #{p.invoiceNumber}
-                                {!invoice && " (closed)"}
+                                {scopedInvoices.length === 1
+                                  ? `Invoice #${scopedInvoices[0].invoiceNumber}${scopedInvoices[0].info ? "" : " (closed)"}`
+                                  : `${scopedInvoices.length} invoices${openScoped.length < scopedInvoices.length ? ` (${scopedInvoices.length - openScoped.length} closed)` : ""}`}
                               </span>
                             )}
-                            {!rollup && !p.invoiceNumber && (
+                            {!rollup && !isScoped && (
                               <span className="ml-2 text-xs text-muted-foreground font-normal" data-testid={`text-not-in-ap-${p.id}`}>Not in AP</span>
                             )}
                           </TableCell>
@@ -454,7 +558,7 @@ export default function ApPriority() {
                               value={p.status}
                               onValueChange={(v) =>
                                 upsertMutation.mutate(
-                                  { vendorName: p.vendorName, status: v as ApPriorityStatus, note: p.note ?? null, invoiceNumber: p.invoiceNumber ?? null },
+                                  { vendorName: p.vendorName, status: v as ApPriorityStatus, note: p.note ?? null, invoiceNumbers: p.invoiceNumbers ?? null },
                                   { onSuccess: () => toast({ title: "Status updated" }) },
                                 )
                               }
@@ -489,7 +593,7 @@ export default function ApPriority() {
                               onBlur={(e) => {
                                 const val = e.target.value.trim() || null;
                                 if (val !== (p.note ?? null)) {
-                                  upsertMutation.mutate({ vendorName: p.vendorName, status: p.status as ApPriorityStatus, note: val, invoiceNumber: p.invoiceNumber ?? null });
+                                  upsertMutation.mutate({ vendorName: p.vendorName, status: p.status as ApPriorityStatus, note: val, invoiceNumbers: p.invoiceNumbers ?? null });
                                 }
                               }}
                             />

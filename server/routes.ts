@@ -1051,7 +1051,7 @@ export async function registerRoutes(
   app.put("/api/ap-vendor-priorities", async (req, res) => {
     try {
       const parsed = insertApVendorPrioritySchema.parse(req.body);
-      const saved = await storage.upsertApVendorPriority(parsed.vendorName, parsed.status, parsed.note ?? null, parsed.invoiceNumber ?? null);
+      const saved = await storage.upsertApVendorPriority(parsed.vendorName, parsed.status, parsed.note ?? null, parsed.invoiceNumbers ?? null);
       res.json(saved);
     } catch (error: any) {
       res.status(400).json({ message: error.message || "Failed to save vendor priority" });

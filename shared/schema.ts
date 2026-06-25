@@ -263,10 +263,10 @@ export const apVendorPriorities = pgTable("ap_vendor_priorities", {
   vendorName: text("vendor_name").notNull().unique(),
   status: text("status").notNull(), // critical | moderate | services_suspended
   note: text("note"),
-  // Optional specific open invoice the vendor is inquiring about. When set, the
-  // AP Priority page scopes the flag to that single invoice's amount/due date
-  // instead of the vendor's entire open balance. Null = whole vendor balance.
-  invoiceNumber: text("invoice_number"),
+  // Optional specific open invoices the vendor is inquiring about. When set, the
+  // AP Priority page scopes the flag to those invoices' amount/due date instead
+  // of the vendor's entire open balance. Null/empty = whole vendor balance.
+  invoiceNumbers: text("invoice_numbers").array(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
@@ -365,7 +365,7 @@ export const insertApVendorPrioritySchema = createInsertSchema(apVendorPrioritie
   vendorName: z.string().min(1, "Vendor name is required"),
   status: z.enum(AP_PRIORITY_STATUSES),
   note: z.string().nullable().optional(),
-  invoiceNumber: z.string().nullable().optional(),
+  invoiceNumbers: z.array(z.string()).nullable().optional(),
 });
 export type ApVendorPriority = typeof apVendorPriorities.$inferSelect;
 export type InsertApVendorPriority = z.infer<typeof insertApVendorPrioritySchema>;

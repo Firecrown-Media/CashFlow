@@ -164,7 +164,7 @@ export interface IStorage {
   upsertVendorCategory(vendorName: string, category: string): Promise<VendorCategory>;
   deleteVendorCategory(vendorName: string): Promise<boolean>;
   getApVendorPriorities(): Promise<ApVendorPriority[]>;
-  upsertApVendorPriority(vendorName: string, status: ApPriorityStatus, note: string | null, invoiceNumber: string | null): Promise<ApVendorPriority>;
+  upsertApVendorPriority(vendorName: string, status: ApPriorityStatus, note: string | null, invoiceNumbers: string[] | null): Promise<ApVendorPriority>;
   deleteApVendorPriority(vendorName: string): Promise<boolean>;
   removePaidVendorPriorities(previousAp: ApAging[], currentAp: ApAging[]): Promise<number>;
 
@@ -770,29 +770,34 @@ export class DatabaseStorage implements IStorage {
     return await db.select().from(apVendorPriorities);
   }
 
-  async upsertApVendorPriority(vendorName: string, status: ApPriorityStatus, note: string | null, invoiceNumber: string | null): Promise<ApVendorPriority> {
+  async upsertApVendorPriority(vendorName: string, status: ApPriorityStatus, note: string | null, invoiceNumbers: string[] | null): Promise<ApVendorPriority> {
     // Match an existing flag case/whitespace-insensitively (same vendor identity
     // strategy used for AP categories/installments) so re-imports with different
     // casing don't create duplicate flags. The latest display casing is kept.
     const display = vendorName.trim();
     const norm = normalizeVendorName(display);
-    const invoice = invoiceNumber?.trim() || null;
+    // Normalize the invoice list: trim, drop blanks/dupes; empty => null (whole
+    // vendor balance) so the rest of the app can treat null as "no scope".
+    const invoices = invoiceNumbers
+      ? Array.from(new Set(invoiceNumbers.map((i) => i.trim()).filter(Boolean)))
+      : [];
+    const invoiceList = invoices.length ? invoices : null;
     const existing = await db.select().from(apVendorPriorities);
     const match = existing.find((r) => normalizeVendorName(r.vendorName) === norm);
     if (match) {
       const [updated] = await db
         .update(apVendorPriorities)
-        .set({ vendorName: display, status, note: note ?? null, invoiceNumber: invoice, updatedAt: new Date() })
+        .set({ vendorName: display, status, note: note ?? null, invoiceNumbers: invoiceList, updatedAt: new Date() })
         .where(eq(apVendorPriorities.id, match.id))
         .returning();
       return updated;
     }
     const [inserted] = await db
       .insert(apVendorPriorities)
-      .values({ vendorName: display, status, note: note ?? null, invoiceNumber: invoice })
+      .values({ vendorName: display, status, note: note ?? null, invoiceNumbers: invoiceList })
       .onConflictDoUpdate({
         target: apVendorPriorities.vendorName,
-        set: { status, note: note ?? null, invoiceNumber: invoice, updatedAt: new Date() },
+        set: { status, note: note ?? null, invoiceNumbers: invoiceList, updatedAt: new Date() },
       })
       .returning();
     return inserted;
@@ -833,16 +838,35 @@ export class DatabaseStorage implements IStorage {
 
     const priorities = await db.select().from(apVendorPriorities);
     const idsToRemove: number[] = [];
+    // Invoice-scoped flags can list several invoices. When some (but not all) of
+    // them are paid off, keep the flag but trim it down to the unpaid invoices.
+    const toTrim: { id: number; invoiceNumbers: string[] }[] = [];
     for (const p of priorities) {
       const vendorNorm = normalizeVendorName(p.vendorName);
-      if (p.invoiceNumber) {
-        const key = invKey(p.vendorName, p.invoiceNumber);
-        // Invoice-scoped flag: drop it when that specific invoice was paid off.
-        if (prevInvoices.has(key) && !currInvoices.has(key)) idsToRemove.push(p.id);
+      const scoped = p.invoiceNumbers ?? [];
+      if (scoped.length > 0) {
+        // An invoice counts as paid only when it was present BEFORE the refresh
+        // and is gone AFTER it (so invoices never in AP are left untouched).
+        const remaining = scoped.filter((inv) => {
+          const key = invKey(p.vendorName, inv);
+          return !(prevInvoices.has(key) && !currInvoices.has(key));
+        });
+        if (remaining.length === 0) {
+          idsToRemove.push(p.id);
+        } else if (remaining.length < scoped.length) {
+          toTrim.push({ id: p.id, invoiceNumbers: remaining });
+        }
       } else {
         // Vendor-level flag: drop it once all of the vendor's bills are gone.
         if (prevVendors.has(vendorNorm) && !currVendors.has(vendorNorm)) idsToRemove.push(p.id);
       }
+    }
+
+    for (const t of toTrim) {
+      await db
+        .update(apVendorPriorities)
+        .set({ invoiceNumbers: t.invoiceNumbers, updatedAt: new Date() })
+        .where(eq(apVendorPriorities.id, t.id));
     }
 
     if (idsToRemove.length === 0) return 0;
