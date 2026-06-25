@@ -57,6 +57,17 @@ interface VendorRollup {
   maxDaysPastDue: number;
 }
 
+interface InvoiceInfo {
+  invoiceNumber: string;
+  amount: number;
+  dueDate: Date | null;
+  daysPastDue: number;
+}
+
+// Sentinel value for the "entire balance / all invoices" option in the invoice
+// dropdown (an empty SelectItem value is not allowed by the component).
+const ALL_INVOICES = "__all__";
+
 export default function ApPriority() {
   const { toast } = useToast();
 
@@ -72,6 +83,7 @@ export default function ApPriority() {
   const [vendorMode, setVendorMode] = useState<"ap" | "custom">("ap");
   const [newStatus, setNewStatus] = useState<ApPriorityStatus>("critical");
   const [newNote, setNewNote] = useState("");
+  const [newInvoice, setNewInvoice] = useState<string>(ALL_INVOICES);
 
   // Roll up AP aging into one row per vendor (outstanding total, invoice count,
   // oldest due date, worst days-past-due).
@@ -102,6 +114,29 @@ export default function ApPriority() {
     return map;
   }, [apAging]);
 
+  // Per-invoice lookup keyed by normalized vendor + invoice number, so a flag
+  // scoped to a single invoice can show that invoice's amount/due date/days
+  // past due instead of the vendor's whole balance.
+  const invoiceMap = useMemo(() => {
+    const map = new Map<string, InvoiceInfo>();
+    const now = Date.now();
+    for (const ap of apAging) {
+      const display = ap.vendorName.trim();
+      const inv = (ap.invoiceNumber ?? "").trim();
+      if (!display || !inv) continue;
+      const due = ap.dueDate ? new Date(ap.dueDate) : null;
+      const validDue = due && !isNaN(due.getTime()) ? due : null;
+      const daysPast = validDue ? Math.floor((now - validDue.getTime()) / 86400000) : 0;
+      map.set(`${normVendor(display)}||${inv}`, {
+        invoiceNumber: inv,
+        amount: Number(ap.amount) || 0,
+        dueDate: validDue,
+        daysPastDue: daysPast,
+      });
+    }
+    return map;
+  }, [apAging]);
+
   const flaggedSet = useMemo(
     () => new Set(priorities.map((p) => normVendor(p.vendorName))),
     [priorities],
@@ -114,8 +149,20 @@ export default function ApPriority() {
       .sort((a, b) => b.outstanding - a.outstanding);
   }, [vendorRollups, flaggedSet]);
 
+  // Open invoices for the vendor currently selected in the flag form, so the
+  // user can scope the flag to the single invoice the vendor is asking about.
+  const availableInvoices = useMemo(() => {
+    if (vendorMode !== "ap" || !newVendor) return [] as InvoiceInfo[];
+    const key = normVendor(newVendor);
+    return apAging
+      .filter((ap) => normVendor(ap.vendorName) === key && (ap.invoiceNumber ?? "").trim())
+      .map((ap) => invoiceMap.get(`${key}||${(ap.invoiceNumber ?? "").trim()}`))
+      .filter((x): x is InvoiceInfo => Boolean(x))
+      .sort((a, b) => b.daysPastDue - a.daysPastDue);
+  }, [vendorMode, newVendor, apAging, invoiceMap]);
+
   const upsertMutation = useMutation({
-    mutationFn: async (payload: { vendorName: string; status: ApPriorityStatus; note: string | null }) => {
+    mutationFn: async (payload: { vendorName: string; status: ApPriorityStatus; note: string | null; invoiceNumber?: string | null }) => {
       return apiRequest("PUT", "/api/ap-vendor-priorities", payload);
     },
     onSuccess: () => {
@@ -149,8 +196,9 @@ export default function ApPriority() {
       toast({ title: "Already flagged", description: `${vendorName} is already on the list.`, variant: "destructive" });
       return;
     }
+    const invoiceNumber = vendorMode === "ap" && newInvoice !== ALL_INVOICES ? newInvoice : null;
     upsertMutation.mutate(
-      { vendorName, status: newStatus, note: newNote.trim() || null },
+      { vendorName, status: newStatus, note: newNote.trim() || null, invoiceNumber },
       {
         onSuccess: () => {
           toast({ title: "Vendor flagged", description: `${vendorName} marked ${STATUS_META[newStatus].label}.` });
@@ -158,6 +206,7 @@ export default function ApPriority() {
           setCustomVendor("");
           setNewNote("");
           setNewStatus("critical");
+          setNewInvoice(ALL_INVOICES);
         },
       },
     );
@@ -190,8 +239,15 @@ export default function ApPriority() {
   }, [priorities]);
 
   const flaggedOutstanding = useMemo(
-    () => sortedPriorities.reduce((sum, p) => sum + (vendorRollups.get(normVendor(p.vendorName))?.outstanding ?? 0), 0),
-    [sortedPriorities, vendorRollups],
+    () =>
+      sortedPriorities.reduce((sum, p) => {
+        if (p.invoiceNumber) {
+          const inv = invoiceMap.get(`${normVendor(p.vendorName)}||${p.invoiceNumber.trim()}`);
+          return sum + (inv?.amount ?? 0);
+        }
+        return sum + (vendorRollups.get(normVendor(p.vendorName))?.outstanding ?? 0);
+      }, 0),
+    [sortedPriorities, vendorRollups, invoiceMap],
   );
 
   return (
@@ -247,7 +303,7 @@ export default function ApPriority() {
               <div className="flex-1 min-w-0">
                 <label className="text-sm font-medium mb-1 block">Vendor</label>
                 <div className="flex gap-2">
-                  <Select value={vendorMode} onValueChange={(v) => setVendorMode(v as "ap" | "custom")}>
+                  <Select value={vendorMode} onValueChange={(v) => { setVendorMode(v as "ap" | "custom"); setNewInvoice(ALL_INVOICES); }}>
                     <SelectTrigger className="w-36 shrink-0" data-testid="select-vendor-mode">
                       <SelectValue />
                     </SelectTrigger>
@@ -265,7 +321,7 @@ export default function ApPriority() {
                       data-testid="input-custom-vendor"
                     />
                   ) : (
-                    <Select value={newVendor} onValueChange={setNewVendor}>
+                    <Select value={newVendor} onValueChange={(v) => { setNewVendor(v); setNewInvoice(ALL_INVOICES); }}>
                       <SelectTrigger className="flex-1 min-w-0" data-testid="select-new-vendor">
                         <SelectValue placeholder={availableVendors.length ? "Select a vendor" : "All vendors are flagged"} />
                       </SelectTrigger>
@@ -280,6 +336,25 @@ export default function ApPriority() {
                   )}
                 </div>
               </div>
+              {vendorMode === "ap" && newVendor && availableInvoices.length > 0 && (
+                <div className="w-full md:w-72">
+                  <label className="text-sm font-medium mb-1 block">Invoice (optional)</label>
+                  <Select value={newInvoice} onValueChange={setNewInvoice}>
+                    <SelectTrigger data-testid="select-new-invoice">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={ALL_INVOICES}>Entire balance ({availableInvoices.length} invoices)</SelectItem>
+                      {availableInvoices.map((inv) => (
+                        <SelectItem key={inv.invoiceNumber} value={inv.invoiceNumber}>
+                          #{inv.invoiceNumber} — {fmtMoney(inv.amount)}
+                          {inv.daysPastDue > 0 ? ` (${inv.daysPastDue}d past due)` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <div className="w-full md:w-56">
                 <label className="text-sm font-medium mb-1 block">Status</label>
                 <Select value={newStatus} onValueChange={(v) => setNewStatus(v as ApPriorityStatus)}>
@@ -344,11 +419,25 @@ export default function ApPriority() {
                   <TableBody>
                     {sortedPriorities.map((p) => {
                       const rollup = vendorRollups.get(normVendor(p.vendorName));
+                      const invoice = p.invoiceNumber
+                        ? invoiceMap.get(`${normVendor(p.vendorName)}||${p.invoiceNumber.trim()}`)
+                        : undefined;
+                      // When a flag is scoped to one invoice, show that invoice's
+                      // amount/days-past-due instead of the vendor's whole balance.
+                      const amount = p.invoiceNumber ? invoice?.amount : rollup?.outstanding;
+                      const daysPastDue = p.invoiceNumber ? invoice?.daysPastDue : rollup?.maxDaysPastDue;
+                      const invoiceCount = p.invoiceNumber ? (invoice ? 1 : 0) : rollup?.invoiceCount;
                       return (
                         <TableRow key={p.id} data-testid={`row-priority-${p.id}`}>
                           <TableCell className="font-medium" data-testid={`text-vendor-${p.id}`}>
                             {p.vendorName}
-                            {!rollup && (
+                            {p.invoiceNumber && (
+                              <span className="ml-2 text-xs font-normal text-muted-foreground" data-testid={`text-invoice-${p.id}`}>
+                                Invoice #{p.invoiceNumber}
+                                {!invoice && " (closed)"}
+                              </span>
+                            )}
+                            {!rollup && !p.invoiceNumber && (
                               <span className="ml-2 text-xs text-muted-foreground font-normal" data-testid={`text-not-in-ap-${p.id}`}>Not in AP</span>
                             )}
                           </TableCell>
@@ -357,7 +446,7 @@ export default function ApPriority() {
                               value={p.status}
                               onValueChange={(v) =>
                                 upsertMutation.mutate(
-                                  { vendorName: p.vendorName, status: v as ApPriorityStatus, note: p.note ?? null },
+                                  { vendorName: p.vendorName, status: v as ApPriorityStatus, note: p.note ?? null, invoiceNumber: p.invoiceNumber ?? null },
                                   { onSuccess: () => toast({ title: "Status updated" }) },
                                 )
                               }
@@ -373,12 +462,12 @@ export default function ApPriority() {
                             </Select>
                           </TableCell>
                           <TableCell className="text-right font-mono">
-                            {rollup ? fmtMoney(rollup.outstanding) : "—"}
+                            {amount != null ? fmtMoney(amount) : "—"}
                           </TableCell>
-                          <TableCell className="text-right">{rollup?.invoiceCount ?? "—"}</TableCell>
+                          <TableCell className="text-right">{invoiceCount ?? "—"}</TableCell>
                           <TableCell className="text-right">
-                            {rollup && rollup.maxDaysPastDue > 0 ? (
-                              <span className="text-destructive font-medium">{rollup.maxDaysPastDue}d</span>
+                            {daysPastDue != null && daysPastDue > 0 ? (
+                              <span className="text-destructive font-medium">{daysPastDue}d</span>
                             ) : (
                               "—"
                             )}
@@ -392,7 +481,7 @@ export default function ApPriority() {
                               onBlur={(e) => {
                                 const val = e.target.value.trim() || null;
                                 if (val !== (p.note ?? null)) {
-                                  upsertMutation.mutate({ vendorName: p.vendorName, status: p.status as ApPriorityStatus, note: val });
+                                  upsertMutation.mutate({ vendorName: p.vendorName, status: p.status as ApPriorityStatus, note: val, invoiceNumber: p.invoiceNumber ?? null });
                                 }
                               }}
                             />
