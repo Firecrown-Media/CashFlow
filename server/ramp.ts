@@ -108,21 +108,37 @@ function extractAppliedCredits(bill: any): number {
   return total;
 }
 
-// Sum any payments already applied/scheduled against this bill. Ramp exposes
-// these separately from `applied_vendor_credits`: a `payment` object (or a
-// `payments` array) whose `amount` is a money object. A bill can still be OPEN
-// while carrying a partial payment, so the outstanding balance owed is
-// `amount - applied credits - applied payments`.
-function extractAppliedPayments(bill: any): number {
+// Sum payments that have ACTUALLY been applied to this bill (reducing the
+// balance owed), as opposed to payouts Ramp has merely SCHEDULED but not yet
+// released. Ramp exposes payments separately from `applied_vendor_credits`: a
+// `payment` object (or a `payments` array) whose `amount` is a money object.
+//
+// Distinguishing applied vs scheduled matters a lot: almost every OPEN bill
+// carries a scheduled full ACH payout awaiting release, and counting those as
+// "applied" would zero out essentially the entire AP. We use two signals:
+//   1. The bill is still OPEN, so a payment covering the WHOLE remaining
+//      balance must be a scheduled payout, not a settled one (a settled
+//      payment would flip the bill to PAID) -> ignore full payments.
+//   2. A payment still awaiting approval/release (approval_status PENDING or
+//      APPROVED) is scheduled, not applied -> ignore it.
+// Recorded partial payments (e.g. a manually-entered partial payment, which has
+// no pending approval) survive both checks and correctly reduce the balance.
+function extractAppliedPayments(bill: any, remainingGross: number): number {
   let total = 0;
   const collect = (p: any) => {
     if (!p) return;
     if (Array.isArray(p)) { p.forEach(collect); return; }
-    const v = moneyValue(p?.amount ?? p);
-    if (v != null && !isNaN(v)) total += Math.abs(v);
+    const amt = moneyValue(p?.amount ?? p);
+    if (amt == null || isNaN(amt)) return;
+    const status = pickString(p?.details?.approval_status, p?.approval_status, p?.status).toUpperCase();
+    if (status === "PENDING" || status === "APPROVED") return; // scheduled, not applied
+    total += Math.abs(amt);
   };
   collect(bill?.payment);
   collect(bill?.payments);
+  // A payment covering (or exceeding) the whole remaining balance on a still-OPEN
+  // bill is a scheduled full payout, not an applied payment -> don't subtract it.
+  if (total >= remainingGross - 0.005) return 0;
   return total;
 }
 
@@ -199,10 +215,14 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
         );
         const dueDate = parseDate(bill?.due_at ?? bill?.due_date ?? bill?.payment_due_date);
         const grossAmount = extractAmount(bill);
-        // Net out any credits AND payments already applied so the AP aging
-        // reflects the outstanding balance owed, not the original gross invoice
-        // amount.
-        const amount = grossAmount == null ? null : Math.max(0, Math.abs(grossAmount) - extractAppliedCredits(bill) - extractAppliedPayments(bill));
+        // Net out vendor credits AND payments already APPLIED (not merely
+        // scheduled) so the AP aging reflects the outstanding balance owed, not
+        // the original gross invoice amount.
+        let amount: number | null = null;
+        if (grossAmount != null) {
+          const remaining = Math.max(0, Math.abs(grossAmount) - extractAppliedCredits(bill));
+          amount = Math.max(0, remaining - extractAppliedPayments(bill, remaining));
+        }
 
         if (!vendorName || !invoiceDate || !dueDate || amount == null || isNaN(amount)) {
           skipped += 1;
