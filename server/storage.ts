@@ -77,6 +77,7 @@ export interface IStorage {
   
   getCategories(): Promise<Category[]>;
   createCategory(category: InsertCategory): Promise<Category>;
+  mergeCategories(fromNames: string[], into: string): Promise<{ apUpdated: number; vendorUpdated: number; manualUpdated: number; monthlyForecastsUpdated: number; transactionsUpdated: number; rulesUpdated: number; categoriesRemoved: number; }>;
   updateCategory(id: number, name: string): Promise<Category | undefined>;
   deleteCategory(id: number): Promise<boolean>;
   
@@ -179,11 +180,13 @@ export interface IStorage {
   // Manual Outflows
   getManualOutflows(): Promise<ManualOutflow[]>;
   createManualOutflow(outflow: InsertManualOutflow): Promise<ManualOutflow>;
+  updateManualOutflow(id: number, outflow: Partial<InsertManualOutflow>): Promise<ManualOutflow | undefined>;
   deleteManualOutflow(id: number): Promise<void>;
 
   // Monthly Forecasts (Excel-imported long-term forecast)
   getMonthlyForecasts(): Promise<MonthlyForecast[]>;
   replaceMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
+  replaceMonthlyForecastScope(months: string[], labels: string[], forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
   mergeMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
   deleteAllMonthlyForecasts(): Promise<void>;
 }
@@ -855,6 +858,15 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
+  async updateManualOutflow(id: number, outflow: Partial<InsertManualOutflow>): Promise<ManualOutflow | undefined> {
+    const [updated] = await db
+      .update(manualOutflows)
+      .set(outflow)
+      .where(eq(manualOutflows.id, id))
+      .returning();
+    return updated;
+  }
+
   async deleteManualOutflow(id: number): Promise<void> {
     await db.delete(manualOutflows).where(eq(manualOutflows.id, id));
   }
@@ -885,8 +897,90 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
+  // Replace a rectangular slice of the forecast: every (month, label) pair where
+  // month is in `months` AND label is in `labels` is deleted, then `forecasts`
+  // are inserted. This lets the typed grid own its rows/columns precisely while
+  // leaving Excel-imported months/labels outside the grid untouched.
+  async replaceMonthlyForecastScope(months: string[], labels: string[], forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]> {
+    return await db.transaction(async (tx) => {
+      if (months.length > 0 && labels.length > 0) {
+        const lowerLabels = labels.map((l) => l.toLowerCase());
+        await tx
+          .delete(monthlyForecasts)
+          .where(and(
+            inArray(monthlyForecasts.month, months),
+            inArray(sql`lower(${monthlyForecasts.label})`, lowerLabels),
+          ));
+      }
+      if (forecasts.length > 0) await tx.insert(monthlyForecasts).values(forecasts);
+      return await tx.select().from(monthlyForecasts).orderBy(monthlyForecasts.month);
+    });
+  }
+
   async deleteAllMonthlyForecasts(): Promise<void> {
     await db.delete(monthlyForecasts);
+  }
+
+  // Merge one or more category names into a single target category. Repoints
+  // every place a category is stored by name (AP aging, vendor memory, manual
+  // items, monthly forecast labels) and consolidates the canonical categories
+  // table (repointing transactions/rules then deleting the duplicate rows).
+  async mergeCategories(fromNames: string[], into: string): Promise<{ apUpdated: number; vendorUpdated: number; manualUpdated: number; monthlyForecastsUpdated: number; transactionsUpdated: number; rulesUpdated: number; categoriesRemoved: number; }> {
+    const intoName = into.trim();
+    return await db.transaction(async (tx) => {
+      let [intoCat] = await tx.select().from(categories).where(sql`lower(${categories.name}) = lower(${intoName})`);
+      if (!intoCat) {
+        [intoCat] = await tx.insert(categories).values({ name: intoName }).returning();
+      }
+
+      let apUpdated = 0, vendorUpdated = 0, manualUpdated = 0, monthlyForecastsUpdated = 0;
+      let transactionsUpdated = 0, rulesUpdated = 0, categoriesRemoved = 0;
+
+      for (const raw of fromNames) {
+        const from = raw.trim();
+        if (!from || from.toLowerCase() === intoName.toLowerCase()) continue;
+
+        // Canonical categories table: repoint transactions/rules then remove dupes.
+        const fromCats = await tx.select().from(categories).where(sql`lower(${categories.name}) = lower(${from})`);
+        for (const fc of fromCats) {
+          if (fc.id === intoCat.id) continue;
+          const t = await tx.update(transactions).set({ categoryId: intoCat.id }).where(eq(transactions.categoryId, fc.id)).returning({ id: transactions.id });
+          transactionsUpdated += t.length;
+          const r = await tx.update(rules).set({ categoryId: intoCat.id }).where(eq(rules.categoryId, fc.id)).returning({ id: rules.id });
+          rulesUpdated += r.length;
+          await tx.delete(categories).where(eq(categories.id, fc.id));
+          categoriesRemoved++;
+        }
+
+        // AP aging category labels.
+        const ap = await tx.update(apAging).set({ category: intoName }).where(sql`lower(${apAging.category}) = lower(${from})`).returning({ id: apAging.id });
+        apUpdated += ap.length;
+
+        // Vendor category memory.
+        const vc = await tx.update(vendorCategories).set({ category: intoName, updatedAt: new Date() }).where(sql`lower(${vendorCategories.category}) = lower(${from})`).returning({ id: vendorCategories.id });
+        vendorUpdated += vc.length;
+
+        // Manual forecast item categories.
+        const mo = await tx.update(manualOutflows).set({ category: intoName }).where(sql`lower(${manualOutflows.category}) = lower(${from})`).returning({ id: manualOutflows.id });
+        manualUpdated += mo.length;
+
+        // Monthly forecast labels (handle (month,label) unique collisions by summing).
+        const fromRows = await tx.select().from(monthlyForecasts).where(sql`lower(${monthlyForecasts.label}) = lower(${from})`);
+        for (const fr of fromRows) {
+          const [existing] = await tx.select().from(monthlyForecasts).where(and(eq(monthlyForecasts.month, fr.month), sql`lower(${monthlyForecasts.label}) = lower(${intoName})`));
+          if (existing && existing.id !== fr.id) {
+            const sum = Number(existing.amount) + Number(fr.amount);
+            await tx.update(monthlyForecasts).set({ amount: String(sum), updatedAt: new Date() }).where(eq(monthlyForecasts.id, existing.id));
+            await tx.delete(monthlyForecasts).where(eq(monthlyForecasts.id, fr.id));
+          } else {
+            await tx.update(monthlyForecasts).set({ label: intoName, updatedAt: new Date() }).where(eq(monthlyForecasts.id, fr.id));
+          }
+          monthlyForecastsUpdated++;
+        }
+      }
+
+      return { apUpdated, vendorUpdated, manualUpdated, monthlyForecastsUpdated, transactionsUpdated, rulesUpdated, categoriesRemoved };
+    });
   }
 }
 

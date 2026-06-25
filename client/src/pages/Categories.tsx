@@ -1,22 +1,59 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation } from "@tanstack/react-query";
 import { insertCategorySchema, type InsertCategory } from "@shared/schema";
 import { useCategories, useCreateCategory, useUpdateCategory, useDeleteCategory } from "@/hooks/use-categories";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Loader2, Tags, Pencil, Check, X, Trash2 } from "lucide-react";
+import { Loader2, Tags, Pencil, Check, X, Trash2, Merge } from "lucide-react";
 
 export default function Categories() {
+  const { toast } = useToast();
   const { data: categories, isLoading } = useCategories();
   const { mutate, isPending } = useCreateCategory();
   const { mutate: updateCategory, isPending: isUpdating } = useUpdateCategory();
   const { mutate: deleteCategory, isPending: isDeleting } = useDeleteCategory();
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
+  const [mergeFrom, setMergeFrom] = useState<Set<string>>(new Set());
+  const [mergeInto, setMergeInto] = useState("");
+
+  const mergeMutation = useMutation({
+    mutationFn: async ({ from, into }: { from: string[]; into: string }) => {
+      const res = await apiRequest("POST", "/api/categories/merge", { from, into });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/categories"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/manual-outflows"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/rules"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vendor-categories"] });
+      setMergeFrom(new Set());
+      setMergeInto("");
+      toast({ title: "Categories merged" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to merge categories", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const categoryNames = (categories ?? []).map((c) => c.name);
+  const runMerge = () => {
+    const from = Array.from(mergeFrom).filter((n) => n !== mergeInto);
+    if (from.length === 0 || !mergeInto) return;
+    mergeMutation.mutate({ from, into: mergeInto });
+  };
 
   const form = useForm<InsertCategory>({
     resolver: zodResolver(insertCategorySchema),
@@ -178,6 +215,69 @@ export default function Categories() {
             </CardContent>
           </Card>
         </div>
+
+        {/* Merge Categories Tool */}
+        <Card className="mt-8">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><Merge className="w-5 h-5" /> Merge Categories</CardTitle>
+            <CardDescription>
+              Combine duplicate or similar categories into one. Pick the categories to merge, then the category to keep. This moves transactions, rules, AP bills, vendor memory, manual items, and forecasts onto the kept category and deletes the merged ones.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {(categories?.length ?? 0) < 2 ? (
+              <div className="text-sm text-muted-foreground">You need at least two categories to merge.</div>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <p className="text-sm font-medium mb-2">Merge these categories</p>
+                  <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+                    {categoryNames.map((name) => (
+                      <label key={name} className="flex items-center gap-2 rounded-md border p-2 cursor-pointer hover:bg-secondary/40" data-testid={`merge-from-${name}`}>
+                        <Checkbox
+                          checked={mergeFrom.has(name)}
+                          disabled={name === mergeInto}
+                          onCheckedChange={(checked) => {
+                            setMergeFrom((prev) => {
+                              const next = new Set(prev);
+                              if (checked) next.add(name); else next.delete(name);
+                              return next;
+                            });
+                          }}
+                          data-testid={`checkbox-merge-${name}`}
+                        />
+                        <span className={`text-sm ${name === mergeInto ? "text-muted-foreground line-through" : ""}`}>{name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <p className="text-sm font-medium mb-1">Keep this category</p>
+                    <Select value={mergeInto} onValueChange={setMergeInto}>
+                      <SelectTrigger className="w-56" data-testid="select-merge-into">
+                        <SelectValue placeholder="Select category to keep" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {categoryNames.map((name) => (
+                          <SelectItem key={name} value={name}>{name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button
+                    onClick={runMerge}
+                    disabled={mergeMutation.isPending || !mergeInto || Array.from(mergeFrom).filter((n) => n !== mergeInto).length === 0}
+                    data-testid="button-run-merge"
+                  >
+                    <Merge className="w-4 h-4 mr-2" />
+                    {mergeMutation.isPending ? "Merging..." : "Merge"}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </main>
     </div>
   );

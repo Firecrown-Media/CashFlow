@@ -307,11 +307,18 @@ export const monthlyForecasts = pgTable(
   }),
 );
 
-// Manual Cash Outflows (Payroll, Credit Cards, etc.)
+// Manual forecast items (Payroll, Credit Cards, anticipated bills not yet
+// received, recurring inflows, etc.). `direction` is "inflow" or "outflow";
+// `amount` is always stored as a positive magnitude and the direction decides
+// the sign in the cash forecast. `category` is an optional grouping label that
+// lines up with the AP / forecast category list. Table name kept for back-compat;
+// pre-existing rows default to outflows.
 export const manualOutflows = pgTable("manual_outflows", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   amount: numeric("amount").notNull(),
+  direction: text("direction").notNull().default("outflow"), // inflow | outflow
+  category: text("category"),
   frequency: text("frequency").notNull().default("once"),
   startDate: timestamp("start_date").notNull(),
   endDate: timestamp("end_date"),
@@ -364,6 +371,8 @@ export const insertArCustomerHistorySchema = createInsertSchema(arCustomerHistor
 
 export const insertManualOutflowSchema = createInsertSchema(manualOutflows).omit({ id: true, createdAt: true }).extend({
   amount: z.string().or(z.number()).transform(val => val.toString()),
+  direction: z.enum(["inflow", "outflow"]).default("outflow").optional(),
+  category: z.string().nullable().optional(),
   startDate: z.string().or(z.date()).transform(val => new Date(val)),
   endDate: z.string().or(z.date()).transform(val => new Date(val)).nullable().optional(),
 });

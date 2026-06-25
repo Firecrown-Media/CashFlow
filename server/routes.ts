@@ -528,6 +528,28 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/categories/merge", async (req, res) => {
+    try {
+      const { from, into } = req.body;
+      const intoName = String(into || "").trim();
+      if (!intoName) {
+        return res.status(400).json({ message: "A target category (into) is required." });
+      }
+      const fromNames: string[] = Array.isArray(from)
+        ? from.map((f: any) => String(f || "").trim()).filter(Boolean)
+        : [];
+      const sources = fromNames.filter((f) => f.toLowerCase() !== intoName.toLowerCase());
+      if (sources.length === 0) {
+        return res.status(400).json({ message: "Pick at least one different category to merge in." });
+      }
+      const result = await storage.mergeCategories(sources, intoName);
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error merging categories:", error);
+      res.status(500).json({ message: error.message || "Failed to merge categories" });
+    }
+  });
+
   app.patch("/api/categories/:id", async (req, res) => {
     const id = parseInt(req.params.id);
     const { name } = api.categories.update.input.parse(req.body);
@@ -1378,7 +1400,7 @@ export async function registerRoutes(
 
   app.post("/api/manual-outflows", async (req, res) => {
     try {
-      const { name, amount, frequency, startDate, endDate } = req.body;
+      const { name, amount, frequency, startDate, endDate, direction, category } = req.body;
       if (!name || !amount || !startDate) {
         return res.status(400).json({ message: "Name, amount, and start date are required" });
       }
@@ -1387,9 +1409,12 @@ export async function registerRoutes(
       if (!validFrequencies.includes(freq)) {
         return res.status(400).json({ message: `Invalid frequency. Must be one of: ${validFrequencies.join(", ")}` });
       }
+      const dir = direction === "inflow" ? "inflow" : "outflow";
       const outflow = await storage.createManualOutflow({
         name: name.trim(),
         amount: String(Math.abs(parseFloat(String(amount).replace(/[,$]/g, "")))),
+        direction: dir,
+        category: category && String(category).trim() ? String(category).trim() : null,
         frequency: freq,
         startDate: new Date(startDate),
         endDate: endDate ? new Date(endDate) : null,
@@ -1397,6 +1422,32 @@ export async function registerRoutes(
       res.json(outflow);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to create manual outflow" });
+    }
+  });
+
+  app.patch("/api/manual-outflows/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { name, amount, frequency, startDate, endDate, direction, category } = req.body;
+      const updates: Record<string, any> = {};
+      if (name !== undefined) updates.name = String(name).trim();
+      if (amount !== undefined) updates.amount = String(Math.abs(parseFloat(String(amount).replace(/[,$]/g, ""))));
+      if (direction !== undefined) updates.direction = direction === "inflow" ? "inflow" : "outflow";
+      if (category !== undefined) updates.category = category && String(category).trim() ? String(category).trim() : null;
+      if (frequency !== undefined) {
+        const validFrequencies = ["once", "weekly", "biweekly", "bimonthly", "monthly"];
+        if (!validFrequencies.includes(frequency)) {
+          return res.status(400).json({ message: `Invalid frequency. Must be one of: ${validFrequencies.join(", ")}` });
+        }
+        updates.frequency = frequency;
+      }
+      if (startDate !== undefined) updates.startDate = new Date(startDate);
+      if (endDate !== undefined) updates.endDate = endDate ? new Date(endDate) : null;
+      const updated = await storage.updateManualOutflow(id, updates);
+      if (!updated) return res.status(404).json({ message: "Manual outflow not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update manual outflow" });
     }
   });
 
@@ -1447,6 +1498,53 @@ export async function registerRoutes(
       res.json(saved);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to save monthly forecasts" });
+    }
+  });
+
+  // Typed by-period grid: replaces exactly the rectangular scope (months x labels)
+  // the grid owns, leaving any Excel-imported months/labels outside it untouched.
+  app.post("/api/monthly-forecasts/grid", async (req, res) => {
+    try {
+      const { months, labels, forecasts } = req.body;
+      if (!Array.isArray(months) || !Array.isArray(labels) || !Array.isArray(forecasts)) {
+        return res.status(400).json({ message: "months, labels and forecasts must be arrays" });
+      }
+      const monthList: string[] = [];
+      for (const m of months) {
+        const month = String(m || "").trim();
+        if (!/^(\d{4})-(0[1-9]|1[0-2])$/.test(month)) {
+          return res.status(400).json({ message: `Invalid month "${month}". Expected YYYY-MM.` });
+        }
+        monthList.push(month);
+      }
+      const labelList: string[] = labels.map((l: any) => String(l || "").trim()).filter(Boolean);
+      const rows: { month: string; label: string; amount: string }[] = [];
+      const seen = new Set<string>();
+      for (const f of forecasts) {
+        const month = String(f?.month || "").trim();
+        const label = String(f?.label || "").trim();
+        const amountNum = parseFloat(String(f?.amount).replace(/[,$]/g, ""));
+        if (!/^(\d{4})-(0[1-9]|1[0-2])$/.test(month)) {
+          return res.status(400).json({ message: `Invalid month "${month}". Expected YYYY-MM.` });
+        }
+        if (!label) {
+          return res.status(400).json({ message: "Each forecast row needs a category name." });
+        }
+        if (!Number.isFinite(amountNum)) {
+          return res.status(400).json({ message: `Invalid amount for ${label} (${month}).` });
+        }
+        if (amountNum === 0) continue;
+        const key = `${month}::${label.toLowerCase()}`;
+        if (seen.has(key)) {
+          return res.status(400).json({ message: `Duplicate category "${label}" for ${month}.` });
+        }
+        seen.add(key);
+        rows.push({ month, label, amount: String(amountNum) });
+      }
+      const saved = await storage.replaceMonthlyForecastScope(monthList, labelList, rows);
+      res.json(saved);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to save forecast grid" });
     }
   });
 

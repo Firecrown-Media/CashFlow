@@ -17,6 +17,7 @@ import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, Fil
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
+import { useCategories } from "@/hooks/use-categories";
 import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
@@ -68,6 +69,81 @@ function parseAmountCell(raw: string): number | null {
   return negative ? -Math.abs(n) : n;
 }
 
+// Inline category picker: a dropdown of existing categories with an "+ Add new…"
+// option that swaps to a small text input. Used for AP rows (single + bulk) and
+// manual forecast items so categories stay consistent across the app.
+function CategorySelect({
+  value,
+  onChange,
+  options,
+  allowClear = false,
+  placeholder = "Select category",
+  className = "h-8 w-40",
+  testid,
+}: {
+  value: string | null;
+  onChange: (value: string | null) => void;
+  options: string[];
+  allowClear?: boolean;
+  placeholder?: string;
+  className?: string;
+  testid?: string;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState("");
+  const commit = () => {
+    const n = newName.trim();
+    if (n) onChange(n);
+    setAdding(false);
+    setNewName("");
+  };
+  if (adding) {
+    return (
+      <div className="flex items-center gap-1">
+        <Input
+          autoFocus
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          placeholder="New category"
+          className={className}
+          data-testid={testid ? `${testid}-new` : undefined}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") { setAdding(false); setNewName(""); }
+          }}
+        />
+        <Button size="icon" className="h-8 w-8" onClick={commit} data-testid={testid ? `${testid}-new-save` : undefined}>
+          <Check className="w-3 h-3" />
+        </Button>
+        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => { setAdding(false); setNewName(""); }}>
+          <X className="w-3 h-3" />
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <Select
+      value={value ?? ""}
+      onValueChange={(v) => {
+        if (v === "__new__") { setAdding(true); setNewName(""); return; }
+        if (v === "__none__") { onChange(null); return; }
+        onChange(v);
+      }}
+    >
+      <SelectTrigger className={className} data-testid={testid}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {allowClear && <SelectItem value="__none__">— None —</SelectItem>}
+        {options.map((o) => (
+          <SelectItem key={o} value={o}>{o}</SelectItem>
+        ))}
+        <SelectItem value="__new__">+ Add new…</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
 export default function Forecast() {
   const { toast } = useToast();
   const [editingBalance, setEditingBalance] = useState(false);
@@ -90,7 +166,7 @@ export default function Forecast() {
   const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
   const [bulkCategoryInput, setBulkCategoryInput] = useState("");
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
-  const BREAKDOWN_SECTIONS = ["ap", "manual", "excelIn", "excelOut"] as const;
+  const BREAKDOWN_SECTIONS = ["manualIn", "ap", "manual", "excelIn", "excelOut"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const toggleSection = (key: string) =>
     setCollapsedSections((prev) => {
@@ -107,11 +183,18 @@ export default function Forecast() {
   const [apSortField, setApSortField] = useState<"vendorName" | "invoiceNumber" | "category" | "invoiceDate" | "dueDate" | "amount" | "overridePayDate" | null>(null);
   const [apSortDirection, setApSortDirection] = useState<"asc" | "desc">("asc");
   const [showAddOutflow, setShowAddOutflow] = useState(false);
+  const [editingOutflowId, setEditingOutflowId] = useState<number | null>(null);
   const [outflowName, setOutflowName] = useState("");
   const [outflowAmount, setOutflowAmount] = useState("");
+  const [outflowDirection, setOutflowDirection] = useState<"inflow" | "outflow">("outflow");
+  const [outflowCategory, setOutflowCategory] = useState("");
   const [outflowFrequency, setOutflowFrequency] = useState("once");
   const [outflowStartDate, setOutflowStartDate] = useState("");
   const [outflowEndDate, setOutflowEndDate] = useState("");
+  // Typed by-period forecast grid
+  const [showGrid, setShowGrid] = useState(false);
+  const [gridDirections, setGridDirections] = useState<Record<string, "inflow" | "outflow">>({});
+  const [gridValues, setGridValues] = useState<Record<string, string>>({});
   const apFileRef = useRef<HTMLInputElement>(null);
   const arFileRef = useRef<HTMLInputElement>(null);
   const [showForecastImport, setShowForecastImport] = useState(false);
@@ -146,6 +229,8 @@ export default function Forecast() {
   const { data: apInstallmentsData = [] } = useQuery<ApInstallment[]>({
     queryKey: ["/api/ap-installments"],
   });
+
+  const { data: categoriesData = [] } = useCategories();
 
   // Group installments by invoice (normalized vendor + invoice number) so the
   // forecast and AP table can look up a bill's payment plan quickly.
@@ -478,25 +563,81 @@ export default function Forecast() {
     },
   });
 
+  const resetOutflowForm = () => {
+    setShowAddOutflow(false);
+    setEditingOutflowId(null);
+    setOutflowName("");
+    setOutflowAmount("");
+    setOutflowDirection("outflow");
+    setOutflowCategory("");
+    setOutflowFrequency("once");
+    setOutflowStartDate("");
+    setOutflowEndDate("");
+  };
+
+  const openAddOutflow = () => {
+    resetOutflowForm();
+    setShowAddOutflow(true);
+  };
+
+  const openEditOutflow = (item: ManualOutflow) => {
+    setEditingOutflowId(item.id);
+    setOutflowName(item.name);
+    setOutflowAmount(Number(item.amount).toString());
+    setOutflowDirection(item.direction === "inflow" ? "inflow" : "outflow");
+    setOutflowCategory(item.category || "");
+    setOutflowFrequency(item.frequency);
+    setOutflowStartDate(format(new Date(item.startDate), "yyyy-MM-dd"));
+    setOutflowEndDate(item.endDate ? format(new Date(item.endDate), "yyyy-MM-dd") : "");
+    setShowAddOutflow(true);
+  };
+
   const addOutflowMutation = useMutation({
-    mutationFn: async (data: { name: string; amount: string; frequency: string; startDate: string; endDate?: string }) => {
+    mutationFn: async (data: { name: string; amount: string; direction: string; category: string | null; frequency: string; startDate: string; endDate?: string }) => {
       const res = await apiRequest("POST", "/api/manual-outflows", data);
       return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/manual-outflows"] });
-      setShowAddOutflow(false);
-      setOutflowName("");
-      setOutflowAmount("");
-      setOutflowFrequency("once");
-      setOutflowStartDate("");
-      setOutflowEndDate("");
-      toast({ title: "Manual outflow added" });
+      resetOutflowForm();
+      toast({ title: "Forecast item added" });
     },
     onError: (error: any) => {
-      toast({ title: "Failed to add outflow", description: error.message, variant: "destructive" });
+      toast({ title: "Failed to add item", description: error.message, variant: "destructive" });
     },
   });
+
+  const updateOutflowMutation = useMutation({
+    mutationFn: async ({ id, ...data }: { id: number; name: string; amount: string; direction: string; category: string | null; frequency: string; startDate: string; endDate?: string | null }) => {
+      const res = await apiRequest("PATCH", `/api/manual-outflows/${id}`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/manual-outflows"] });
+      resetOutflowForm();
+      toast({ title: "Forecast item updated" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update item", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const submitOutflow = () => {
+    const payload = {
+      name: outflowName,
+      amount: outflowAmount,
+      direction: outflowDirection,
+      category: outflowCategory.trim() || null,
+      frequency: outflowFrequency,
+      startDate: outflowStartDate,
+      endDate: outflowEndDate || null,
+    };
+    if (editingOutflowId != null) {
+      updateOutflowMutation.mutate({ id: editingOutflowId, ...payload });
+    } else {
+      addOutflowMutation.mutate({ ...payload, endDate: outflowEndDate || undefined });
+    }
+  };
 
   const deleteOutflowMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -505,7 +646,23 @@ export default function Forecast() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/manual-outflows"] });
-      toast({ title: "Manual outflow removed" });
+      toast({ title: "Forecast item removed" });
+    },
+  });
+
+  const saveGridMutation = useMutation({
+    mutationFn: async (args: { months: string[]; labels: string[]; forecasts: { month: string; label: string; amount: number }[] }) => {
+      const res = await apiRequest("POST", "/api/monthly-forecasts/grid", args);
+      return res.json();
+    },
+    onSuccess: (data: MonthlyForecast[]) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
+      setShowGrid(false);
+      setViewMode("monthly");
+      toast({ title: "Forecast saved", description: `Forecast now has ${data.length} values. Switched to monthly view.` });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to save forecast", description: error.message, variant: "destructive" });
     },
   });
 
@@ -516,6 +673,70 @@ export default function Forecast() {
     });
     return Array.from(cats).sort();
   }, [apAgingData]);
+
+  // Master list of category names for every category dropdown: union of the
+  // canonical categories table, AP categories, manual item categories, and
+  // forecast labels — so a category typed in one place shows up everywhere.
+  const categoryOptions = useMemo(() => {
+    const s = new Set<string>();
+    categoriesData.forEach(c => { if (c.name?.trim()) s.add(c.name.trim()); });
+    apAgingData.forEach(ap => { if (ap.category?.trim()) s.add(ap.category.trim()); });
+    manualOutflowsData.forEach(m => { if (m.category?.trim()) s.add(m.category.trim()); });
+    monthlyForecastsData.forEach(f => { if (f.label?.trim()) s.add(f.label.trim()); });
+    return Array.from(s).sort((a, b) => a.localeCompare(b));
+  }, [categoriesData, apAgingData, manualOutflowsData, monthlyForecastsData]);
+
+  // The 12 months shown in the typed forecast grid: this month forward, plus any
+  // month that already has a saved forecast value.
+  const gridMonths = useMemo(() => {
+    const months = new Set<string>();
+    const base = startOfMonth(new Date());
+    for (let i = 0; i < 12; i++) {
+      months.add(format(new Date(base.getFullYear(), base.getMonth() + i, 1), "yyyy-MM"));
+    }
+    monthlyForecastsData.forEach(f => months.add(f.month));
+    return Array.from(months).sort();
+  }, [monthlyForecastsData]);
+
+  // Rows of the typed grid: every known category plus any saved forecast label.
+  const gridRows = useMemo(() => {
+    const s = new Set<string>(categoryOptions);
+    monthlyForecastsData.forEach(f => { if (f.label?.trim()) s.add(f.label.trim()); });
+    return Array.from(s).sort((a, b) => a.localeCompare(b));
+  }, [categoryOptions, monthlyForecastsData]);
+
+  // Open the typed grid, seeding directions + cell values from saved forecasts.
+  const openGrid = () => {
+    const dirs: Record<string, "inflow" | "outflow"> = {};
+    const vals: Record<string, string> = {};
+    for (const f of monthlyForecastsData) {
+      const amt = Number(f.amount);
+      vals[`${f.label}__${f.month}`] = Math.abs(amt).toString();
+      // Infer the row's direction from saved sign; any negative makes it outflow.
+      if (!(f.label in dirs) || amt < 0) dirs[f.label] = amt < 0 ? "outflow" : "inflow";
+    }
+    for (const row of gridRows) {
+      if (!(row in dirs)) dirs[row] = "outflow";
+    }
+    setGridDirections(dirs);
+    setGridValues(vals);
+    setShowGrid(true);
+  };
+
+  const saveGrid = () => {
+    const forecasts: { month: string; label: string; amount: number }[] = [];
+    for (const row of gridRows) {
+      const sign = gridDirections[row] === "inflow" ? 1 : -1;
+      for (const month of gridMonths) {
+        const raw = gridValues[`${row}__${month}`];
+        if (raw == null || raw.trim() === "") continue;
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n === 0) continue;
+        forecasts.push({ month, label: row, amount: sign * Math.abs(n) });
+      }
+    }
+    saveGridMutation.mutate({ months: gridMonths, labels: gridRows, forecasts });
+  };
 
   const filteredApData = useMemo(() => {
     return apAgingData.filter(ap => {
@@ -630,7 +851,7 @@ export default function Forecast() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; apCategory?: string; manualCategory?: string; apId?: number; arId?: number }> = [];
+    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; manualIn: number; apCategory?: string; manualCategory?: string; manualInCategory?: string; apId?: number; arId?: number }> = [];
 
     arWithProjectedDates.forEach(ar => {
       // In-collections invoices and credit balances (negative Total Due from the
@@ -639,7 +860,7 @@ export default function Forecast() {
       if (ar.inCollections || Number(ar.amount) <= 0) return;
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
-      events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, arId: ar.id });
+      events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, manualIn: 0, arId: ar.id });
     });
 
     apAgingData.forEach(ap => {
@@ -654,7 +875,7 @@ export default function Forecast() {
           if (payDate < today) payDate.setTime(today.getTime());
           const amt = Number(inst.amount);
           planned += amt;
-          events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
+          events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
         });
         // Any unscheduled remainder still falls due at the bill's normal pay
         // date so the full balance is never dropped from the forecast.
@@ -662,28 +883,34 @@ export default function Forecast() {
         if (remainder > 0.005) {
           const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
           if (payDate < today) payDate.setTime(today.getTime());
-          events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
+          events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
         }
         return;
       }
       const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
+      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id });
     });
 
     manualOutflowsData.forEach(outflow => {
       const amount = Number(outflow.amount);
       const start = new Date(outflow.startDate);
       if (start < today) start.setTime(today.getTime());
+      const isInflow = outflow.direction === "inflow";
+      // Group label: prefer the user-set category, else fall back to the item name.
+      const label = (outflow.category && outflow.category.trim()) || outflow.name;
+      const mkEvent = (date: Date) => isInflow
+        ? { date, arIn: 0, apOut: 0, manualOut: 0, manualIn: amount, manualInCategory: label }
+        : { date, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: label };
 
       if (outflow.frequency === "once") {
-        events.push({ date: start, arIn: 0, apOut: 0, manualOut: amount, manualCategory: outflow.name });
+        events.push(mkEvent(start));
       } else if (["weekly", "biweekly", "bimonthly", "monthly"].includes(outflow.frequency)) {
         const end = outflow.endDate ? new Date(outflow.endDate) : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
         let current = new Date(start);
         let safetyCounter = 0;
         while (current <= end && safetyCounter < 200) {
-          events.push({ date: new Date(current), arIn: 0, apOut: 0, manualOut: amount, manualCategory: outflow.name });
+          events.push(mkEvent(new Date(current)));
           if (outflow.frequency === "weekly") {
             current.setDate(current.getDate() + 7);
           } else if (outflow.frequency === "biweekly") {
@@ -704,17 +931,19 @@ export default function Forecast() {
   const forecastData = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
     const isMonthly = viewMode === "monthly";
-    // Excel forecast only applies in the monthly view (the data is monthly).
+    // Excel/grid forecast only applies in the monthly view (the data is monthly).
     const excelMonths = isMonthly ? new Set(excelByMonth.keys()) : new Set<string>();
     if (forecastEvents.length === 0 && excelMonths.size === 0) return [];
 
-    const periodMap = new Map<string, {
-      periodStart: Date; arIn: number; apOut: number; manualOut: number;
-      apByCategory: Record<string, number>; manualByCategory: Record<string, number>;
-      apIdsByCategory: Record<string, number[]>; arIds: number[];
-      isExcel: boolean;
-      excelInByCategory: Record<string, number>; excelOutByCategory: Record<string, number>;
-    }>();
+    const emptyPeriod = (periodStart: Date) => ({
+      periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, manualIn: 0,
+      apByCategory: {} as Record<string, number>, manualByCategory: {} as Record<string, number>,
+      manualInByCategory: {} as Record<string, number>,
+      apIdsByCategory: {} as Record<string, number[]>, arIds: [] as number[],
+      excelInByCategory: {} as Record<string, number>, excelOutByCategory: {} as Record<string, number>,
+    });
+
+    const periodMap = new Map<string, ReturnType<typeof emptyPeriod>>();
 
     forecastEvents.forEach(event => {
       let periodKey: string;
@@ -723,8 +952,6 @@ export default function Forecast() {
       if (isMonthly) {
         periodStart = startOfMonth(event.date);
         periodKey = format(periodStart, "yyyy-MM");
-        // A month with an Excel forecast is driven entirely by it; skip invoices.
-        if (excelMonths.has(periodKey)) return;
       } else {
         const d = new Date(event.date);
         const day = d.getDay();
@@ -735,12 +962,13 @@ export default function Forecast() {
       }
 
       if (!periodMap.has(periodKey)) {
-        periodMap.set(periodKey, { periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, apByCategory: {}, manualByCategory: {}, apIdsByCategory: {}, arIds: [], isExcel: false, excelInByCategory: {}, excelOutByCategory: {} });
+        periodMap.set(periodKey, emptyPeriod(periodStart));
       }
       const period = periodMap.get(periodKey)!;
       period.arIn += event.arIn;
       period.apOut += event.apOut;
       period.manualOut += event.manualOut;
+      period.manualIn += event.manualIn;
       if (event.apOut > 0 && event.apCategory) {
         period.apByCategory[event.apCategory] = (period.apByCategory[event.apCategory] || 0) + event.apOut;
         if (event.apId != null) {
@@ -754,20 +982,24 @@ export default function Forecast() {
       if (event.manualOut > 0 && event.manualCategory) {
         period.manualByCategory[event.manualCategory] = (period.manualByCategory[event.manualCategory] || 0) + event.manualOut;
       }
+      if (event.manualIn > 0 && event.manualInCategory) {
+        period.manualInByCategory[event.manualInCategory] = (period.manualInByCategory[event.manualInCategory] || 0) + event.manualIn;
+      }
     });
 
-    // Add Excel-driven months (monthly view only). These override invoice data.
+    // Merge Excel/grid forecast rows ADDITIVELY into the same monthly periods
+    // (monthly view only). These add to AR/AP/manual flows rather than replacing
+    // them, so a typed forecast and imported invoices can coexist in one month.
     if (isMonthly) {
       for (const [month, rows] of Array.from(excelByMonth.entries())) {
         const periodStart = startOfMonth(new Date(`${month}-01T00:00:00`));
-        const excelInByCategory: Record<string, number> = {};
-        const excelOutByCategory: Record<string, number> = {};
+        if (!periodMap.has(month)) periodMap.set(month, emptyPeriod(periodStart));
+        const period = periodMap.get(month)!;
         for (const row of rows) {
           const amt = Number(row.amount);
-          if (amt >= 0) excelInByCategory[row.label] = (excelInByCategory[row.label] || 0) + amt;
-          else excelOutByCategory[row.label] = (excelOutByCategory[row.label] || 0) + Math.abs(amt);
+          if (amt >= 0) period.excelInByCategory[row.label] = (period.excelInByCategory[row.label] || 0) + amt;
+          else period.excelOutByCategory[row.label] = (period.excelOutByCategory[row.label] || 0) + Math.abs(amt);
         }
-        periodMap.set(month, { periodStart, arIn: 0, apOut: 0, manualOut: 0, apByCategory: {}, manualByCategory: {}, apIdsByCategory: {}, arIds: [], isExcel: true, excelInByCategory, excelOutByCategory });
       }
     }
 
@@ -781,8 +1013,10 @@ export default function Forecast() {
       const round = (v: number) => parseFloat(v.toFixed(2));
       const excelIn = Object.values(period.excelInByCategory).reduce((s, v) => s + v, 0);
       const excelOut = Object.values(period.excelOutByCategory).reduce((s, v) => s + v, 0);
-      const totalIn = period.isExcel ? excelIn : period.arIn;
-      const totalOut = period.isExcel ? excelOut : period.apOut + period.manualOut;
+      // All flows are additive now: AR + manual inflows + forecast inflows on the
+      // money-in side, AP + manual outflows + forecast outflows on the money-out side.
+      const totalIn = period.arIn + period.manualIn + excelIn;
+      const totalOut = period.apOut + period.manualOut + excelOut;
       const net = totalIn - totalOut;
       const beginningBalance = runningBalance;
       runningBalance += net;
@@ -793,6 +1027,10 @@ export default function Forecast() {
       const manualByCategory: Record<string, number> = {};
       for (const [cat, amt] of Object.entries(period.manualByCategory)) {
         manualByCategory[cat] = round(amt);
+      }
+      const manualInByCategory: Record<string, number> = {};
+      for (const [cat, amt] of Object.entries(period.manualInByCategory)) {
+        manualInByCategory[cat] = round(amt);
       }
       const excelInByCategory: Record<string, number> = {};
       for (const [cat, amt] of Object.entries(period.excelInByCategory)) {
@@ -810,11 +1048,14 @@ export default function Forecast() {
         arIn: round(period.arIn),
         apOut: round(period.apOut),
         manualOut: round(period.manualOut),
+        manualIn: round(period.manualIn),
+        totalIn: round(totalIn),
+        totalOut: round(totalOut),
         apByCategory,
         manualByCategory,
+        manualInByCategory,
         apIdsByCategory: period.apIdsByCategory,
         arIds: period.arIds,
-        isExcel: period.isExcel,
         excelIn: round(excelIn),
         excelOut: round(excelOut),
         excelInByCategory,
@@ -1104,13 +1345,15 @@ export default function Forecast() {
                 const allManualCats = Array.from(
                   new Set(forecastData.flatMap(p => Object.keys(p.manualByCategory)))
                 ).sort();
+                const allManualInCats = Array.from(
+                  new Set(forecastData.flatMap(p => Object.keys(p.manualInByCategory)))
+                ).sort();
                 const allExcelInCats = Array.from(
                   new Set(forecastData.flatMap(p => Object.keys(p.excelInByCategory)))
                 ).sort();
                 const allExcelOutCats = Array.from(
                   new Set(forecastData.flatMap(p => Object.keys(p.excelOutByCategory)))
                 ).sort();
-                const hasExcel = forecastData.some(p => p.isExcel);
                 return (
               <div className="relative max-h-[70vh] overflow-auto border rounded-lg">
               <table className="w-full caption-bottom text-sm">
@@ -1120,7 +1363,6 @@ export default function Forecast() {
                     {forecastData.map((p, i) => (
                       <TableHead key={i} className="text-right min-w-[120px] sticky top-0 bg-background z-20">
                         <div>{p.periodLabel}</div>
-                        {p.isExcel && <div className="text-[10px] font-normal text-primary" data-testid={`label-excel-${i}`}>Excel forecast</div>}
                       </TableHead>
                     ))}
                   </TableRow>
@@ -1148,6 +1390,34 @@ export default function Forecast() {
                       </TableCell>
                     ))}
                   </TableRow>
+
+                  {allManualInCats.length > 0 && (
+                    <>
+                      <TableRow className="border-t-2 bg-muted/20" data-testid="row-manual-in-total">
+                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-foreground font-medium">
+                          <button type="button" onClick={() => toggleSection("manualIn")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-manual-in">
+                            {collapsedSections.has("manualIn") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            <span>+ Recurring Inflows</span>
+                          </button>
+                        </TableCell>
+                        {forecastData.map((p, i) => (
+                          <TableCell key={i} className="text-right font-mono text-foreground font-medium">
+                            {p.manualIn > 0 ? fmt(p.manualIn) : "-"}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                      {!collapsedSections.has("manualIn") && allManualInCats.map(cat => (
+                        <TableRow key={`manual-in-${cat}`} data-testid={`row-manual-in-cat-${cat}`}>
+                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
+                          {forecastData.map((p, i) => (
+                            <TableCell key={i} className="text-right font-mono text-foreground text-sm">
+                              {p.manualInByCategory[cat] ? fmt(p.manualInByCategory[cat]) : "-"}
+                            </TableCell>
+                          ))}
+                        </TableRow>
+                      ))}
+                    </>
+                  )}
 
                   <TableRow className="border-t-2 bg-muted/20" data-testid="row-ap-total">
                     <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">
@@ -1233,7 +1503,7 @@ export default function Forecast() {
                         </TableCell>
                         {forecastData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-foreground font-medium">
-                            {p.isExcel && p.excelIn > 0 ? fmt(p.excelIn) : "-"}
+                            {p.excelIn > 0 ? fmt(p.excelIn) : "-"}
                           </TableCell>
                         ))}
                       </TableRow>
@@ -1261,7 +1531,7 @@ export default function Forecast() {
                         </TableCell>
                         {forecastData.map((p, i) => (
                           <TableCell key={i} className="text-right font-mono text-destructive font-medium">
-                            {p.isExcel && p.excelOut > 0 ? fmt(p.excelOut) : "-"}
+                            {p.excelOut > 0 ? fmt(p.excelOut) : "-"}
                           </TableCell>
                         ))}
                       </TableRow>
@@ -1557,19 +1827,13 @@ export default function Forecast() {
                       </div>
                     ) : showBulkCategoryPicker ? (
                       <div className="flex items-center gap-1">
-                        <Input
-                          type="text"
+                        <CategorySelect
+                          value={bulkCategoryInput || null}
+                          onChange={(v) => setBulkCategoryInput(v ?? "")}
+                          options={categoryOptions}
                           placeholder="Category"
-                          value={bulkCategoryInput}
-                          onChange={(e) => setBulkCategoryInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && bulkCategoryInput.trim()) {
-                              bulkCategoryMutation.mutate({ ids: Array.from(selectedApIds), category: bulkCategoryInput.trim() });
-                            }
-                          }}
                           className="h-9 w-40"
-                          data-testid="input-bulk-category"
-                          autoFocus
+                          testid="select-bulk-category"
                         />
                         <Button
                           size="sm"
@@ -1681,28 +1945,18 @@ export default function Forecast() {
                       <TableCell>
                         {editingCategoryApId === ap.id ? (
                           <div className="flex items-center gap-1">
-                            <Input
-                              type="text"
-                              list="ap-categories"
-                              value={categoryInput}
-                              onChange={(e) => setCategoryInput(e.target.value)}
-                              className="h-8 w-32"
-                              placeholder="Category"
-                              data-testid={`input-category-${ap.id}`}
-                              autoFocus
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") categoryMutation.mutate({ id: ap.id, category: categoryInput || null });
-                                if (e.key === "Escape") setEditingCategoryApId(null);
+                            <CategorySelect
+                              value={categoryInput || null}
+                              onChange={(v) => {
+                                setCategoryInput(v ?? "");
+                                categoryMutation.mutate({ id: ap.id, category: v });
                               }}
+                              options={categoryOptions}
+                              allowClear
+                              placeholder="Category"
+                              className="h-8 w-40"
+                              testid={`select-category-${ap.id}`}
                             />
-                            <Button
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => categoryMutation.mutate({ id: ap.id, category: categoryInput || null })}
-                              data-testid={`button-save-category-${ap.id}`}
-                            >
-                              <Check className="w-3 h-3" />
-                            </Button>
                             <Button
                               size="icon"
                               variant="ghost"
@@ -1832,11 +2086,6 @@ export default function Forecast() {
                   ))}
                 </TableBody>
               </Table>
-              <datalist id="ap-categories">
-                {apCategories.map(cat => (
-                  <option key={cat} value={cat} />
-                ))}
-              </datalist>
             </ScrollArea>
             </>
           )}
@@ -1854,28 +2103,28 @@ export default function Forecast() {
           )}
         </Card>
 
-        {/* Manual Outflows Section */}
+        {/* Manual Forecast Items Section */}
         <Card className="p-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-lg font-semibold">Other Outflows</h3>
-              <p className="text-sm text-muted-foreground">Add recurring or one-time outflows not in AP (Payroll, Credit Cards, etc.)</p>
+              <h3 className="text-lg font-semibold">Manual forecast items</h3>
+              <p className="text-sm text-muted-foreground">Add recurring or one-time money in (expected deposits, owner funding) or money out (Payroll, Credit Cards) not already in AP/AR.</p>
             </div>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setShowAddOutflow(true)}
+              onClick={openAddOutflow}
               data-testid="button-add-outflow"
             >
               <Plus className="w-4 h-4 mr-2" />
-              Add Outflow
+              Add Item
             </Button>
           </div>
 
           {manualOutflowsData.length === 0 ? (
             <div className="text-center py-6 text-muted-foreground">
               <DollarSign className="w-10 h-10 mx-auto mb-2 opacity-50" />
-              <p>No manual outflows. Add items like Payroll or Credit Card payments.</p>
+              <p>No manual items. Add money in (e.g., expected deposits) or money out (e.g., Payroll).</p>
             </div>
           ) : (
             <div className="border rounded-lg overflow-hidden">
@@ -1883,19 +2132,29 @@ export default function Forecast() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Name</TableHead>
+                    <TableHead>Direction</TableHead>
+                    <TableHead>Category</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                     <TableHead>Frequency</TableHead>
                     <TableHead>Start Date</TableHead>
                     <TableHead>End Date</TableHead>
-                    <TableHead className="w-10"></TableHead>
+                    <TableHead className="w-20"></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {manualOutflowsData.map((outflow) => (
+                  {manualOutflowsData.map((outflow) => {
+                    const isInflow = outflow.direction === "inflow";
+                    return (
                     <TableRow key={outflow.id} data-testid={`outflow-row-${outflow.id}`}>
                       <TableCell className="font-medium">{outflow.name}</TableCell>
-                      <TableCell className="text-right font-mono text-destructive">
-                        ${Number(outflow.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      <TableCell>
+                        <span className={`text-xs font-medium ${isInflow ? "text-foreground" : "text-destructive"}`} data-testid={`text-outflow-direction-${outflow.id}`}>
+                          {isInflow ? "Money in" : "Money out"}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">{outflow.category || "—"}</TableCell>
+                      <TableCell className={`text-right font-mono ${isInflow ? "text-foreground" : "text-destructive"}`}>
+                        {isInflow ? "+" : "-"}${Number(outflow.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell className="capitalize">{outflow.frequency}</TableCell>
                       <TableCell className="font-mono text-muted-foreground">
@@ -1905,39 +2164,166 @@ export default function Forecast() {
                         {outflow.endDate ? format(new Date(outflow.endDate), "MM/dd/yyyy") : "—"}
                       </TableCell>
                       <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-destructive"
-                          onClick={() => deleteOutflowMutation.mutate(outflow.id)}
-                          data-testid={`button-delete-outflow-${outflow.id}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            onClick={() => openEditOutflow(outflow)}
+                            data-testid={`button-edit-outflow-${outflow.id}`}
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-destructive"
+                            onClick={() => deleteOutflowMutation.mutate(outflow.id)}
+                            data-testid={`button-delete-outflow-${outflow.id}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>
           )}
         </Card>
 
-        {/* Add Manual Outflow Dialog */}
-        <Dialog open={showAddOutflow} onOpenChange={setShowAddOutflow}>
+        {/* Typed Forecast Grid Section */}
+        <Card className="p-6">
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <h3 className="text-lg font-semibold">Typed forecast by month</h3>
+              <p className="text-sm text-muted-foreground">Type forecast amounts directly into a grid (categories × months), or use "Import Forecast from Excel" above. These amounts add to AR/AP and manual items in the monthly forecast.</p>
+            </div>
+            <Button variant="outline" size="sm" onClick={openGrid} data-testid="button-open-grid">
+              <Edit2 className="w-4 h-4 mr-2" />
+              Edit forecast grid
+            </Button>
+          </div>
+        </Card>
+
+        {/* Typed Forecast Grid Dialog */}
+        <Dialog open={showGrid} onOpenChange={(open) => { if (!open) setShowGrid(false); }}>
+          <DialogContent className="max-w-[95vw] max-h-[90vh] overflow-hidden flex flex-col" data-testid="dialog-forecast-grid">
+            <DialogHeader>
+              <DialogTitle>Typed forecast by month</DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground">
+              Enter amounts as positive numbers and set each row's direction (money in or out). Blank or 0 cells are skipped. Saving replaces forecast values for these categories and months.
+            </p>
+            <div className="flex-1 overflow-auto border rounded-lg">
+              <table className="w-full caption-bottom text-sm">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="sticky left-0 top-0 bg-background z-30 min-w-[180px]">Category</TableHead>
+                    <TableHead className="sticky top-0 bg-background z-20 min-w-[130px]">Direction</TableHead>
+                    {gridMonths.map((m) => (
+                      <TableHead key={m} className="text-right min-w-[110px] sticky top-0 bg-background z-20">
+                        {format(new Date(`${m}-01T00:00:00`), "MMM yyyy")}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {gridRows.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={gridMonths.length + 2} className="text-center text-muted-foreground py-6">
+                        No categories yet. Add categories first (on the Categories page or via AP).
+                      </TableCell>
+                    </TableRow>
+                  ) : gridRows.map((row) => (
+                    <TableRow key={row} data-testid={`grid-row-${row}`}>
+                      <TableCell className="sticky left-0 bg-background z-10 font-medium">{row}</TableCell>
+                      <TableCell>
+                        <Select
+                          value={gridDirections[row] ?? "outflow"}
+                          onValueChange={(v) => setGridDirections((prev) => ({ ...prev, [row]: v as "inflow" | "outflow" }))}
+                        >
+                          <SelectTrigger className="h-8 w-[120px]" data-testid={`grid-direction-${row}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="outflow">Money out</SelectItem>
+                            <SelectItem value="inflow">Money in</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      {gridMonths.map((m) => {
+                        const key = `${row}__${m}`;
+                        return (
+                          <TableCell key={m} className="text-right p-1">
+                            <Input
+                              type="number"
+                              value={gridValues[key] ?? ""}
+                              onChange={(e) => setGridValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                              placeholder="0"
+                              className="h-8 text-right font-mono"
+                              data-testid={`grid-cell-${row}-${m}`}
+                            />
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </table>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setShowGrid(false)} data-testid="button-cancel-grid">Cancel</Button>
+              <Button onClick={saveGrid} disabled={saveGridMutation.isPending} data-testid="button-save-grid">
+                {saveGridMutation.isPending ? "Saving..." : "Save forecast"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Add/Edit Manual Forecast Item Dialog */}
+        <Dialog open={showAddOutflow} onOpenChange={(open) => { if (!open) resetOutflowForm(); else setShowAddOutflow(true); }}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Add Manual Outflow</DialogTitle>
+              <DialogTitle>{editingOutflowId != null ? "Edit forecast item" : "Add forecast item"}</DialogTitle>
             </DialogHeader>
             <div className="space-y-4">
+              <div>
+                <Label>Direction</Label>
+                <Select value={outflowDirection} onValueChange={(v) => setOutflowDirection(v as "inflow" | "outflow")}>
+                  <SelectTrigger data-testid="select-outflow-direction">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="outflow">Money out (expense)</SelectItem>
+                    <SelectItem value="inflow">Money in (deposit)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
               <div>
                 <Label>Name</Label>
                 <Input
                   value={outflowName}
                   onChange={(e) => setOutflowName(e.target.value)}
-                  placeholder="e.g., Payroll, Credit Card Payment"
+                  placeholder="e.g., Payroll, Expected deposit"
                   data-testid="input-outflow-name"
                 />
+              </div>
+              <div>
+                <Label>Category (optional)</Label>
+                <div className="mt-1">
+                  <CategorySelect
+                    value={outflowCategory || null}
+                    onChange={(v) => setOutflowCategory(v ?? "")}
+                    options={categoryOptions}
+                    allowClear
+                    placeholder="Group under a category"
+                    className="h-9 w-full"
+                    testid="select-outflow-category"
+                  />
+                </div>
               </div>
               <div>
                 <Label>Amount</Label>
@@ -1986,19 +2372,13 @@ export default function Forecast() {
               )}
               <Button
                 className="w-full"
-                disabled={!outflowName || !outflowAmount || !outflowStartDate || addOutflowMutation.isPending}
-                onClick={() => {
-                  addOutflowMutation.mutate({
-                    name: outflowName,
-                    amount: outflowAmount,
-                    frequency: outflowFrequency,
-                    startDate: outflowStartDate,
-                    endDate: outflowEndDate || undefined,
-                  });
-                }}
+                disabled={!outflowName || !outflowAmount || !outflowStartDate || addOutflowMutation.isPending || updateOutflowMutation.isPending}
+                onClick={submitOutflow}
                 data-testid="button-submit-outflow"
               >
-                {addOutflowMutation.isPending ? "Adding..." : "Add Outflow"}
+                {addOutflowMutation.isPending || updateOutflowMutation.isPending
+                  ? "Saving..."
+                  : editingOutflowId != null ? "Save changes" : "Add item"}
               </Button>
             </div>
           </DialogContent>
