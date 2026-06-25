@@ -108,6 +108,24 @@ function extractAppliedCredits(bill: any): number {
   return total;
 }
 
+// Sum any payments already applied/scheduled against this bill. Ramp exposes
+// these separately from `applied_vendor_credits`: a `payment` object (or a
+// `payments` array) whose `amount` is a money object. A bill can still be OPEN
+// while carrying a partial payment, so the outstanding balance owed is
+// `amount - applied credits - applied payments`.
+function extractAppliedPayments(bill: any): number {
+  let total = 0;
+  const collect = (p: any) => {
+    if (!p) return;
+    if (Array.isArray(p)) { p.forEach(collect); return; }
+    const v = moneyValue(p?.amount ?? p);
+    if (v != null && !isNaN(v)) total += Math.abs(v);
+  };
+  collect(bill?.payment);
+  collect(bill?.payments);
+  return total;
+}
+
 function parseDate(input: any): Date | null {
   if (!input) return null;
   const d = new Date(input);
@@ -181,9 +199,10 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
         );
         const dueDate = parseDate(bill?.due_at ?? bill?.due_date ?? bill?.payment_due_date);
         const grossAmount = extractAmount(bill);
-        // Net out any credits/payments already applied so the AP aging reflects
-        // the outstanding balance owed, not the original gross invoice amount.
-        const amount = grossAmount == null ? null : Math.max(0, Math.abs(grossAmount) - extractAppliedCredits(bill));
+        // Net out any credits AND payments already applied so the AP aging
+        // reflects the outstanding balance owed, not the original gross invoice
+        // amount.
+        const amount = grossAmount == null ? null : Math.max(0, Math.abs(grossAmount) - extractAppliedCredits(bill) - extractAppliedPayments(bill));
 
         if (!vendorName || !invoiceDate || !dueDate || amount == null || isNaN(amount)) {
           skipped += 1;

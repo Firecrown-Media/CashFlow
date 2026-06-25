@@ -1,0 +1,1 @@
+- [Ramp outstanding balance](ramp-outstanding-balance.md) — Ramp bill `amount` is gross; net out BOTH `applied_vendor_credits` and `payment`/`payments` to get true open AP.
