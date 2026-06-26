@@ -26,29 +26,52 @@ const MONTH_NAMES: Record<string, number> = {
   sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
 };
 
-// Build a "YYYY-MM" string only if the month number is a valid 1-12, else null.
-function makeMonthKey(year: number, month: number): string | null {
-  if (!Number.isInteger(month) || month < 1 || month > 12) return null;
-  if (!Number.isInteger(year) || year < 1900 || year > 9999) return null;
-  return `${year}-${String(month).padStart(2, "0")}`;
+// Sunday-based week start as "YYYY-MM-DD" — matches how the weekly cash-flow
+// view buckets events (getDay()-based Sunday start), so typed weekly amounts
+// land in the same period as the invoice/manual events.
+function weekStartKey(d: Date): string {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  x.setDate(x.getDate() - x.getDay());
+  const y = x.getFullYear();
+  const mo = String(x.getMonth() + 1).padStart(2, "0");
+  const day = String(x.getDate()).padStart(2, "0");
+  return `${y}-${mo}-${day}`;
 }
 
-// Turn an Excel column header into a "YYYY-MM" string, or null if unrecognized.
-function parseMonthHeader(raw: string): string | null {
-  const h = (raw || "").trim();
+// Turn an Excel column header into a week-start "YYYY-MM-DD" (the Sunday of that
+// week), or null if it can't be read as a date. Accepts 2026-09-07, 9/7/2026,
+// 9/7/26, "Sep 7 2026" / "September 7, 2026", and an optional "week of" prefix.
+// Build a Date only if the parts form a real calendar date (rejects overflow
+// like 2/31, which JS would otherwise roll forward into March).
+function strictDate(year: number, monthIndex: number, day: number): Date | null {
+  const d = new Date(year, monthIndex, day);
+  if (isNaN(d.getTime())) return null;
+  if (d.getFullYear() !== year || d.getMonth() !== monthIndex || d.getDate() !== day) return null;
+  return d;
+}
+
+function parseWeekHeader(raw: string): string | null {
+  let h = (raw || "").trim();
   if (!h) return null;
-  let m = h.match(/^(\d{4})[-/.](\d{1,2})$/); // 2026-09
-  if (m) return makeMonthKey(+m[1], +m[2]);
-  m = h.match(/^(\d{1,2})[-/.](\d{4})$/); // 09/2026
-  if (m) return makeMonthKey(+m[2], +m[1]);
-  m = h.match(/^(\d{1,2})[/.-]\d{1,2}[/.-](\d{2,4})$/); // 9/1/2026
-  if (m) { let yr = +m[2]; if (yr < 100) yr += 2000; return makeMonthKey(yr, +m[1]); }
-  m = h.match(/^([A-Za-z]{3,9})\.?[-\s]*'?(\d{2,4})$/); // Sep 2026 / September-26 / Sep'26
+  h = h.replace(/^(week\s*of|week|wk)\.?\s*/i, "").trim();
+  let m = h.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/); // 2026-09-07
+  if (m) { const d = strictDate(+m[1], +m[2] - 1, +m[3]); return d ? weekStartKey(d) : null; }
+  m = h.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/); // 9/7/2026 or 9/7/26
+  if (m) { let yr = +m[3]; if (yr < 100) yr += 2000; const d = strictDate(yr, +m[1] - 1, +m[2]); return d ? weekStartKey(d) : null; }
+  m = h.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*'?(\d{2,4})$/); // Sep 7 2026 / September 7, 2026
   if (m) {
     const mon = MONTH_NAMES[m[1].toLowerCase()];
-    if (mon) { let yr = +m[2]; if (yr < 100) yr += 2000; return makeMonthKey(yr, mon); }
+    if (mon) { let yr = +m[3]; if (yr < 100) yr += 2000; const d = strictDate(yr, mon - 1, +m[2]); return d ? weekStartKey(d) : null; }
   }
   return null;
+}
+
+// True only for a real "YYYY-MM-DD" calendar date. Used to ignore any stale
+// legacy "YYYY-MM" rows so they can't create malformed forecast periods.
+function isWeekKey(s: string): boolean {
+  const m = (s || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  return strictDate(+m[1], +m[2] - 1, +m[3]) !== null;
 }
 
 // Normalize a vendor name for matching (lowercase, trim, collapse whitespace).
@@ -267,8 +290,8 @@ export default function Forecast() {
       queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
       setShowForecastImport(false);
       setForecastPasteText("");
-      setViewMode("monthly");
-      toast({ title: "Forecast imported", description: `Forecast now has ${data.length} values. Switched to monthly view.` });
+      setViewMode("weekly");
+      toast({ title: "Forecast imported", description: `Forecast now has ${data.length} values. Switched to weekly view.` });
     },
     onError: (error: any) => {
       toast({ title: "Failed to import forecast", description: error.message, variant: "destructive" });
@@ -282,17 +305,18 @@ export default function Forecast() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
-      toast({ title: "Excel forecast cleared", description: "All months are back to invoice-based projection." });
+      toast({ title: "Excel forecast cleared", description: "All weeks are back to invoice-based projection." });
     },
     onError: (error: any) => {
       toast({ title: "Failed to clear forecast", description: error.message, variant: "destructive" });
     },
   });
 
-  // Group Excel forecast rows by month (YYYY-MM).
-  const excelByMonth = useMemo(() => {
+  // Group typed forecast rows by week start (YYYY-MM-DD, stored in `month`).
+  const excelByWeek = useMemo(() => {
     const m = new Map<string, MonthlyForecast[]>();
     for (const f of monthlyForecastsData) {
+      if (!isWeekKey(f.month)) continue; // ignore any stale legacy YYYY-MM rows
       if (!m.has(f.month)) m.set(f.month, []);
       m.get(f.month)!.push(f);
     }
@@ -300,45 +324,48 @@ export default function Forecast() {
   }, [monthlyForecastsData]);
 
   // Parse the pasted Excel grid into a flat list of forecast rows (live preview).
+  // Header columns are week dates; each is normalized to its Sunday week-start.
   const parsedForecast = useMemo(() => {
     const text = forecastPasteText.replace(/\r/g, "");
     const lines = text.split("\n").filter((l) => l.trim() !== "");
     if (lines.length < 2) {
-      return { rows: [] as { month: string; label: string; amount: number }[], months: [] as string[], unmatched: [] as string[], error: lines.length === 0 ? "" : "Paste a header row of months plus at least one category row." };
+      return { rows: [] as { month: string; label: string; amount: number }[], weeks: [] as string[], unmatched: [] as string[], error: lines.length === 0 ? "" : "Paste a header row of weeks plus at least one category row." };
     }
     const splitRow = (l: string) => l.split("\t").length > 1 ? l.split("\t") : l.split(/ {2,}|,(?![^"]*"\b)/);
     const header = splitRow(lines[0]);
-    const monthCols: { idx: number; month: string }[] = [];
+    const weekCols: { idx: number; week: string }[] = [];
     const unmatched: string[] = [];
     for (let i = 1; i < header.length; i++) {
-      const month = parseMonthHeader(header[i]);
-      if (month) monthCols.push({ idx: i, month });
+      const week = parseWeekHeader(header[i]);
+      if (week) weekCols.push({ idx: i, week });
       else if (header[i].trim()) unmatched.push(header[i].trim());
     }
-    if (monthCols.length === 0) {
-      return { rows: [], months: [], unmatched, error: "Couldn't read any month columns from the header row (e.g. \"Sep 2026\" or \"2026-09\")." };
+    if (weekCols.length === 0) {
+      return { rows: [], weeks: [], unmatched, error: "Couldn't read any week columns from the header row (e.g. \"9/7/2026\" or \"2026-09-07\")." };
     }
     const agg = new Map<string, { month: string; label: string; amount: number }>();
     for (let r = 1; r < lines.length; r++) {
       const cells = splitRow(lines[r]);
       const label = (cells[0] || "").trim();
       if (!label) continue;
-      for (const mc of monthCols) {
-        const raw = parseAmountCell(cells[mc.idx] || "");
+      for (const wc of weekCols) {
+        const raw = parseAmountCell(cells[wc.idx] || "");
         if (raw === null) continue;
         // Apply the import mode: "outflows" forces every amount negative
         // (money out), "inflows" forces positive, "sign" keeps it as typed.
         const val = forecastImportMode === "outflows" ? -Math.abs(raw)
           : forecastImportMode === "inflows" ? Math.abs(raw)
           : raw;
-        const key = `${mc.month}::${label.toLowerCase()}`;
+        // Multiple header columns can map to the same Sunday week — aggregate.
+        const key = `${wc.week}::${label.toLowerCase()}`;
         const existing = agg.get(key);
         if (existing) existing.amount += val;
-        else agg.set(key, { month: mc.month, label, amount: val });
+        else agg.set(key, { month: wc.week, label, amount: val });
       }
     }
     const rows = Array.from(agg.values());
-    return { rows, months: monthCols.map((c) => c.month), unmatched, error: rows.length === 0 ? "No numbers found in the pasted rows." : "" };
+    const weeks = Array.from(new Set(weekCols.map((c) => c.week))).sort();
+    return { rows, weeks, unmatched, error: rows.length === 0 ? "No numbers found in the pasted rows." : "" };
   }, [forecastPasteText, forecastImportMode]);
 
   const updateBalanceMutation = useMutation({
@@ -732,8 +759,8 @@ export default function Forecast() {
     onSuccess: (data: MonthlyForecast[]) => {
       queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
       setShowGrid(false);
-      setViewMode("monthly");
-      toast({ title: "Forecast saved", description: `Forecast now has ${data.length} values. Switched to monthly view.` });
+      setViewMode("weekly");
+      toast({ title: "Forecast saved", description: `Forecast now has ${data.length} values. Switched to weekly view.` });
     },
     onError: (error: any) => {
       toast({ title: "Failed to save forecast", description: error.message, variant: "destructive" });
@@ -760,16 +787,20 @@ export default function Forecast() {
     return Array.from(s).sort((a, b) => a.localeCompare(b));
   }, [categoriesData, apAgingData, manualOutflowsData, monthlyForecastsData]);
 
-  // The 12 months shown in the typed forecast grid: this month forward, plus any
-  // month that already has a saved forecast value.
-  const gridMonths = useMemo(() => {
-    const months = new Set<string>();
-    const base = startOfMonth(new Date());
-    for (let i = 0; i < 12; i++) {
-      months.add(format(new Date(base.getFullYear(), base.getMonth() + i, 1), "yyyy-MM"));
+  // The weeks shown in the typed forecast grid: this week forward (Sunday
+  // starts), plus any week that already has a saved forecast value.
+  const gridWeeks = useMemo(() => {
+    const weeks = new Set<string>();
+    const base = new Date();
+    base.setHours(0, 0, 0, 0);
+    base.setDate(base.getDate() - base.getDay());
+    for (let i = 0; i < 13; i++) {
+      const d = new Date(base);
+      d.setDate(base.getDate() + i * 7);
+      weeks.add(weekStartKey(d));
     }
-    monthlyForecastsData.forEach(f => months.add(f.month));
-    return Array.from(months).sort();
+    monthlyForecastsData.forEach(f => weeks.add(f.month));
+    return Array.from(weeks).sort();
   }, [monthlyForecastsData]);
 
   // Rows of the typed grid: every known category plus any saved forecast label.
@@ -801,15 +832,15 @@ export default function Forecast() {
     const forecasts: { month: string; label: string; amount: number }[] = [];
     for (const row of gridRows) {
       const sign = gridDirections[row] === "inflow" ? 1 : -1;
-      for (const month of gridMonths) {
-        const raw = gridValues[`${row}__${month}`];
+      for (const week of gridWeeks) {
+        const raw = gridValues[`${row}__${week}`];
         if (raw == null || raw.trim() === "") continue;
         const n = Number(raw);
         if (!Number.isFinite(n) || n === 0) continue;
-        forecasts.push({ month, label: row, amount: sign * Math.abs(n) });
+        forecasts.push({ month: week, label: row, amount: sign * Math.abs(n) });
       }
     }
-    saveGridMutation.mutate({ months: gridMonths, labels: gridRows, forecasts });
+    saveGridMutation.mutate({ months: gridWeeks, labels: gridRows, forecasts });
   };
 
   const filteredApData = useMemo(() => {
@@ -1034,10 +1065,10 @@ export default function Forecast() {
     const scopedEvents = vendorKey
       ? forecastEvents.filter(e => e.apVendor && normalizeVendorKey(e.apVendor) === vendorKey)
       : forecastEvents;
-    // Excel/grid forecast only applies in the monthly view (the data is monthly)
-    // and is suppressed while filtering by vendor.
-    const excelMonths = (isMonthly && !vendorKey) ? new Set(excelByMonth.keys()) : new Set<string>();
-    if (scopedEvents.length === 0 && excelMonths.size === 0) return [];
+    // Typed/grid forecast is entered by week, so it only applies in the weekly
+    // view and is suppressed while filtering by vendor.
+    const excelWeeks = (!isMonthly && !vendorKey) ? new Set(excelByWeek.keys()) : new Set<string>();
+    if (scopedEvents.length === 0 && excelWeeks.size === 0) return [];
 
     const emptyPeriod = (periodStart: Date) => ({
       periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, manualIn: 0,
@@ -1091,15 +1122,16 @@ export default function Forecast() {
       }
     });
 
-    // Merge Excel/grid forecast rows ADDITIVELY into the same monthly periods
-    // (monthly view only). These add to AR/AP/manual flows rather than replacing
-    // them, so a typed forecast and imported invoices can coexist in one month.
-    // Suppressed while a vendor filter is active.
-    if (isMonthly && !vendorKey) {
-      for (const [month, rows] of Array.from(excelByMonth.entries())) {
-        const periodStart = startOfMonth(new Date(`${month}-01T00:00:00`));
-        if (!periodMap.has(month)) periodMap.set(month, emptyPeriod(periodStart));
-        const period = periodMap.get(month)!;
+    // Merge typed/grid forecast rows ADDITIVELY into the same weekly periods
+    // (weekly view only). These add to AR/AP/manual flows rather than replacing
+    // them, so a typed forecast and imported invoices can coexist in one week.
+    // The forecast week key is already the Sunday week-start, matching the
+    // weekly period key above. Suppressed while a vendor filter is active.
+    if (!isMonthly && !vendorKey) {
+      for (const [week, rows] of Array.from(excelByWeek.entries())) {
+        const periodStart = new Date(`${week}T00:00:00`);
+        if (!periodMap.has(week)) periodMap.set(week, emptyPeriod(periodStart));
+        const period = periodMap.get(week)!;
         for (const row of rows) {
           const amt = Number(row.amount);
           if (amt >= 0) period.excelInByCategory[row.label] = (period.excelInByCategory[row.label] || 0) + amt;
@@ -1174,14 +1206,14 @@ export default function Forecast() {
   // Full, unfiltered forecast — powers the summary metrics and projection chart.
   const forecastData = useMemo(
     () => computeForecast(""),
-    [bankBalanceData, forecastEvents, viewMode, excelByMonth, showBeyond2026],
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026],
   );
 
   // Forecast scoped to the selected vendor (if any) — powers only the breakdown
   // table. Falls back to the full forecast when no vendor is selected.
   const breakdownData = useMemo(
     () => (breakdownVendor ? computeForecast(normalizeVendorKey(breakdownVendor)) : forecastData),
-    [bankBalanceData, forecastEvents, viewMode, excelByMonth, showBeyond2026, breakdownVendor, forecastData],
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, breakdownVendor, forecastData],
   );
 
   const breakdownVendorOptions = useMemo(() => {
@@ -1337,14 +1369,14 @@ export default function Forecast() {
             <div className="flex items-start gap-2">
               <FileSpreadsheet className="w-5 h-5 text-muted-foreground mt-0.5" />
               <div>
-                <h3 className="text-lg font-semibold">Long-term Forecast (from Excel)</h3>
+                <h3 className="text-lg font-semibold">Weekly Forecast (from Excel)</h3>
                 <p className="text-sm text-muted-foreground max-w-2xl mt-1">
-                  Paste your monthly forecast for the months further out. Any month you add here is shown in
-                  the <span className="font-medium">monthly</span> view using your numbers instead of invoices. Months you leave out stay invoice-based.
+                  Paste your forecast by week. Any week you add here is added to the
+                  <span className="font-medium"> weekly</span> view on top of your invoices. Weeks you leave out stay invoice-based.
                 </p>
                 {monthlyForecastsData.length > 0 && (
                   <p className="text-sm mt-2 text-primary" data-testid="text-forecast-status">
-                    {monthlyForecastsData.length} forecast values across {excelByMonth.size} month{excelByMonth.size === 1 ? "" : "s"} imported.
+                    {monthlyForecastsData.length} forecast values across {excelByWeek.size} week{excelByWeek.size === 1 ? "" : "s"} imported.
                   </p>
                 )}
               </div>
@@ -2593,8 +2625,8 @@ export default function Forecast() {
         <Card className="p-6">
           <div className="flex items-center justify-between mb-2">
             <div>
-              <h3 className="text-lg font-semibold">Typed forecast by month</h3>
-              <p className="text-sm text-muted-foreground">Type forecast amounts directly into a grid (categories × months), or use "Import Forecast from Excel" above. These amounts add to AR/AP and manual items in the monthly forecast.</p>
+              <h3 className="text-lg font-semibold">Typed forecast by week</h3>
+              <p className="text-sm text-muted-foreground">Type forecast amounts directly into a grid (categories × weeks), or use "Import from Excel" above. These amounts add to AR/AP and manual items in the weekly forecast.</p>
             </div>
             <Button variant="outline" size="sm" onClick={openGrid} data-testid="button-open-grid">
               <Edit2 className="w-4 h-4 mr-2" />
@@ -2607,10 +2639,10 @@ export default function Forecast() {
         <Dialog open={showGrid} onOpenChange={(open) => { if (!open) setShowGrid(false); }}>
           <DialogContent className="max-w-[95vw] max-h-[90vh] overflow-hidden flex flex-col" data-testid="dialog-forecast-grid">
             <DialogHeader>
-              <DialogTitle>Typed forecast by month</DialogTitle>
+              <DialogTitle>Typed forecast by week</DialogTitle>
             </DialogHeader>
             <p className="text-sm text-muted-foreground">
-              Enter amounts as positive numbers and set each row's direction (money in or out). Blank or 0 cells are skipped. Saving replaces forecast values for these categories and months.
+              Enter amounts as positive numbers and set each row's direction (money in or out). Blank or 0 cells are skipped. Saving replaces forecast values for these categories and weeks. Each column is the week starting on that Sunday.
             </p>
             <div className="flex-1 overflow-auto border rounded-lg">
               <table className="w-full caption-bottom text-sm">
@@ -2618,9 +2650,9 @@ export default function Forecast() {
                   <TableRow>
                     <TableHead className="sticky left-0 top-0 bg-background z-30 min-w-[180px]">Category</TableHead>
                     <TableHead className="sticky top-0 bg-background z-20 min-w-[130px]">Direction</TableHead>
-                    {gridMonths.map((m) => (
+                    {gridWeeks.map((m) => (
                       <TableHead key={m} className="text-right min-w-[110px] sticky top-0 bg-background z-20">
-                        {format(new Date(`${m}-01T00:00:00`), "MMM yyyy")}
+                        {format(new Date(`${m}T00:00:00`), "MMM d")}
                       </TableHead>
                     ))}
                   </TableRow>
@@ -2628,7 +2660,7 @@ export default function Forecast() {
                 <TableBody>
                   {gridRows.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={gridMonths.length + 2} className="text-center text-muted-foreground py-6">
+                      <TableCell colSpan={gridWeeks.length + 2} className="text-center text-muted-foreground py-6">
                         No categories yet. Add categories first (on the Categories page or via AP).
                       </TableCell>
                     </TableRow>
@@ -2649,7 +2681,7 @@ export default function Forecast() {
                           </SelectContent>
                         </Select>
                       </TableCell>
-                      {gridMonths.map((m) => {
+                      {gridWeeks.map((m) => {
                         const key = `${row}__${m}`;
                         return (
                           <TableCell key={m} className="text-right p-1">
@@ -2939,7 +2971,7 @@ export default function Forecast() {
                 <div className="text-sm text-muted-foreground space-y-1">
                   <p>Copy a block of cells from Excel (including the header row) and paste it below.</p>
                   <ul className="list-disc pl-5 space-y-1">
-                    <li>Top row = month headers (e.g. <span className="font-mono">Sep 2026</span>, <span className="font-mono">2026-09</span>, or <span className="font-mono">9/2026</span>).</li>
+                    <li>Top row = week dates (e.g. <span className="font-mono">9/7/2026</span>, <span className="font-mono">2026-09-07</span>, or <span className="font-mono">Sep 7 2026</span>). Each date is snapped to the Sunday that starts its week.</li>
                     <li>First column = category names (Payroll, Rent, Sales, etc.).</li>
                     <li>Use the option below to say whether these rows are money in or money out.</li>
                   </ul>
@@ -2982,7 +3014,7 @@ export default function Forecast() {
                 <Textarea
                   value={forecastPasteText}
                   onChange={(e) => setForecastPasteText(e.target.value)}
-                  placeholder={"Category\tSep 2026\tOct 2026\tNov 2026\nSales\t120000\t130000\t125000\nPayroll\t-60000\t-60000\t-60000\nRent\t-8000\t-8000\t-8000"}
+                  placeholder={"Category\t9/7/2026\t9/14/2026\t9/21/2026\nSales\t30000\t32000\t31000\nPayroll\t-15000\t-15000\t-15000\nRent\t-2000\t0\t0"}
                   className="font-mono text-xs min-h-[160px]"
                   data-testid="input-forecast-paste"
                 />
@@ -2992,7 +3024,7 @@ export default function Forecast() {
                       <p className="text-sm text-destructive" data-testid="text-forecast-parse-error">{parsedForecast.error}</p>
                     ) : (
                       <p className="text-sm text-foreground" data-testid="text-forecast-parse-summary">
-                        Found {parsedForecast.rows.length} values across {parsedForecast.months.length} month{parsedForecast.months.length === 1 ? "" : "s"}: {parsedForecast.months.join(", ")}
+                        Found {parsedForecast.rows.length} values across {parsedForecast.weeks.length} week{parsedForecast.weeks.length === 1 ? "" : "s"}: {parsedForecast.weeks.join(", ")}
                       </p>
                     )}
                     {parsedForecast.unmatched.length > 0 && (
@@ -3005,7 +3037,7 @@ export default function Forecast() {
                         <Table>
                           <TableHeader>
                             <TableRow>
-                              <TableHead>Month</TableHead>
+                              <TableHead>Week</TableHead>
                               <TableHead>Category</TableHead>
                               <TableHead className="text-right">Amount</TableHead>
                             </TableRow>
@@ -3013,7 +3045,7 @@ export default function Forecast() {
                           <TableBody>
                             {parsedForecast.rows.map((r, i) => (
                               <TableRow key={i} data-testid={`row-forecast-preview-${i}`}>
-                                <TableCell className="font-mono text-xs">{r.month}</TableCell>
+                                <TableCell className="font-mono text-xs">{format(new Date(`${r.month}T00:00:00`), "MMM d")}</TableCell>
                                 <TableCell className="text-sm">{r.label}</TableCell>
                                 <TableCell className={`text-right font-mono text-sm ${r.amount >= 0 ? "text-foreground" : "text-destructive"}`}>
                                   ${r.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}

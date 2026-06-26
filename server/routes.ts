@@ -1566,12 +1566,12 @@ export async function registerRoutes(
       const rows: { month: string; label: string; amount: string }[] = [];
       const seen = new Set<string>();
       for (const f of forecasts) {
+        // `month` actually holds a week-start date "YYYY-MM-DD" (see schema).
         const month = String(f?.month || "").trim();
         const label = String(f?.label || "").trim();
         const amountNum = parseFloat(String(f?.amount).replace(/[,$]/g, ""));
-        const monthMatch = month.match(/^(\d{4})-(\d{2})$/);
-        if (!monthMatch || +monthMatch[2] < 1 || +monthMatch[2] > 12) {
-          return res.status(400).json({ message: `Invalid month "${month}". Expected YYYY-MM with month 01-12.` });
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(month)) {
+          return res.status(400).json({ message: `Invalid week "${month}". Expected YYYY-MM-DD.` });
         }
         if (!label) {
           return res.status(400).json({ message: "Each forecast row needs a category name." });
@@ -1606,8 +1606,8 @@ export async function registerRoutes(
       const monthList: string[] = [];
       for (const m of months) {
         const month = String(m || "").trim();
-        if (!/^(\d{4})-(0[1-9]|1[0-2])$/.test(month)) {
-          return res.status(400).json({ message: `Invalid month "${month}". Expected YYYY-MM.` });
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(month)) {
+          return res.status(400).json({ message: `Invalid week "${month}". Expected YYYY-MM-DD.` });
         }
         monthList.push(month);
       }
@@ -1615,11 +1615,12 @@ export async function registerRoutes(
       const rows: { month: string; label: string; amount: string }[] = [];
       const seen = new Set<string>();
       for (const f of forecasts) {
+        // `month` actually holds a week-start date "YYYY-MM-DD" (see schema).
         const month = String(f?.month || "").trim();
         const label = String(f?.label || "").trim();
         const amountNum = parseFloat(String(f?.amount).replace(/[,$]/g, ""));
-        if (!/^(\d{4})-(0[1-9]|1[0-2])$/.test(month)) {
-          return res.status(400).json({ message: `Invalid month "${month}". Expected YYYY-MM.` });
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(month)) {
+          return res.status(400).json({ message: `Invalid week "${month}". Expected YYYY-MM-DD.` });
         }
         if (!label) {
           return res.status(400).json({ message: "Each forecast row needs a category name." });

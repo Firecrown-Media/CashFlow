@@ -317,7 +317,10 @@ export const monthlyForecasts = pgTable(
   "monthly_forecasts",
   {
     id: serial("id").primaryKey(),
-    month: text("month").notNull(), // YYYY-MM
+    // Despite the column name, this stores a WEEK start date "YYYY-MM-DD"
+    // (the Sunday of the week) so the typed forecast lines up with the
+    // weekly cash-flow view. Kept as `month` to avoid a column rename.
+    month: text("month").notNull(), // YYYY-MM-DD (Sunday week start)
     label: text("label").notNull(), // category / line name from Excel
     amount: numeric("amount").notNull(), // signed: + inflow, - outflow
     updatedAt: timestamp("updated_at").defaultNow(),
@@ -432,7 +435,7 @@ export type WeeklyForecast = typeof weeklyForecasts.$inferSelect;
 export type InsertWeeklyForecast = z.infer<typeof insertWeeklyForecastSchema>;
 
 export const insertMonthlyForecastSchema = createInsertSchema(monthlyForecasts).omit({ id: true, updatedAt: true }).extend({
-  month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
+  month: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Week must be in YYYY-MM-DD format"),
   label: z.string().min(1),
   amount: z.string().or(z.number()).transform(val => val.toString()),
 });
