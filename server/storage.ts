@@ -73,6 +73,41 @@ export function normalizeVendorName(name: string): string {
   return name.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+// ap_vendor_priorities.invoice_numbers is a plain text column that holds a
+// JSON-encoded list of invoice numbers. These helpers convert between the raw
+// stored string and the string[] the rest of the app works with. The decoder
+// also tolerates the legacy Postgres array-literal format (e.g. {"163724"}) so
+// rows written before this change still read correctly.
+function decodeInvoiceNumbers(raw: string | null): string[] | null {
+  if (raw == null) return null;
+  const s = raw.trim();
+  if (!s) return null;
+  let arr: string[];
+  if (s.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(s);
+      arr = Array.isArray(parsed) ? parsed.map((x) => String(x)) : [s];
+    } catch {
+      arr = [s];
+    }
+  } else if (s.startsWith("{") && s.endsWith("}")) {
+    const inner = s.slice(1, -1).trim();
+    arr = inner
+      ? inner.split(",").map((p) => p.trim().replace(/^"(.*)"$/, "$1"))
+      : [];
+  } else {
+    arr = [s];
+  }
+  const cleaned = arr.map((x) => x.trim()).filter(Boolean);
+  return cleaned.length ? cleaned : null;
+}
+
+function encodeInvoiceNumbers(list: string[] | null): string | null {
+  if (!list) return null;
+  const cleaned = Array.from(new Set(list.map((i) => i.trim()).filter(Boolean)));
+  return cleaned.length ? JSON.stringify(cleaned) : null;
+}
+
 export interface IStorage {
   getTransactions(): Promise<Transaction[]>;
   createTransaction(transaction: InsertTransaction): Promise<Transaction>;
@@ -841,7 +876,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getApVendorPriorities(): Promise<ApVendorPriority[]> {
-    return await db.select().from(apVendorPriorities);
+    const rows = await db.select().from(apVendorPriorities);
+    return rows.map((r) => ({ ...r, invoiceNumbers: decodeInvoiceNumbers(r.invoiceNumbers) }));
   }
 
   async upsertApVendorPriority(vendorName: string, status: ApPriorityStatus, note: string | null, invoiceNumbers: string[] | null): Promise<ApVendorPriority> {
@@ -856,25 +892,26 @@ export class DatabaseStorage implements IStorage {
       ? Array.from(new Set(invoiceNumbers.map((i) => i.trim()).filter(Boolean)))
       : [];
     const invoiceList = invoices.length ? invoices : null;
+    const encoded = encodeInvoiceNumbers(invoiceList);
     const existing = await db.select().from(apVendorPriorities);
     const match = existing.find((r) => normalizeVendorName(r.vendorName) === norm);
     if (match) {
       const [updated] = await db
         .update(apVendorPriorities)
-        .set({ vendorName: display, status, note: note ?? null, invoiceNumbers: invoiceList, updatedAt: new Date() })
+        .set({ vendorName: display, status, note: note ?? null, invoiceNumbers: encoded, updatedAt: new Date() })
         .where(eq(apVendorPriorities.id, match.id))
         .returning();
-      return updated;
+      return { ...updated, invoiceNumbers: decodeInvoiceNumbers(updated.invoiceNumbers) };
     }
     const [inserted] = await db
       .insert(apVendorPriorities)
-      .values({ vendorName: display, status, note: note ?? null, invoiceNumbers: invoiceList })
+      .values({ vendorName: display, status, note: note ?? null, invoiceNumbers: encoded })
       .onConflictDoUpdate({
         target: apVendorPriorities.vendorName,
-        set: { status, note: note ?? null, invoiceNumbers: invoiceList, updatedAt: new Date() },
+        set: { status, note: note ?? null, invoiceNumbers: encoded, updatedAt: new Date() },
       })
       .returning();
-    return inserted;
+    return { ...inserted, invoiceNumbers: decodeInvoiceNumbers(inserted.invoiceNumbers) };
   }
 
   async deleteApVendorPriority(vendorName: string): Promise<boolean> {
@@ -917,7 +954,7 @@ export class DatabaseStorage implements IStorage {
     const toTrim: { id: number; invoiceNumbers: string[] }[] = [];
     for (const p of priorities) {
       const vendorNorm = normalizeVendorName(p.vendorName);
-      const scoped = p.invoiceNumbers ?? [];
+      const scoped = decodeInvoiceNumbers(p.invoiceNumbers) ?? [];
       if (scoped.length > 0) {
         // An invoice counts as paid only when it was present BEFORE the refresh
         // and is gone AFTER it (so invoices never in AP are left untouched).
@@ -939,7 +976,7 @@ export class DatabaseStorage implements IStorage {
     for (const t of toTrim) {
       await db
         .update(apVendorPriorities)
-        .set({ invoiceNumbers: t.invoiceNumbers, updatedAt: new Date() })
+        .set({ invoiceNumbers: encodeInvoiceNumbers(t.invoiceNumbers), updatedAt: new Date() })
         .where(eq(apVendorPriorities.id, t.id));
     }
 

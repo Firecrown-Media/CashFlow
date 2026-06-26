@@ -1,4 +1,5 @@
 - [Ramp outstanding balance](ramp-outstanding-balance.md) — Ramp bill `amount` is gross; net out credits + only APPLIED partial payments (NOT scheduled/PENDING payouts) or you'll zero out AP.
 - [drizzle-kit push interactive prompts](drizzle-push-interactive.md) — type-change column prompts can't be answered via piped stdin; apply DDL with executeSql then re-run push to confirm no diff.
+- [Publish column-type cast conflict](publish-column-type-conflict.md) — "column cannot be cast automatically" on publish: revert dev column to prod type + encode richer shape (JSON in text) so publish stays additive, never overwrite prod.
 - [monthly_forecasts is WEEKLY](monthly-forecasts-is-weekly.md) — monthly_forecasts table / `month` field / /api/monthly-forecasts now store Sunday week-start "YYYY-MM-DD", not months; don't confuse with weekly_forecasts.
 - [API authz page map](api-authz-page-map.md) — new /api/* route families must be added to PATH_PAGE_MAP in server/auth.ts; unmapped prefixes silently fall through as open-to-any-authenticated-user.

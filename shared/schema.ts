@@ -281,7 +281,10 @@ export const apVendorPriorities = pgTable("ap_vendor_priorities", {
   // Optional specific open invoices the vendor is inquiring about. When set, the
   // AP Priority page scopes the flag to those invoices' amount/due date instead
   // of the vendor's entire open balance. Null/empty = whole vendor balance.
-  invoiceNumbers: text("invoice_numbers").array(),
+  // Stored as a JSON-encoded string[] in a plain text column (the storage layer
+  // encodes/decodes it) so the schema stays compatible with the original text
+  // column in production and publishing never needs a risky text -> text[] cast.
+  invoiceNumbers: text("invoice_numbers"),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
@@ -414,7 +417,11 @@ export const insertApVendorPrioritySchema = createInsertSchema(apVendorPrioritie
   note: z.string().nullable().optional(),
   invoiceNumbers: z.array(z.string()).nullable().optional(),
 });
-export type ApVendorPriority = typeof apVendorPriorities.$inferSelect;
+// invoiceNumbers is persisted as JSON text but always exposed as string[] | null
+// by the storage layer, so override the inferred (string) type here.
+export type ApVendorPriority = Omit<typeof apVendorPriorities.$inferSelect, "invoiceNumbers"> & {
+  invoiceNumbers: string[] | null;
+};
 export type InsertApVendorPriority = z.infer<typeof insertApVendorPrioritySchema>;
 
 export const insertArCustomerHistorySchema = createInsertSchema(arCustomerHistory).omit({ id: true, lastUpdated: true }).extend({
