@@ -1065,9 +1065,10 @@ export default function Forecast() {
     const scopedEvents = vendorKey
       ? forecastEvents.filter(e => e.apVendor && normalizeVendorKey(e.apVendor) === vendorKey)
       : forecastEvents;
-    // Typed/grid forecast is entered by week, so it only applies in the weekly
-    // view and is suppressed while filtering by vendor.
-    const excelWeeks = (!isMonthly && !vendorKey) ? new Set(excelByWeek.keys()) : new Set<string>();
+    // Typed/grid forecast is entered by week. It applies in both the weekly view
+    // and the monthly view (where weeks are rolled up into their month) so the two
+    // views always match. Suppressed only while filtering by vendor.
+    const excelWeeks = (!vendorKey) ? new Set(excelByWeek.keys()) : new Set<string>();
     if (scopedEvents.length === 0 && excelWeeks.size === 0) return [];
 
     const emptyPeriod = (periodStart: Date) => ({
@@ -1122,16 +1123,19 @@ export default function Forecast() {
       }
     });
 
-    // Merge typed/grid forecast rows ADDITIVELY into the same weekly periods
-    // (weekly view only). These add to AR/AP/manual flows rather than replacing
-    // them, so a typed forecast and imported invoices can coexist in one week.
-    // The forecast week key is already the Sunday week-start, matching the
-    // weekly period key above. Suppressed while a vendor filter is active.
-    if (!isMonthly && !vendorKey) {
+    // Merge typed/grid forecast rows ADDITIVELY into the period map. These add to
+    // AR/AP/manual flows rather than replacing them, so a typed forecast and
+    // imported invoices can coexist. In the weekly view each typed week lands in
+    // its own Sunday week-start period; in the monthly view the weeks are rolled
+    // up into their month so weekly and monthly always match. Suppressed while a
+    // vendor filter is active.
+    if (!vendorKey) {
       for (const [week, rows] of Array.from(excelByWeek.entries())) {
-        const periodStart = new Date(`${week}T00:00:00`);
-        if (!periodMap.has(week)) periodMap.set(week, emptyPeriod(periodStart));
-        const period = periodMap.get(week)!;
+        const weekDate = new Date(`${week}T00:00:00`);
+        const periodStart = isMonthly ? startOfMonth(weekDate) : weekDate;
+        const periodKey = isMonthly ? format(periodStart, "yyyy-MM") : week;
+        if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(periodStart));
+        const period = periodMap.get(periodKey)!;
         for (const row of rows) {
           const amt = Number(row.amount);
           if (amt >= 0) period.excelInByCategory[row.label] = (period.excelInByCategory[row.label] || 0) + amt;
@@ -1371,8 +1375,9 @@ export default function Forecast() {
               <div>
                 <h3 className="text-lg font-semibold">Weekly Forecast (from Excel)</h3>
                 <p className="text-sm text-muted-foreground max-w-2xl mt-1">
-                  Paste your forecast by week. Any week you add here is added to the
-                  <span className="font-medium"> weekly</span> view on top of your invoices. Weeks you leave out stay invoice-based.
+                  Paste your forecast by week. Any week you add here is added on top of your
+                  invoices in the <span className="font-medium">weekly</span> view, and rolled up into
+                  each month in the <span className="font-medium">monthly</span> view. Weeks you leave out stay invoice-based.
                 </p>
                 {monthlyForecastsData.length > 0 && (
                   <p className="text-sm mt-2 text-primary" data-testid="text-forecast-status">

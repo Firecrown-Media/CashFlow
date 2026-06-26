@@ -17,6 +17,14 @@ mention of "monthly forecast" in this codebase as weekly typed-forecast data.
 frontend + backend + a DB migration was higher risk than reinterpreting the
 field, so the low-churn path was chosen and documented with code comments.
 
+**Weekly vs monthly view must always match:** the typed forecast shows in BOTH
+views. computeForecast merges excelByWeek whenever no vendor filter is active;
+the weekly view buckets each week into its Sunday week-start period, the monthly
+view rolls each week up into startOfMonth(weekDate) keyed "yyyy-MM" (same key the
+monthly invoice/manual events use, so they merge into one period). Ending balance
+is identical across views by construction. Merge stays suppressed under a vendor
+filter so the vendor breakdown stays AP-scoped.
+
 **How to apply:**
 - Week-start = Sunday everywhere (weekStartKey normalizes any date to its Sunday)
   to align typed weeks with the weekly view's getDay()-based event buckets.
