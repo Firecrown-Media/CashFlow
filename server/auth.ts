@@ -197,6 +197,7 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[] }[] = [
   { prefix: "/transactions", pages: ["dashboard", "analytics"] },
   { prefix: "/bank-balance", pages: ["dashboard", "forecast"] },
   { prefix: "/credit-cards", pages: ["forecast"] },
+  { prefix: "/credit-card-payments", pages: ["forecast"] },
   { prefix: "/categories", pages: ["categories"] },
   { prefix: "/rules", pages: ["rules"] },
   { prefix: "/subsidiaries", pages: ["subsidiaries"] },

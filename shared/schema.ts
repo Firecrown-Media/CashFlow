@@ -379,6 +379,27 @@ export const insertCreditCardSchema = createInsertSchema(creditCards).omit({ id:
 export type CreditCard = typeof creditCards.$inferSelect;
 export type InsertCreditCard = z.infer<typeof insertCreditCardSchema>;
 
+// Credit Card Payments: user-set scheduled paydowns for a card. Powers the
+// per-card monthly limit timeline (when the balance comes down and available
+// limit frees up). One row per scheduled payment.
+export const creditCardPayments = pgTable("credit_card_payments", {
+  id: serial("id").primaryKey(),
+  creditCardId: integer("credit_card_id").notNull(),
+  payDate: timestamp("pay_date").notNull(),
+  amount: numeric("amount").notNull(),
+  note: text("note"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertCreditCardPaymentSchema = createInsertSchema(creditCardPayments).omit({ id: true, createdAt: true }).extend({
+  creditCardId: z.number().int(),
+  payDate: z.string().or(z.date()).transform(val => new Date(val)).refine(d => !isNaN(d.getTime()), "Invalid payment date"),
+  amount: z.string().or(z.number()).transform(val => val.toString()).refine(val => Number(val) > 0, "Payment amount must be greater than 0"),
+  note: z.string().optional().nullable(),
+});
+export type CreditCardPayment = typeof creditCardPayments.$inferSelect;
+export type InsertCreditCardPayment = z.infer<typeof insertCreditCardPaymentSchema>;
+
 export const insertMonthlyCashBalanceSchema = createInsertSchema(monthlyCashBalances).omit({ id: true, updatedAt: true }).extend({
   month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
   amount: z.string().or(z.number()).transform(val => val.toString()),

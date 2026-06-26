@@ -13,7 +13,7 @@ import { Pool } from "pg";
 import { Resend } from "resend";
 import { fetchRampBills } from "./ramp";
 import { setupGoogleAuth, requireAuth, requireAdmin, requirePageAccess } from "./auth";
-import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema, insertCreditCardSchema } from "@shared/schema";
+import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema, insertCreditCardSchema, insertCreditCardPaymentSchema } from "@shared/schema";
 
 // Extend express-session types
 declare module "express-session" {
@@ -772,6 +772,42 @@ export async function registerRoutes(
       res.json({ message: "Credit card deleted" });
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to delete credit card" });
+    }
+  });
+
+  // Credit Card Payments (scheduled paydowns) routes
+  app.get("/api/credit-card-payments", async (_req, res) => {
+    const payments = await storage.getCreditCardPayments();
+    res.json(payments);
+  });
+
+  app.post("/api/credit-card-payments", async (req, res) => {
+    try {
+      const data = insertCreditCardPaymentSchema.parse(req.body);
+      const cards = await storage.getCreditCards();
+      if (!cards.some(c => c.id === data.creditCardId)) {
+        return res.status(404).json({ message: "Credit card not found" });
+      }
+      const payment = await storage.createCreditCardPayment(data);
+      res.status(201).json(payment);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to create credit card payment" });
+    }
+  });
+
+  app.delete("/api/credit-card-payments/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (Number.isNaN(id)) {
+        return res.status(400).json({ message: "Invalid payment id" });
+      }
+      const deleted = await storage.deleteCreditCardPayment(id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Credit card payment not found" });
+      }
+      res.json({ message: "Credit card payment deleted" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to delete credit card payment" });
     }
   });
 

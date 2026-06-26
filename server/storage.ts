@@ -41,6 +41,9 @@ import {
   creditCards,
   type CreditCard,
   type InsertCreditCard,
+  creditCardPayments,
+  type CreditCardPayment,
+  type InsertCreditCardPayment,
   vendorCategories,
   apVendorPriorities,
   allowedUsers,
@@ -143,6 +146,9 @@ export interface IStorage {
   createCreditCard(card: InsertCreditCard): Promise<CreditCard>;
   updateCreditCard(id: number, fields: Partial<InsertCreditCard>): Promise<CreditCard | undefined>;
   deleteCreditCard(id: number): Promise<boolean>;
+  getCreditCardPayments(): Promise<CreditCardPayment[]>;
+  createCreditCardPayment(payment: InsertCreditCardPayment): Promise<CreditCardPayment>;
+  deleteCreditCardPayment(id: number): Promise<boolean>;
 
   getMonthlyCashBalances(): Promise<MonthlyCashBalance[]>;
   upsertMonthlyCashBalance(month: string, amount: string): Promise<MonthlyCashBalance>;
@@ -607,7 +613,26 @@ export class DatabaseStorage implements IStorage {
     // Un-charge any bills assigned to this card so they return to the cash
     // forecast instead of pointing at a deleted card.
     await db.update(apAging).set({ creditCardId: null }).where(eq(apAging.creditCardId, id));
+    // Remove the card's scheduled payments too so no orphans linger.
+    await db.delete(creditCardPayments).where(eq(creditCardPayments.creditCardId, id));
     const result = await db.delete(creditCards).where(eq(creditCards.id, id)).returning();
+    return result.length > 0;
+  }
+
+  async getCreditCardPayments(): Promise<CreditCardPayment[]> {
+    return await db.select().from(creditCardPayments).orderBy(creditCardPayments.payDate);
+  }
+
+  async createCreditCardPayment(payment: InsertCreditCardPayment): Promise<CreditCardPayment> {
+    const [created] = await db
+      .insert(creditCardPayments)
+      .values(payment)
+      .returning();
+    return created;
+  }
+
+  async deleteCreditCardPayment(id: number): Promise<boolean> {
+    const result = await db.delete(creditCardPayments).where(eq(creditCardPayments.id, id)).returning();
     return result.length > 0;
   }
 

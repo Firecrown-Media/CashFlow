@@ -18,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard } from "@shared/schema";
+import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -233,6 +233,10 @@ export default function Forecast() {
   const [editCardName, setEditCardName] = useState("");
   const [editCardLimit, setEditCardLimit] = useState("");
   const [editCardBalance, setEditCardBalance] = useState("");
+  const [timelineCardId, setTimelineCardId] = useState<number | null>(null);
+  const [newPaymentDate, setNewPaymentDate] = useState("");
+  const [newPaymentAmount, setNewPaymentAmount] = useState("");
+  const [newPaymentNote, setNewPaymentNote] = useState("");
 
   const { data: bankBalanceData } = useQuery<BankBalance>({
     queryKey: ["/api/bank-balance"],
@@ -266,7 +270,22 @@ export default function Forecast() {
     queryKey: ["/api/ap-installments"],
   });
 
+  const { data: creditCardPaymentsData = [] } = useQuery<CreditCardPayment[]>({
+    queryKey: ["/api/credit-card-payments"],
+  });
+
   const { data: categoriesData = [] } = useCategories();
+
+  // Group scheduled card paydowns by credit card id for the limit timeline.
+  const paymentsByCard = useMemo(() => {
+    const map = new Map<number, CreditCardPayment[]>();
+    creditCardPaymentsData.forEach(p => {
+      const arr = map.get(p.creditCardId) || [];
+      arr.push(p);
+      map.set(p.creditCardId, arr);
+    });
+    return map;
+  }, [creditCardPaymentsData]);
 
   // Group installments by invoice (normalized vendor + invoice number) so the
   // forecast and AP table can look up a bill's payment plan quickly.
@@ -426,6 +445,36 @@ export default function Forecast() {
     },
     onError: (error: any) => {
       toast({ title: "Failed to remove card", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const createCardPaymentMutation = useMutation({
+    mutationFn: async (data: { creditCardId: number; payDate: string; amount: string; note?: string }) => {
+      const res = await apiRequest("POST", "/api/credit-card-payments", data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/credit-card-payments"] });
+      setNewPaymentDate("");
+      setNewPaymentAmount("");
+      setNewPaymentNote("");
+      toast({ title: "Scheduled payment added" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to add payment", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteCardPaymentMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("DELETE", `/api/credit-card-payments/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/credit-card-payments"] });
+      toast({ title: "Scheduled payment removed" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to remove payment", description: error.message, variant: "destructive" });
     },
   });
 
@@ -1052,6 +1101,72 @@ export default function Forecast() {
     const totalCharged = byCard.reduce((s, c) => s + c.chargedTotal, 0);
     return { byCard, totalLimit, totalAvailable, totalCharged };
   }, [creditCardsData, apAgingData]);
+
+  // Month-by-month limit timeline for the card open in the schedule dialog.
+  // Beginning balance starts at the card's current balance. Each month adds AP
+  // bills charged to the card (by effective pay date) and subtracts scheduled
+  // paydowns; ending balance is clamped at >= 0 and carried forward.
+  const timelineCard = creditCardsData.find(c => c.id === timelineCardId) || null;
+  const timelineData = useMemo(() => {
+    if (!timelineCard) return [];
+    const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    const now = new Date();
+    const currentKey = monthKey(startOfMonth(now));
+
+    // Bucket charges (AP bills on this card) by effective pay-date month; past-due
+    // bills fold into the current month so nothing is dropped before the horizon.
+    const chargesByMonth = new Map<string, number>();
+    apAgingData
+      .filter(ap => ap.creditCardId === timelineCard.id)
+      .forEach(ap => {
+        const payDate = startOfMonth(new Date(ap.overridePayDate || ap.dueDate));
+        let key = monthKey(payDate);
+        if (key < currentKey) key = currentKey;
+        chargesByMonth.set(key, (chargesByMonth.get(key) || 0) + Number(ap.amount));
+      });
+
+    // Bucket scheduled paydowns by pay-date month (past dates fold into current).
+    const paymentsByMonth = new Map<string, number>();
+    (paymentsByCard.get(timelineCard.id) || []).forEach(p => {
+      const payDate = startOfMonth(new Date(p.payDate));
+      let key = monthKey(payDate);
+      if (key < currentKey) key = currentKey;
+      paymentsByMonth.set(key, (paymentsByMonth.get(key) || 0) + Number(p.amount));
+    });
+
+    // Horizon: current month through latest activity, min 6 months, cap 36.
+    const allKeys = [...Array.from(chargesByMonth.keys()), ...Array.from(paymentsByMonth.keys())];
+    let monthsNeeded = 6;
+    allKeys.forEach(k => {
+      const [y, m] = k.split("-").map(Number);
+      const diff = (y - now.getFullYear()) * 12 + (m - 1 - now.getMonth()) + 1;
+      if (diff > monthsNeeded) monthsNeeded = diff;
+    });
+    monthsNeeded = Math.min(monthsNeeded, 36);
+
+    const limit = Number(timelineCard.creditLimit) || 0;
+    let beginning = Number(timelineCard.currentBalance) || 0;
+    const rows: { key: string; label: string; beginning: number; charges: number; payments: number; ending: number; available: number }[] = [];
+    const base = startOfMonth(now);
+    for (let i = 0; i < monthsNeeded; i++) {
+      const d = new Date(base.getFullYear(), base.getMonth() + i, 1);
+      const key = monthKey(d);
+      const charges = chargesByMonth.get(key) || 0;
+      const payments = paymentsByMonth.get(key) || 0;
+      const ending = Math.max(0, beginning + charges - payments);
+      rows.push({
+        key,
+        label: format(d, "MMM yyyy"),
+        beginning,
+        charges,
+        payments,
+        ending,
+        available: limit - ending,
+      });
+      beginning = ending;
+    }
+    return rows;
+  }, [timelineCard, apAgingData, paymentsByCard]);
 
   // Builds the period-by-period forecast. `vendorKey` (normalized) optionally
   // scopes the result to a single vendor's AP outflows for the breakdown table's
@@ -2034,6 +2149,21 @@ export default function Forecast() {
                                 variant="ghost"
                                 className="h-7 w-7"
                                 onClick={() => {
+                                  setTimelineCardId(card.id);
+                                  setNewPaymentDate("");
+                                  setNewPaymentAmount("");
+                                  setNewPaymentNote("");
+                                }}
+                                data-testid={`button-schedule-card-${card.id}`}
+                                title="Payment schedule & limit timeline"
+                              >
+                                <CalendarClock className="w-3 h-3" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                onClick={() => {
                                   setEditingCardId(card.id);
                                   setEditCardName(card.name);
                                   setEditCardLimit(String(card.creditLimit));
@@ -2115,6 +2245,167 @@ export default function Forecast() {
             </Button>
           </div>
         </Card>
+
+        {/* Credit Card payment schedule + limit timeline dialog */}
+        <Dialog open={timelineCardId !== null} onOpenChange={(open) => { if (!open) setTimelineCardId(null); }}>
+          <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto" data-testid="dialog-card-timeline">
+            <DialogHeader>
+              <DialogTitle>
+                {timelineCard ? `${timelineCard.name} — Payment Schedule & Limit Timeline` : "Payment Schedule"}
+              </DialogTitle>
+            </DialogHeader>
+
+            {timelineCard && (
+              <div className="space-y-6">
+                <p className="text-sm text-muted-foreground">
+                  Schedule when you'll pay this card down. Each payment lowers the balance in its month, freeing up available credit. Bills charged to this card add to the balance on their pay date.
+                </p>
+
+                {/* Add a scheduled payment */}
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="w-40">
+                    <Label htmlFor="new-payment-date" className="text-xs text-muted-foreground">Payment date</Label>
+                    <Input
+                      id="new-payment-date"
+                      type="date"
+                      value={newPaymentDate}
+                      onChange={(e) => setNewPaymentDate(e.target.value)}
+                      className="h-9"
+                      data-testid="input-payment-date"
+                    />
+                  </div>
+                  <div className="w-32">
+                    <Label htmlFor="new-payment-amount" className="text-xs text-muted-foreground">Amount</Label>
+                    <Input
+                      id="new-payment-amount"
+                      type="number"
+                      value={newPaymentAmount}
+                      onChange={(e) => setNewPaymentAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="h-9 text-right"
+                      data-testid="input-payment-amount"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-[120px]">
+                    <Label htmlFor="new-payment-note" className="text-xs text-muted-foreground">Note (optional)</Label>
+                    <Input
+                      id="new-payment-note"
+                      value={newPaymentNote}
+                      onChange={(e) => setNewPaymentNote(e.target.value)}
+                      placeholder="e.g. Statement payment"
+                      className="h-9"
+                      data-testid="input-payment-note"
+                    />
+                  </div>
+                  <Button
+                    onClick={() =>
+                      createCardPaymentMutation.mutate({
+                        creditCardId: timelineCard.id,
+                        payDate: newPaymentDate,
+                        amount: newPaymentAmount || "0",
+                        note: newPaymentNote.trim() || undefined,
+                      })
+                    }
+                    disabled={!newPaymentDate || !newPaymentAmount || createCardPaymentMutation.isPending}
+                    data-testid="button-add-payment"
+                  >
+                    <Plus className="w-4 h-4 mr-1" />Add payment
+                  </Button>
+                </div>
+
+                {/* Scheduled payments list */}
+                <div>
+                  <h4 className="text-sm font-semibold mb-2">Scheduled payments</h4>
+                  {(paymentsByCard.get(timelineCard.id) || []).length === 0 ? (
+                    <p className="text-sm text-muted-foreground" data-testid="text-no-payments">No payments scheduled yet.</p>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Date</TableHead>
+                          <TableHead className="text-right">Amount</TableHead>
+                          <TableHead>Note</TableHead>
+                          <TableHead></TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {[...(paymentsByCard.get(timelineCard.id) || [])]
+                          .sort((a, b) => new Date(a.payDate).getTime() - new Date(b.payDate).getTime())
+                          .map((p) => (
+                            <TableRow key={p.id} data-testid={`payment-row-${p.id}`}>
+                              <TableCell className="font-mono" data-testid={`text-payment-date-${p.id}`}>
+                                {format(new Date(p.payDate), "MM/dd/yyyy")}
+                              </TableCell>
+                              <TableCell className="text-right font-mono" data-testid={`text-payment-amount-${p.id}`}>
+                                ${Number(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                              </TableCell>
+                              <TableCell className="text-muted-foreground">{p.note || "—"}</TableCell>
+                              <TableCell className="text-right">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-7 w-7 text-destructive"
+                                  onClick={() => deleteCardPaymentMutation.mutate(p.id)}
+                                  disabled={deleteCardPaymentMutation.isPending}
+                                  data-testid={`button-delete-payment-${p.id}`}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </div>
+
+                {/* Month-by-month limit timeline */}
+                <div>
+                  <h4 className="text-sm font-semibold mb-2">Limit timeline</h4>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Month</TableHead>
+                          <TableHead className="text-right">Beginning</TableHead>
+                          <TableHead className="text-right">Charges</TableHead>
+                          <TableHead className="text-right">Payments</TableHead>
+                          <TableHead className="text-right">Ending Balance</TableHead>
+                          <TableHead className="text-right">Available Limit</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {timelineData.map((row) => (
+                          <TableRow key={row.key} data-testid={`timeline-row-${row.key}`}>
+                            <TableCell className="font-medium" data-testid={`text-timeline-month-${row.key}`}>{row.label}</TableCell>
+                            <TableCell className="text-right font-mono text-muted-foreground">
+                              ${row.beginning.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </TableCell>
+                            <TableCell className="text-right font-mono">
+                              {row.charges > 0 ? `+$${row.charges.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-green-600">
+                              {row.payments > 0 ? `-$${row.payments.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-mono font-semibold" data-testid={`text-timeline-ending-${row.key}`}>
+                              ${row.ending.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </TableCell>
+                            <TableCell
+                              className={`text-right font-mono font-semibold ${row.available < 0 ? "text-destructive" : "text-green-600"}`}
+                              data-testid={`text-timeline-available-${row.key}`}
+                            >
+                              ${row.available.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
 
         {/* AP Aging Section */}
         <Card className="p-6">
