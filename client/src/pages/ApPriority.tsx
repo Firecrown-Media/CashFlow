@@ -357,7 +357,7 @@ export default function ApPriority() {
                           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                      <PopoverContent className="min-w-[--radix-popover-trigger-width] w-auto max-w-[min(90vw,32rem)] p-0" align="start">
                         <Command>
                           <CommandInput placeholder="Type a vendor name…" data-testid="input-vendor-search" />
                           <CommandList>
