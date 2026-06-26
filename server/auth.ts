@@ -175,6 +175,7 @@ export async function getPagesForRole(role: string): Promise<string[]> {
 const PATH_PAGE_MAP: { prefix: string; pages: string[] }[] = [
   { prefix: "/transactions", pages: ["dashboard", "analytics"] },
   { prefix: "/bank-balance", pages: ["dashboard", "forecast"] },
+  { prefix: "/credit-cards", pages: ["forecast"] },
   { prefix: "/categories", pages: ["categories"] },
   { prefix: "/rules", pages: ["rules"] },
   { prefix: "/subsidiaries", pages: ["subsidiaries"] },

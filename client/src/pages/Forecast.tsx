@@ -18,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment } from "@shared/schema";
+import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -202,9 +202,21 @@ export default function Forecast() {
   const [forecastPasteText, setForecastPasteText] = useState("");
   const [forecastImportMode, setForecastImportMode] = useState<"sign" | "outflows" | "inflows">("sign");
   const [forecastImportMerge, setForecastImportMerge] = useState(false);
+  // Credit card management
+  const [newCardName, setNewCardName] = useState("");
+  const [newCardLimit, setNewCardLimit] = useState("");
+  const [newCardBalance, setNewCardBalance] = useState("");
+  const [editingCardId, setEditingCardId] = useState<number | null>(null);
+  const [editCardName, setEditCardName] = useState("");
+  const [editCardLimit, setEditCardLimit] = useState("");
+  const [editCardBalance, setEditCardBalance] = useState("");
 
   const { data: bankBalanceData } = useQuery<BankBalance>({
     queryKey: ["/api/bank-balance"],
+  });
+
+  const { data: creditCardsData = [] } = useQuery<CreditCard[]>({
+    queryKey: ["/api/credit-cards"],
   });
 
   const { data: apAgingData = [] } = useQuery<ApAging[]>({
@@ -341,6 +353,65 @@ export default function Forecast() {
     },
     onError: (error: any) => {
       toast({ title: "Failed to update balance", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const createCardMutation = useMutation({
+    mutationFn: async (data: { name: string; creditLimit: string; currentBalance: string }) => {
+      const res = await apiRequest("POST", "/api/credit-cards", data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/credit-cards"] });
+      setNewCardName("");
+      setNewCardLimit("");
+      setNewCardBalance("");
+      toast({ title: "Credit card added" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to add card", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const updateCardMutation = useMutation({
+    mutationFn: async ({ id, ...data }: { id: number; name?: string; creditLimit?: string; currentBalance?: string }) => {
+      const res = await apiRequest("PATCH", `/api/credit-cards/${id}`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/credit-cards"] });
+      setEditingCardId(null);
+      toast({ title: "Credit card updated" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update card", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteCardMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("DELETE", `/api/credit-cards/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/credit-cards"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      toast({ title: "Credit card removed" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to remove card", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const assignApCardMutation = useMutation({
+    mutationFn: async ({ id, creditCardId }: { id: number; creditCardId: number | null }) => {
+      const res = await apiRequest("PATCH", `/api/ap-aging/${id}/credit-card`, { creditCardId });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update card", description: error.message, variant: "destructive" });
     },
   });
 
@@ -867,6 +938,9 @@ export default function Forecast() {
     });
 
     apAgingData.forEach(ap => {
+      // Bills charged to a credit card are paid by the card, not cash, so they
+      // are removed from the cash forecast outflows entirely.
+      if (ap.creditCardId) return;
       const planKey = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
       const plan = installmentsByInvoice.get(planKey);
       if (plan && plan.length > 0) {
@@ -930,6 +1004,23 @@ export default function Forecast() {
 
     return events;
   }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice]);
+
+  // Per-card credit usage: bills charged to each card consume its available
+  // credit. Available = limit - currentBalance - sum(charged bill amounts).
+  const creditCardSummary = useMemo(() => {
+    const byCard = creditCardsData.map(card => {
+      const charged = apAgingData.filter(ap => ap.creditCardId === card.id);
+      const chargedTotal = charged.reduce((sum, ap) => sum + Number(ap.amount), 0);
+      const limit = Number(card.creditLimit) || 0;
+      const balance = Number(card.currentBalance) || 0;
+      const available = limit - balance - chargedTotal;
+      return { card, chargedCount: charged.length, chargedTotal, limit, balance, available };
+    });
+    const totalLimit = byCard.reduce((s, c) => s + c.limit, 0);
+    const totalAvailable = byCard.reduce((s, c) => s + c.available, 0);
+    const totalCharged = byCard.reduce((s, c) => s + c.chargedTotal, 0);
+    return { byCard, totalLimit, totalAvailable, totalCharged };
+  }, [creditCardsData, apAgingData]);
 
   // Builds the period-by-period forecast. `vendorKey` (normalized) optionally
   // scopes the result to a single vendor's AP outflows for the breakdown table's
@@ -1780,6 +1871,214 @@ export default function Forecast() {
           </DialogContent>
         </Dialog>
 
+        {/* Credit Cards Section */}
+        <Card className="p-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="text-lg font-semibold">Credit Cards</h3>
+              <p className="text-sm text-muted-foreground">
+                Manage card limits and move AP bills onto a card. A bill charged to a card leaves the cash forecast and draws down that card's available credit.
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-sm text-muted-foreground">Total available credit</p>
+              <p
+                className={`text-2xl font-bold ${creditCardSummary.totalAvailable < 0 ? "text-destructive" : "text-green-600"}`}
+                data-testid="text-total-available-credit"
+              >
+                ${creditCardSummary.totalAvailable.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                of ${creditCardSummary.totalLimit.toLocaleString(undefined, { minimumFractionDigits: 2 })} limit
+              </p>
+            </div>
+          </div>
+
+          {creditCardsData.length > 0 && (
+            <div className="overflow-x-auto mb-4">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Card</TableHead>
+                    <TableHead className="text-right">Credit Limit</TableHead>
+                    <TableHead className="text-right">Current Balance</TableHead>
+                    <TableHead className="text-right">Charged Bills</TableHead>
+                    <TableHead className="text-right">Available</TableHead>
+                    <TableHead></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {creditCardSummary.byCard.map(({ card, chargedCount, chargedTotal, available }) => (
+                    <TableRow key={card.id} data-testid={`card-row-${card.id}`}>
+                      {editingCardId === card.id ? (
+                        <>
+                          <TableCell>
+                            <Input
+                              value={editCardName}
+                              onChange={(e) => setEditCardName(e.target.value)}
+                              className="h-8"
+                              data-testid={`input-edit-card-name-${card.id}`}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Input
+                              type="number"
+                              value={editCardLimit}
+                              onChange={(e) => setEditCardLimit(e.target.value)}
+                              className="h-8 text-right"
+                              data-testid={`input-edit-card-limit-${card.id}`}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Input
+                              type="number"
+                              value={editCardBalance}
+                              onChange={(e) => setEditCardBalance(e.target.value)}
+                              className="h-8 text-right"
+                              data-testid={`input-edit-card-balance-${card.id}`}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right text-muted-foreground" data-testid={`text-card-charged-${card.id}`}>
+                            {chargedCount} (${chargedTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })})
+                          </TableCell>
+                          <TableCell className="text-right text-muted-foreground">—</TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                size="icon"
+                                className="h-7 w-7"
+                                onClick={() =>
+                                  updateCardMutation.mutate({
+                                    id: card.id,
+                                    name: editCardName.trim(),
+                                    creditLimit: editCardLimit || "0",
+                                    currentBalance: editCardBalance || "0",
+                                  })
+                                }
+                                disabled={!editCardName.trim() || updateCardMutation.isPending}
+                                data-testid={`button-save-card-${card.id}`}
+                              >
+                                <Check className="w-3 h-3" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                onClick={() => setEditingCardId(null)}
+                                data-testid={`button-cancel-card-${card.id}`}
+                              >
+                                <X className="w-3 h-3" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </>
+                      ) : (
+                        <>
+                          <TableCell className="font-medium" data-testid={`text-card-name-${card.id}`}>{card.name}</TableCell>
+                          <TableCell className="text-right font-mono" data-testid={`text-card-limit-${card.id}`}>
+                            ${Number(card.creditLimit).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className="text-right font-mono" data-testid={`text-card-balance-${card.id}`}>
+                            ${Number(card.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className="text-right font-mono" data-testid={`text-card-charged-${card.id}`}>
+                            {chargedCount} (${chargedTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })})
+                          </TableCell>
+                          <TableCell
+                            className={`text-right font-mono font-semibold ${available < 0 ? "text-destructive" : "text-green-600"}`}
+                            data-testid={`text-card-available-${card.id}`}
+                          >
+                            ${available.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                onClick={() => {
+                                  setEditingCardId(card.id);
+                                  setEditCardName(card.name);
+                                  setEditCardLimit(String(card.creditLimit));
+                                  setEditCardBalance(String(card.currentBalance));
+                                }}
+                                data-testid={`button-edit-card-${card.id}`}
+                              >
+                                <Edit2 className="w-3 h-3" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7 text-destructive"
+                                onClick={() => deleteCardMutation.mutate(card.id)}
+                                disabled={deleteCardMutation.isPending}
+                                data-testid={`button-delete-card-${card.id}`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </>
+                      )}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex-1 min-w-[140px]">
+              <Label htmlFor="new-card-name" className="text-xs text-muted-foreground">Card name</Label>
+              <Input
+                id="new-card-name"
+                value={newCardName}
+                onChange={(e) => setNewCardName(e.target.value)}
+                placeholder="e.g. Amex Business"
+                className="h-9"
+                data-testid="input-new-card-name"
+              />
+            </div>
+            <div className="w-32">
+              <Label htmlFor="new-card-limit" className="text-xs text-muted-foreground">Credit limit</Label>
+              <Input
+                id="new-card-limit"
+                type="number"
+                value={newCardLimit}
+                onChange={(e) => setNewCardLimit(e.target.value)}
+                placeholder="0.00"
+                className="h-9 text-right"
+                data-testid="input-new-card-limit"
+              />
+            </div>
+            <div className="w-32">
+              <Label htmlFor="new-card-balance" className="text-xs text-muted-foreground">Current balance</Label>
+              <Input
+                id="new-card-balance"
+                type="number"
+                value={newCardBalance}
+                onChange={(e) => setNewCardBalance(e.target.value)}
+                placeholder="0.00"
+                className="h-9 text-right"
+                data-testid="input-new-card-balance"
+              />
+            </div>
+            <Button
+              onClick={() =>
+                createCardMutation.mutate({
+                  name: newCardName.trim(),
+                  creditLimit: newCardLimit || "0",
+                  currentBalance: newCardBalance || "0",
+                })
+              }
+              disabled={!newCardName.trim() || createCardMutation.isPending}
+              data-testid="button-add-card"
+            >
+              <Plus className="w-4 h-4 mr-1" />Add card
+            </Button>
+          </div>
+        </Card>
+
         {/* AP Aging Section */}
         <Card className="p-6">
           <div className="flex items-center justify-between mb-4">
@@ -1996,6 +2295,7 @@ export default function Forecast() {
                     <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("overridePayDate")} data-testid="sort-pay-date">
                       <div className="flex items-center">Scheduled Pay Date<SortIcon field="overridePayDate" /></div>
                     </TableHead>
+                    <TableHead>Pay with card</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -2153,6 +2453,29 @@ export default function Forecast() {
                           </div>
                           );
                         })()}
+                      </TableCell>
+                      <TableCell>
+                        <Select
+                          value={ap.creditCardId ? String(ap.creditCardId) : "none"}
+                          onValueChange={(val) =>
+                            assignApCardMutation.mutate({
+                              id: ap.id,
+                              creditCardId: val === "none" ? null : Number(val),
+                            })
+                          }
+                        >
+                          <SelectTrigger className="h-8 w-[140px]" data-testid={`select-ap-card-${ap.id}`}>
+                            <SelectValue placeholder="Cash" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">Pay with cash</SelectItem>
+                            {creditCardsData.map((card) => (
+                              <SelectItem key={card.id} value={String(card.id)}>
+                                {card.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </TableCell>
                     </TableRow>
                   ))}

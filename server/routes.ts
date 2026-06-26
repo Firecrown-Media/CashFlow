@@ -13,7 +13,7 @@ import { Pool } from "pg";
 import { Resend } from "resend";
 import { fetchRampBills } from "./ramp";
 import { setupGoogleAuth, requireAuth, requireAdmin, requirePageAccess } from "./auth";
-import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema } from "@shared/schema";
+import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema, insertCreditCardSchema } from "@shared/schema";
 
 // Extend express-session types
 declare module "express-session" {
@@ -732,10 +732,85 @@ export async function registerRoutes(
     }
   });
 
+  // Credit Card routes
+  app.get("/api/credit-cards", async (req, res) => {
+    const cards = await storage.getCreditCards();
+    res.json(cards);
+  });
+
+  app.post("/api/credit-cards", async (req, res) => {
+    try {
+      const data = insertCreditCardSchema.parse(req.body);
+      const card = await storage.createCreditCard(data);
+      res.status(201).json(card);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to create credit card" });
+    }
+  });
+
+  app.patch("/api/credit-cards/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const data = insertCreditCardSchema.partial().parse(req.body);
+      const card = await storage.updateCreditCard(id, data);
+      if (!card) {
+        return res.status(404).json({ message: "Credit card not found" });
+      }
+      res.json(card);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to update credit card" });
+    }
+  });
+
+  app.delete("/api/credit-cards/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const deleted = await storage.deleteCreditCard(id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Credit card not found" });
+      }
+      res.json({ message: "Credit card deleted" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to delete credit card" });
+    }
+  });
+
   // AP Aging routes
   app.get("/api/ap-aging", async (req, res) => {
     const items = await storage.getApAging();
     res.json(items);
+  });
+
+  app.patch("/api/ap-aging/:id/credit-card", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (Number.isNaN(id)) {
+        return res.status(400).json({ message: "Invalid AP aging id" });
+      }
+      const { creditCardId } = req.body;
+
+      let resolvedCardId: number | null = null;
+      if (creditCardId !== null && creditCardId !== undefined) {
+        resolvedCardId = parseInt(creditCardId);
+        if (Number.isNaN(resolvedCardId)) {
+          return res.status(400).json({ message: "Invalid credit card id" });
+        }
+        // Charging a bill to a card must always draw down a real card's limit,
+        // so reject IDs that don't reference an existing card.
+        const cards = await storage.getCreditCards();
+        if (!cards.some((c) => c.id === resolvedCardId)) {
+          return res.status(404).json({ message: "Credit card not found" });
+        }
+      }
+
+      const updated = await storage.updateApAgingCreditCard(id, resolvedCardId);
+      if (!updated) {
+        return res.status(404).json({ message: "AP aging entry not found" });
+      }
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update credit card" });
+    }
   });
 
   app.post("/api/ap-aging/import", upload.single("file"), async (req, res) => {
@@ -752,7 +827,7 @@ export async function registerRoutes(
       }
 
       const existingAp = await storage.getApAging();
-      const overrideMap = new Map<string, { overridePayDate?: Date; category?: string }>();
+      const overrideMap = new Map<string, { overridePayDate?: Date; category?: string; creditCardId?: number }>();
       const vendorCategoryMap = new Map<string, string>();
       // Seed vendor memory from the persistent table first, then layer any
       // categories from current AP rows on top.
@@ -764,10 +839,11 @@ export async function registerRoutes(
         }
         if (ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
           const key = `${ap.vendorName}||${ap.invoiceNumber}`;
-          const saved: { overridePayDate?: Date; category?: string } = {};
+          const saved: { overridePayDate?: Date; category?: string; creditCardId?: number } = {};
           if (ap.overridePayDate) saved.overridePayDate = new Date(ap.overridePayDate);
           if (ap.category) saved.category = ap.category;
-          if (saved.overridePayDate || saved.category) {
+          if (ap.creditCardId) saved.creditCardId = ap.creditCardId;
+          if (saved.overridePayDate || saved.category || saved.creditCardId) {
             overrideMap.set(key, saved);
           }
         }
@@ -833,6 +909,7 @@ export async function registerRoutes(
         let needsUpdate = false;
         let restoreOverride: Date | null = null;
         let restoreCategory: string | null = null;
+        let restoreCreditCardId: number | null = null;
 
         if (entry.invoiceNumber !== "N/A") {
           const key = `${entry.vendorName}||${entry.invoiceNumber}`;
@@ -840,6 +917,7 @@ export async function registerRoutes(
           if (saved) {
             if (saved.overridePayDate) restoreOverride = saved.overridePayDate;
             if (saved.category && !entry.category) restoreCategory = saved.category;
+            if (saved.creditCardId) restoreCreditCardId = saved.creditCardId;
             needsUpdate = true;
           }
         }
@@ -855,6 +933,7 @@ export async function registerRoutes(
         if (needsUpdate) {
           if (restoreOverride) await storage.updateApAgingOverrideDate(entry.id, restoreOverride);
           if (restoreCategory) await storage.updateApAgingCategory(entry.id, restoreCategory);
+          if (restoreCreditCardId) await storage.updateApAgingCreditCard(entry.id, restoreCreditCardId);
           overridesRestored++;
         }
       }
@@ -1187,7 +1266,7 @@ export async function registerRoutes(
       const { bills, skipped, rawCount, skipReasons } = await fetchRampBills();
 
       const existingAp = await storage.getApAging();
-      const overrideMap = new Map<string, { overridePayDate?: Date; category?: string }>();
+      const overrideMap = new Map<string, { overridePayDate?: Date; category?: string; creditCardId?: number }>();
       const vendorCategoryMap = new Map<string, string>();
       const savedVendorCats = await storage.getVendorCategories();
       savedVendorCats.forEach(v => vendorCategoryMap.set(normalizeVendorName(v.vendorName), v.category));
@@ -1195,10 +1274,11 @@ export async function registerRoutes(
         if (ap.category) vendorCategoryMap.set(normalizeVendorName(ap.vendorName), ap.category);
         if (ap.invoiceNumber && ap.invoiceNumber !== "N/A") {
           const key = `${ap.vendorName}||${ap.invoiceNumber}`;
-          const saved: { overridePayDate?: Date; category?: string } = {};
+          const saved: { overridePayDate?: Date; category?: string; creditCardId?: number } = {};
           if (ap.overridePayDate) saved.overridePayDate = new Date(ap.overridePayDate);
           if (ap.category) saved.category = ap.category;
-          if (saved.overridePayDate || saved.category) overrideMap.set(key, saved);
+          if (ap.creditCardId) saved.creditCardId = ap.creditCardId;
+          if (saved.overridePayDate || saved.category || saved.creditCardId) overrideMap.set(key, saved);
         }
       });
 
@@ -1222,6 +1302,7 @@ export async function registerRoutes(
       for (const entry of created) {
         let restoreOverride: Date | null = null;
         let restoreCategory: string | null = null;
+        let restoreCreditCardId: number | null = null;
 
         if (entry.invoiceNumber !== "N/A") {
           const key = `${entry.vendorName}||${entry.invoiceNumber}`;
@@ -1229,6 +1310,7 @@ export async function registerRoutes(
           if (saved) {
             if (saved.overridePayDate) restoreOverride = saved.overridePayDate;
             if (saved.category && !entry.category) restoreCategory = saved.category;
+            if (saved.creditCardId) restoreCreditCardId = saved.creditCardId;
           }
         }
 
@@ -1237,9 +1319,10 @@ export async function registerRoutes(
           if (vendorCategory) restoreCategory = vendorCategory;
         }
 
-        if (restoreOverride || restoreCategory) {
+        if (restoreOverride || restoreCategory || restoreCreditCardId) {
           if (restoreOverride) await storage.updateApAgingOverrideDate(entry.id, restoreOverride);
           if (restoreCategory) await storage.updateApAgingCategory(entry.id, restoreCategory);
+          if (restoreCreditCardId) await storage.updateApAgingCreditCard(entry.id, restoreCreditCardId);
           overridesRestored++;
         }
       }

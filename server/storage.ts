@@ -38,6 +38,9 @@ import {
   type InsertArAging,
   type BankBalance,
   type InsertBankBalance,
+  creditCards,
+  type CreditCard,
+  type InsertCreditCard,
   vendorCategories,
   apVendorPriorities,
   allowedUsers,
@@ -135,6 +138,12 @@ export interface IStorage {
   getBankBalance(): Promise<BankBalance | undefined>;
   upsertBankBalance(amount: string): Promise<BankBalance>;
 
+  // Credit Cards
+  getCreditCards(): Promise<CreditCard[]>;
+  createCreditCard(card: InsertCreditCard): Promise<CreditCard>;
+  updateCreditCard(id: number, fields: Partial<InsertCreditCard>): Promise<CreditCard | undefined>;
+  deleteCreditCard(id: number): Promise<boolean>;
+
   getMonthlyCashBalances(): Promise<MonthlyCashBalance[]>;
   upsertMonthlyCashBalance(month: string, amount: string): Promise<MonthlyCashBalance>;
   deleteMonthlyCashBalance(id: number): Promise<boolean>;
@@ -154,6 +163,7 @@ export interface IStorage {
   updateApAgingCategory(id: number, category: string | null): Promise<ApAging | undefined>;
   updateApAgingCategoryBatch(ids: number[], category: string | null): Promise<ApAging[]>;
   setApAgingCategoryByVendor(vendorName: string, category: string | null): Promise<number>;
+  updateApAgingCreditCard(id: number, creditCardId: number | null): Promise<ApAging | undefined>;
   clearApAging(): Promise<void>;
   getApInstallments(): Promise<ApInstallment[]>;
   replaceApInstallments(vendorName: string, invoiceNumber: string, items: InsertApInstallment[]): Promise<ApInstallment[]>;
@@ -571,6 +581,36 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
+  // Credit Card methods
+  async getCreditCards(): Promise<CreditCard[]> {
+    return await db.select().from(creditCards).orderBy(creditCards.id);
+  }
+
+  async createCreditCard(card: InsertCreditCard): Promise<CreditCard> {
+    const [created] = await db
+      .insert(creditCards)
+      .values(card)
+      .returning();
+    return created;
+  }
+
+  async updateCreditCard(id: number, fields: Partial<InsertCreditCard>): Promise<CreditCard | undefined> {
+    const [updated] = await db
+      .update(creditCards)
+      .set({ ...fields, updatedAt: new Date() })
+      .where(eq(creditCards.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteCreditCard(id: number): Promise<boolean> {
+    // Un-charge any bills assigned to this card so they return to the cash
+    // forecast instead of pointing at a deleted card.
+    await db.update(apAging).set({ creditCardId: null }).where(eq(apAging.creditCardId, id));
+    const result = await db.delete(creditCards).where(eq(creditCards.id, id)).returning();
+    return result.length > 0;
+  }
+
   // Monthly Cash Balance methods
   async getMonthlyCashBalances(): Promise<MonthlyCashBalance[]> {
     return await db.select().from(monthlyCashBalances).orderBy(monthlyCashBalances.month);
@@ -704,6 +744,15 @@ export class DatabaseStorage implements IStorage {
       .where(sql`lower(regexp_replace(trim(${apAging.vendorName}), '\\s+', ' ', 'g')) = ${target}`)
       .returning({ id: apAging.id });
     return result.length;
+  }
+
+  async updateApAgingCreditCard(id: number, creditCardId: number | null): Promise<ApAging | undefined> {
+    const [updated] = await db
+      .update(apAging)
+      .set({ creditCardId })
+      .where(eq(apAging.id, id))
+      .returning();
+    return updated;
   }
 
   async clearApAging(): Promise<void> {

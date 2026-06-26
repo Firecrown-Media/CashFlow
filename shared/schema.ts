@@ -199,6 +199,9 @@ export const apAging = pgTable("ap_aging", {
   amount: numeric("amount").notNull(),
   category: text("category"),
   overridePayDate: timestamp("override_pay_date"),
+  // When set, this bill is charged to a credit card: it is removed from the
+  // cash forecast outflows and counts against that card's available limit.
+  creditCardId: integer("credit_card_id"),
   status: text("status").notNull().default("pending"),
   importBatchId: text("import_batch_id"),
   createdAt: timestamp("created_at").defaultNow(),
@@ -230,6 +233,18 @@ export const arAging = pgTable("ar_aging", {
   writtenOff: boolean("written_off").default(false),
   importBatchId: text("import_batch_id"),
   createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Credit Cards: each card has a total credit limit and a current balance
+// already used. Available credit = creditLimit - currentBalance - (sum of AP
+// bills charged to this card). Bills charged to a card are removed from the
+// cash forecast outflows and instead consume the card's available limit.
+export const creditCards = pgTable("credit_cards", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  creditLimit: numeric("credit_limit").notNull().default("0"),
+  currentBalance: numeric("current_balance").notNull().default("0"),
+  updatedAt: timestamp("updated_at").defaultNow(),
 });
 
 // Bank Balance table (single row, updated in place)
@@ -352,6 +367,14 @@ export const insertArAgingSchema = createInsertSchema(arAging).omit({ id: true, 
 export const insertBankBalanceSchema = createInsertSchema(bankBalance).omit({ id: true, updatedAt: true }).extend({
   amount: z.string().or(z.number()).transform(val => val.toString()),
 });
+
+export const insertCreditCardSchema = createInsertSchema(creditCards).omit({ id: true, updatedAt: true }).extend({
+  name: z.string().min(1, "Card name is required"),
+  creditLimit: z.string().or(z.number()).transform(val => val.toString()),
+  currentBalance: z.string().or(z.number()).transform(val => val.toString()).optional(),
+});
+export type CreditCard = typeof creditCards.$inferSelect;
+export type InsertCreditCard = z.infer<typeof insertCreditCardSchema>;
 
 export const insertMonthlyCashBalanceSchema = createInsertSchema(monthlyCashBalances).omit({ id: true, updatedAt: true }).extend({
   month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
