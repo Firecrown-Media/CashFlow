@@ -106,6 +106,27 @@ export function setupGoogleAuth(app: Express) {
   app.use(passport.initialize());
   app.use(passport.session());
 
+  // Preview/development bypass: in the Replit preview (NODE_ENV !== production)
+  // skip Google login so the app is usable without signing in. This runs after
+  // passport sets up req.isAuthenticated, so it overrides it. Deployed
+  // production (NODE_ENV=production) still requires real Google SSO.
+  if (process.env.NODE_ENV !== "production") {
+    app.use((req, _res, next) => {
+      if (!req.user) {
+        (req as any).user = {
+          id: "dev-preview",
+          email: "preview@local.dev",
+          firstName: "Preview",
+          lastName: "User",
+          picture: null,
+          role: "admin",
+        };
+      }
+      req.isAuthenticated = (() => true) as any;
+      next();
+    });
+  }
+
   app.get("/api/auth/google", (req, res, next) => {
     const cb = getCallbackUrl(req);
     passport.authenticate("google", {
