@@ -13,7 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
@@ -190,6 +190,8 @@ export default function Forecast() {
   const [showBulkDatePicker, setShowBulkDatePicker] = useState(false);
   const [bulkCategoryInput, setBulkCategoryInput] = useState("");
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
+  const [bulkCardInput, setBulkCardInput] = useState("");
+  const [showBulkCardPicker, setShowBulkCardPicker] = useState(false);
   const BREAKDOWN_SECTIONS = ["manualIn", "ap", "manual", "excelIn", "excelOut"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const toggleSection = (key: string) =>
@@ -979,6 +981,29 @@ export default function Forecast() {
     },
     onError: (error: any) => {
       toast({ title: "Failed to update categories", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const bulkAssignCardMutation = useMutation({
+    mutationFn: async ({ ids, creditCardId }: { ids: number[]; creditCardId: number | null }) => {
+      const res = await apiRequest("PATCH", "/api/ap-aging/bulk-credit-card", { ids, creditCardId });
+      return res.json();
+    },
+    onSuccess: (data: any, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      setSelectedApIds(new Set());
+      setShowBulkCardPicker(false);
+      setBulkCardInput("");
+      const card = creditCardsData.find((c) => c.id === variables.creditCardId);
+      toast({
+        title: variables.creditCardId === null ? "Switched to cash" : "Marked to pay by credit card",
+        description: variables.creditCardId === null
+          ? `${data?.count ?? 0} bills will be paid with cash.`
+          : `${data?.count ?? 0} bills will be charged to ${card?.name ?? "the selected card"}.`,
+      });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update card", description: error.message, variant: "destructive" });
     },
   });
 
@@ -2552,6 +2577,42 @@ export default function Forecast() {
                           <X className="w-3 h-3" />
                         </Button>
                       </div>
+                    ) : showBulkCardPicker ? (
+                      <div className="flex items-center gap-1">
+                        <Select
+                          value={bulkCardInput || undefined}
+                          onValueChange={(v) => setBulkCardInput(v)}
+                        >
+                          <SelectTrigger className="h-9 w-44" data-testid="select-bulk-card">
+                            <SelectValue placeholder="Choose card" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">Pay with cash</SelectItem>
+                            {creditCardsData.map((card) => (
+                              <SelectItem key={card.id} value={String(card.id)}>
+                                {card.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          size="sm"
+                          onClick={() => bulkAssignCardMutation.mutate({ ids: Array.from(selectedApIds), creditCardId: bulkCardInput === "none" ? null : Number(bulkCardInput) })}
+                          disabled={!bulkCardInput || bulkAssignCardMutation.isPending}
+                          data-testid="button-apply-bulk-card"
+                        >
+                          <Check className="w-3 h-3 mr-1" />
+                          Apply
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => { setShowBulkCardPicker(false); setBulkCardInput(""); }}
+                          data-testid="button-cancel-bulk-card"
+                        >
+                          <X className="w-3 h-3" />
+                        </Button>
+                      </div>
                     ) : (
                       <>
                         <Button
@@ -2570,6 +2631,16 @@ export default function Forecast() {
                           data-testid="button-set-category"
                         >
                           Set Category
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setShowBulkCardPicker(true)}
+                          disabled={creditCardsData.length === 0}
+                          data-testid="button-set-credit-card"
+                        >
+                          <CreditCardIcon className="w-4 h-4 mr-1" />
+                          Pay by Credit Card
                         </Button>
                         <Button
                           size="sm"

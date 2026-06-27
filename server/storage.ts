@@ -205,6 +205,7 @@ export interface IStorage {
   updateApAgingCategoryBatch(ids: number[], category: string | null): Promise<ApAging[]>;
   setApAgingCategoryByVendor(vendorName: string, category: string | null): Promise<number>;
   updateApAgingCreditCard(id: number, creditCardId: number | null): Promise<ApAging | undefined>;
+  updateApAgingCreditCardBatch(ids: number[], creditCardId: number | null): Promise<ApAging[]>;
   clearApAging(): Promise<void>;
   getApInstallments(): Promise<ApInstallment[]>;
   replaceApInstallments(vendorName: string, invoiceNumber: string, items: InsertApInstallment[]): Promise<ApInstallment[]>;
@@ -813,6 +814,16 @@ export class DatabaseStorage implements IStorage {
       .where(eq(apAging.id, id))
       .returning();
     return updated;
+  }
+
+  async updateApAgingCreditCardBatch(ids: number[], creditCardId: number | null): Promise<ApAging[]> {
+    if (ids.length === 0) return [];
+    const result = await db
+      .update(apAging)
+      .set({ creditCardId })
+      .where(inArray(apAging.id, ids))
+      .returning();
+    return result;
   }
 
   async clearApAging(): Promise<void> {

@@ -849,6 +849,37 @@ export async function registerRoutes(
     }
   });
 
+  app.patch("/api/ap-aging/bulk-credit-card", async (req, res) => {
+    try {
+      const { ids, creditCardId } = req.body;
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return res.status(400).json({ message: "ids array is required" });
+      }
+      const parsedIds = ids.map((id: any) => parseInt(id));
+      if (parsedIds.some((id: number) => Number.isNaN(id))) {
+        return res.status(400).json({ message: "ids must all be valid integers" });
+      }
+      const uniqueIds = Array.from(new Set(parsedIds));
+
+      let resolvedCardId: number | null = null;
+      if (creditCardId !== null && creditCardId !== undefined) {
+        resolvedCardId = parseInt(creditCardId);
+        if (Number.isNaN(resolvedCardId)) {
+          return res.status(400).json({ message: "Invalid credit card id" });
+        }
+        const cards = await storage.getCreditCards();
+        if (!cards.some((c) => c.id === resolvedCardId)) {
+          return res.status(404).json({ message: "Credit card not found" });
+        }
+      }
+
+      const updated = await storage.updateApAgingCreditCardBatch(uniqueIds, resolvedCardId);
+      res.json({ message: `Updated ${updated.length} entries`, count: updated.length });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to bulk update credit card" });
+    }
+  });
+
   app.post("/api/ap-aging/import", upload.single("file"), async (req, res) => {
     try {
       if (!req.file) {
