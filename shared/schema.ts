@@ -87,6 +87,7 @@ export const APP_PAGES = [
   { key: "dashboard", label: "Dashboard" },
   { key: "analytics", label: "Analytics" },
   { key: "forecast", label: "Cash Forecast" },
+  { key: "ar-aging", label: "AR Aging" },
   { key: "ap-priority", label: "AP Priority" },
   { key: "categories", label: "Categories" },
   { key: "rules", label: "Rules engine" },

@@ -193,7 +193,7 @@ export async function getPagesForRole(role: string): Promise<string[]> {
 // Paths not listed here are reference/shared data and stay open to any
 // authenticated user. GET requests to reference data (categories, subsidiaries)
 // are always allowed so dropdowns on permitted pages never break.
-const PATH_PAGE_MAP: { prefix: string; pages: string[] }[] = [
+const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/transactions", pages: ["dashboard", "analytics"] },
   { prefix: "/bank-balance", pages: ["dashboard", "forecast"] },
   { prefix: "/credit-cards", pages: ["forecast"] },
@@ -205,6 +205,11 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[] }[] = [
   { prefix: "/ap-aging", pages: ["forecast", "ap-priority"] },
   { prefix: "/ap-installments", pages: ["forecast"] },
   { prefix: "/ap-vendor-priorities", pages: ["ap-priority"] },
+  // AR Aging is a read-only page: the dedicated reader role (ar-aging) may GET the
+  // list, but importing/clearing AR data stays restricted to the Cash Forecast page.
+  // More specific entries must come first since the first matching entry wins.
+  { prefix: "/ar-aging/import", pages: ["forecast"] },
+  { prefix: "/ar-aging", method: "GET", pages: ["forecast", "ar-aging"] },
   { prefix: "/ar-aging", pages: ["forecast"] },
   { prefix: "/ar-customer-history", pages: ["forecast"] },
   { prefix: "/manual-outflows", pages: ["forecast"] },
@@ -226,7 +231,9 @@ export async function requirePageAccess(req: Request, res: Response, next: NextF
     return next();
   }
 
-  const entry = PATH_PAGE_MAP.find((e) => req.path.startsWith(e.prefix));
+  const entry = PATH_PAGE_MAP.find(
+    (e) => req.path.startsWith(e.prefix) && (!e.method || e.method === req.method),
+  );
   if (!entry) return next(); // unmapped endpoint -> open to authenticated users
 
   const pages = await getPagesForRole(user.role);
