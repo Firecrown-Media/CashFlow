@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/table";
 import { useQuery } from "@tanstack/react-query";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
-import { Receipt, Users, AlertTriangle, Clock, Search } from "lucide-react";
+import { Receipt, Users, AlertTriangle, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown } from "lucide-react";
 import { type ArAging } from "@shared/schema";
 
 const fmt = (n: number) =>
@@ -26,6 +26,7 @@ const fmtDate = (d: string | Date) =>
   new Date(d).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
 type BucketKey = "current" | "b1_30" | "b31_60" | "b61_90" | "b90_plus";
+type SortKey = BucketKey | "customer" | "total";
 
 const BUCKETS: { key: BucketKey; label: string; color: string }[] = [
   { key: "current", label: "Current", color: "hsl(142 71% 45%)" },
@@ -63,6 +64,22 @@ export default function ArAging() {
   });
 
   const [search, setSearch] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("total");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir(key === "customer" ? "asc" : "desc");
+    }
+  }
+
+  function SortIcon({ col }: { col: SortKey }) {
+    if (sortKey !== col) return <ChevronsUpDown className="w-3.5 h-3.5 opacity-40" />;
+    return sortDir === "asc" ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />;
+  }
 
   // Active receivables exclude written-off invoices (bad debt, no longer collectable).
   const active = useMemo(() => arData.filter((ar) => !ar.writtenOff), [arData]);
@@ -107,8 +124,14 @@ export default function ArAging() {
     let rows = Array.from(map.values());
     const q = search.trim().toLowerCase();
     if (q) rows = rows.filter((r) => r.customerName.toLowerCase().includes(q));
-    return rows.sort((a, b) => b.total - a.total);
-  }, [active, search]);
+    return rows.sort((a, b) => {
+      let cmp: number;
+      if (sortKey === "customer") cmp = a.customerName.localeCompare(b.customerName);
+      else if (sortKey === "total") cmp = a.total - b.total;
+      else cmp = a.buckets[sortKey] - b.buckets[sortKey];
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+  }, [active, search, sortKey, sortDir]);
 
   const detailRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -272,11 +295,41 @@ export default function ArAging() {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Customer</TableHead>
+                        <TableHead>
+                          <button
+                            type="button"
+                            onClick={() => toggleSort("customer")}
+                            className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+                            data-testid="sort-customer"
+                          >
+                            Customer
+                            <SortIcon col="customer" />
+                          </button>
+                        </TableHead>
                         {BUCKETS.map((b) => (
-                          <TableHead key={b.key} className="text-right">{b.label}</TableHead>
+                          <TableHead key={b.key} className="text-right">
+                            <button
+                              type="button"
+                              onClick={() => toggleSort(b.key)}
+                              className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+                              data-testid={`sort-${b.key}`}
+                            >
+                              {b.label}
+                              <SortIcon col={b.key} />
+                            </button>
+                          </TableHead>
                         ))}
-                        <TableHead className="text-right">Total</TableHead>
+                        <TableHead className="text-right">
+                          <button
+                            type="button"
+                            onClick={() => toggleSort("total")}
+                            className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+                            data-testid="sort-total"
+                          >
+                            Total
+                            <SortIcon col="total" />
+                          </button>
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
