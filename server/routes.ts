@@ -1538,6 +1538,43 @@ export async function registerRoutes(
     res.json({ message: "AR aging data cleared" });
   });
 
+  // AR Uncollectable Customers routes. Marking a customer uncollectable excludes
+  // all of their open invoices from the cash forecast's projected AR inflows.
+  app.get("/api/ar-uncollectable", async (_req, res) => {
+    try {
+      const rows = await storage.getArUncollectableCustomers();
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch uncollectable customers" });
+    }
+  });
+
+  app.post("/api/ar-uncollectable", async (req, res) => {
+    try {
+      const { customerName, note } = req.body ?? {};
+      if (!customerName || !String(customerName).trim()) {
+        return res.status(400).json({ message: "customerName is required" });
+      }
+      const row = await storage.addArUncollectableCustomer(String(customerName), note != null ? String(note) : null);
+      res.json(row);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to mark customer uncollectable" });
+    }
+  });
+
+  app.delete("/api/ar-uncollectable", async (req, res) => {
+    try {
+      const { customerName } = req.body ?? {};
+      if (!customerName || !String(customerName).trim()) {
+        return res.status(400).json({ message: "customerName is required" });
+      }
+      const removed = await storage.removeArUncollectableCustomer(String(customerName));
+      res.json({ removed });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to unmark customer" });
+    }
+  });
+
   // AR Customer History routes
   app.get("/api/ar-customer-history", async (req, res) => {
     const history = await storage.getArCustomerHistory();

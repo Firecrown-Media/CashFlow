@@ -18,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment } from "@shared/schema";
+import type { ApAging, ArAging, ArUncollectableCustomer, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -285,6 +285,18 @@ export default function Forecast() {
   const { data: customerHistory = [] } = useQuery<ArCustomerHistory[]>({
     queryKey: ["/api/ar-customer-history"],
   });
+
+  const { data: uncollectableCustomers = [] } = useQuery<ArUncollectableCustomer[]>({
+    queryKey: ["/api/ar-uncollectable"],
+  });
+
+  // Normalized set of customer names flagged uncollectable. Their open invoices
+  // are excluded from projected AR inflows (the money is still owed, just not
+  // expected to be collected).
+  const uncollectableSet = useMemo(
+    () => new Set(uncollectableCustomers.map((c) => normalizeVendorKey(c.customerName))),
+    [uncollectableCustomers],
+  );
 
   const { data: manualOutflowsData = [] } = useQuery<ManualOutflow[]>({
     queryKey: ["/api/manual-outflows"],
@@ -1071,10 +1083,12 @@ export default function Forecast() {
     const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; manualIn: number; apCategory?: string; manualCategory?: string; manualInCategory?: string; apId?: number; arId?: number; apVendor?: string }> = [];
 
     arWithProjectedDates.forEach(ar => {
-      // In-collections invoices, written-off invoices, and credit balances
-      // (negative Total Due from the "Cash & Credits" column) are not invoices
-      // expected to be collected, so they are excluded from projected inflows.
+      // In-collections invoices, written-off invoices, credit balances
+      // (negative Total Due from the "Cash & Credits" column), and invoices from
+      // customers flagged uncollectable are not expected to be collected, so they
+      // are excluded from projected inflows.
       if (ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) return;
+      if (uncollectableSet.has(normalizeVendorKey(ar.customerName))) return;
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
       events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, manualIn: 0, arId: ar.id });
@@ -1146,7 +1160,7 @@ export default function Forecast() {
     });
 
     return events;
-  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice]);
+  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet]);
 
   // Per-card credit usage: bills charged to each card consume its available
   // credit. Available = limit - currentBalance - sum(charged bill amounts).

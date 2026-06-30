@@ -9,6 +9,7 @@ import {
   users,
   apAging,
   arAging,
+  arUncollectableCustomers,
   bankBalance,
   monthlyCashBalances,
   arCustomerHistory,
@@ -36,6 +37,7 @@ import {
   type InsertApInstallment,
   type ArAging,
   type InsertArAging,
+  type ArUncollectableCustomer,
   type BankBalance,
   type InsertBankBalance,
   creditCards,
@@ -226,6 +228,11 @@ export interface IStorage {
   createArAgingBatch(items: InsertArAging[]): Promise<ArAging[]>;
   clearArAging(): Promise<void>;
   clearArCustomerHistory(): Promise<void>;
+
+  // AR Uncollectable Customers
+  getArUncollectableCustomers(): Promise<ArUncollectableCustomer[]>;
+  addArUncollectableCustomer(customerName: string, note: string | null): Promise<ArUncollectableCustomer>;
+  removeArUncollectableCustomer(customerName: string): Promise<boolean>;
 
   // AR Customer History
   getArCustomerHistory(): Promise<ArCustomerHistory[]>;
@@ -1030,6 +1037,42 @@ export class DatabaseStorage implements IStorage {
 
   async clearArCustomerHistory(): Promise<void> {
     await db.delete(arCustomerHistory);
+  }
+
+  // AR Uncollectable Customers methods
+  async getArUncollectableCustomers(): Promise<ArUncollectableCustomer[]> {
+    return await db.select().from(arUncollectableCustomers).orderBy(arUncollectableCustomers.customerName);
+  }
+
+  async addArUncollectableCustomer(customerName: string, note: string | null): Promise<ArUncollectableCustomer> {
+    // Match an existing flag case/whitespace-insensitively (same identity strategy
+    // as AP vendors) so re-imports with different casing don't create duplicates.
+    const display = customerName.trim();
+    const norm = normalizeVendorName(display);
+    const existing = await db.select().from(arUncollectableCustomers);
+    const match = existing.find((r) => normalizeVendorName(r.customerName) === norm);
+    if (match) {
+      const [updated] = await db
+        .update(arUncollectableCustomers)
+        .set({ customerName: display, note: note ?? null })
+        .where(eq(arUncollectableCustomers.id, match.id))
+        .returning();
+      return updated;
+    }
+    const [inserted] = await db
+      .insert(arUncollectableCustomers)
+      .values({ customerName: display, note: note ?? null })
+      .returning();
+    return inserted;
+  }
+
+  async removeArUncollectableCustomer(customerName: string): Promise<boolean> {
+    const norm = normalizeVendorName(customerName);
+    const existing = await db.select().from(arUncollectableCustomers);
+    const match = existing.find((r) => normalizeVendorName(r.customerName) === norm);
+    if (!match) return false;
+    await db.delete(arUncollectableCustomers).where(eq(arUncollectableCustomers.id, match.id));
+    return true;
   }
 
   // AR Customer History methods

@@ -11,10 +11,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { Button } from "@/components/ui/button";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
-import { Receipt, Users, AlertTriangle, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown } from "lucide-react";
-import { type ArAging } from "@shared/schema";
+import { Receipt, Users, AlertTriangle, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, Ban, RotateCcw } from "lucide-react";
+import { type ArAging, type ArUncollectableCustomer } from "@shared/schema";
+
+// Mirror the backend's customer-name normalization (trim, collapse whitespace,
+// lowercase) so uncollectable matching lines up with the server.
+const normName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 
 const fmt = (n: number) =>
   `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -62,6 +69,45 @@ export default function ArAging() {
   const { data: arData = [], isLoading } = useQuery<ArAging[]>({
     queryKey: ["/api/ar-aging"],
   });
+
+  const { toast } = useToast();
+
+  const { data: uncollectableCustomers = [] } = useQuery<ArUncollectableCustomer[]>({
+    queryKey: ["/api/ar-uncollectable"],
+  });
+
+  // Normalized set of customer names currently flagged uncollectable.
+  const uncollectableSet = useMemo(
+    () => new Set(uncollectableCustomers.map((c) => normName(c.customerName))),
+    [uncollectableCustomers],
+  );
+
+  const markMutation = useMutation({
+    mutationFn: async (customerName: string) => {
+      await apiRequest("POST", "/api/ar-uncollectable", { customerName });
+    },
+    onSuccess: (_d, customerName) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ar-uncollectable"] });
+      toast({ title: "Marked uncollectable", description: `${customerName}'s invoices are excluded from forecast inflows.` });
+    },
+    onError: (e: any) => toast({ title: "Failed to mark", description: e.message, variant: "destructive" }),
+  });
+
+  const unmarkMutation = useMutation({
+    mutationFn: async (customerName: string) => {
+      await apiRequest("DELETE", "/api/ar-uncollectable", { customerName });
+    },
+    onSuccess: (_d, customerName) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ar-uncollectable"] });
+      toast({ title: "Restored", description: `${customerName}'s invoices count toward forecast inflows again.` });
+    },
+    onError: (e: any) => toast({ title: "Failed to restore", description: e.message, variant: "destructive" }),
+  });
+
+  const toggleUncollectable = (customerName: string) => {
+    if (uncollectableSet.has(normName(customerName))) unmarkMutation.mutate(customerName);
+    else markMutation.mutate(customerName);
+  };
 
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("total");
@@ -330,16 +376,22 @@ export default function ArAging() {
                             <SortIcon col="total" />
                           </button>
                         </TableHead>
+                        <TableHead className="text-right">Status</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {customerRows.map((row) => (
-                        <TableRow key={row.customerName} data-testid={`row-customer-${row.customerName}`}>
+                      {customerRows.map((row) => {
+                        const isUncollectable = uncollectableSet.has(normName(row.customerName));
+                        return (
+                        <TableRow key={row.customerName} className={isUncollectable ? "opacity-60" : ""} data-testid={`row-customer-${row.customerName}`}>
                           <TableCell className="font-medium">
-                            <span className="flex items-center gap-2">
+                            <span className="flex items-center gap-2 flex-wrap">
                               {row.customerName}
                               {row.inCollections && (
                                 <Badge variant="destructive" className="text-[10px]">In Collections</Badge>
+                              )}
+                              {isUncollectable && (
+                                <Badge variant="outline" className="text-[10px] border-destructive text-destructive" data-testid={`badge-uncollectable-${row.customerName}`}>Uncollectable</Badge>
                               )}
                             </span>
                           </TableCell>
@@ -349,11 +401,28 @@ export default function ArAging() {
                             </TableCell>
                           ))}
                           <TableCell className="text-right tabular-nums font-semibold">{fmt(row.total)}</TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs"
+                              disabled={markMutation.isPending || unmarkMutation.isPending}
+                              onClick={() => toggleUncollectable(row.customerName)}
+                              data-testid={`button-toggle-uncollectable-${row.customerName}`}
+                            >
+                              {isUncollectable ? (
+                                <><RotateCcw className="w-3.5 h-3.5 mr-1" /> Restore</>
+                              ) : (
+                                <><Ban className="w-3.5 h-3.5 mr-1" /> Mark uncollectable</>
+                              )}
+                            </Button>
+                          </TableCell>
                         </TableRow>
-                      ))}
+                        );
+                      })}
                       {customerRows.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={BUCKETS.length + 2} className="text-center text-muted-foreground py-8">
+                          <TableCell colSpan={BUCKETS.length + 3} className="text-center text-muted-foreground py-8">
                             No customers match your search.
                           </TableCell>
                         </TableRow>
@@ -371,6 +440,7 @@ export default function ArAging() {
                           <TableCell className="text-right tabular-nums font-bold">
                             {fmt(customerRows.reduce((s, r) => s + r.total, 0))}
                           </TableCell>
+                          <TableCell />
                         </TableRow>
                       </tfoot>
                     )}
@@ -405,7 +475,8 @@ export default function ArAging() {
                         const isCredit = amt <= 0;
                         const dpd = daysPastDue(ar.dueDate);
                         const b = BUCKETS.find((x) => x.key === bucketFor(dpd))!;
-                        const dimmed = ar.writtenOff || ar.inCollections;
+                        const isUncollectable = uncollectableSet.has(normName(ar.customerName));
+                        const dimmed = ar.writtenOff || ar.inCollections || isUncollectable;
                         return (
                           <TableRow key={ar.id} className={dimmed ? "opacity-60" : ""} data-testid={`row-invoice-${ar.id}`}>
                             <TableCell className="font-medium">
@@ -413,6 +484,7 @@ export default function ArAging() {
                                 {ar.customerName}
                                 {ar.writtenOff && <Badge variant="outline" className="text-[10px]">Written Off</Badge>}
                                 {ar.inCollections && <Badge variant="destructive" className="text-[10px]">In Collections</Badge>}
+                                {isUncollectable && <Badge variant="outline" className="text-[10px] border-destructive text-destructive">Uncollectable</Badge>}
                                 {isCredit && !ar.writtenOff && <Badge variant="secondary" className="text-[10px]">Credit</Badge>}
                               </span>
                             </TableCell>

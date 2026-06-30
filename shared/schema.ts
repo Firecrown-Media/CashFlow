@@ -237,6 +237,19 @@ export const arAging = pgTable("ar_aging", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// Customer-level "uncollectable" flags. When a customer is marked uncollectable,
+// ALL of their open AR invoices are excluded from the cash forecast's projected
+// inflows (the money is still shown as outstanding on the AR Aging page, just not
+// expected to be collected). Keyed by customer name and matched
+// case/whitespace-insensitively (same identity strategy as AP vendors) so the
+// flag survives AR CSV re-imports.
+export const arUncollectableCustomers = pgTable("ar_uncollectable_customers", {
+  id: serial("id").primaryKey(),
+  customerName: text("customer_name").notNull().unique(),
+  note: text("note"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Credit Cards: each card has a total credit limit and a current balance
 // already used. Available credit = creditLimit - currentBalance - (sum of AP
 // bills charged to this card). Bills charged to a card are removed from the
@@ -446,6 +459,9 @@ export type ApInstallment = typeof apInstallments.$inferSelect;
 export type InsertApInstallment = z.infer<typeof insertApInstallmentSchema>;
 export type ArAging = typeof arAging.$inferSelect;
 export type InsertArAging = z.infer<typeof insertArAgingSchema>;
+export const insertArUncollectableCustomerSchema = createInsertSchema(arUncollectableCustomers).omit({ id: true, createdAt: true });
+export type ArUncollectableCustomer = typeof arUncollectableCustomers.$inferSelect;
+export type InsertArUncollectableCustomer = z.infer<typeof insertArUncollectableCustomerSchema>;
 export type BankBalance = typeof bankBalance.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
 export type VendorCategory = typeof vendorCategories.$inferSelect;

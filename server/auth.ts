@@ -215,6 +215,9 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/ar-aging/import", pages: ["forecast"] },
   { prefix: "/ar-aging", method: "GET", pages: ["forecast", "ar-aging"] },
   { prefix: "/ar-aging", pages: ["forecast"] },
+  // Marking customers uncollectable is an AR-management action, so AR Aging
+  // readers may use it as well as Cash Forecast users.
+  { prefix: "/ar-uncollectable", pages: ["forecast", "ar-aging"] },
   { prefix: "/ar-customer-history", pages: ["forecast"] },
   { prefix: "/manual-outflows", pages: ["forecast"] },
   { prefix: "/monthly-forecasts", pages: ["forecast"] },
