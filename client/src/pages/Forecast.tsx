@@ -1907,7 +1907,7 @@ export default function Forecast() {
 
         {/* Drilldown Dialog */}
         <Dialog open={drilldownPeriodIndex !== null} onOpenChange={(open) => { if (!open) { setDrilldownPeriodIndex(null); setDrilldownCategory(null); setDrilldownEditId(null); } }}>
-          <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto" data-testid="dialog-drilldown">
+          <DialogContent className="max-w-5xl max-h-[80vh] overflow-y-auto" data-testid="dialog-drilldown">
             {drilldownPeriodIndex !== null && breakdownData[drilldownPeriodIndex] && (() => {
               const period = breakdownData[drilldownPeriodIndex];
               const periodLabel = period.periodLabel;
