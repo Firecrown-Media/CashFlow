@@ -201,6 +201,7 @@ export interface IStorage {
   createApAgingBatch(items: InsertApAging[]): Promise<ApAging[]>;
   updateApAgingOverrideDate(id: number, overridePayDate: Date | null): Promise<ApAging | undefined>;
   updateApAgingOverrideDateBatch(ids: number[], overridePayDate: Date | null): Promise<number>;
+  pushApAgingOverrideDateBatch(ids: number[], days: number): Promise<number>;
   updateApAgingCategory(id: number, category: string | null): Promise<ApAging | undefined>;
   updateApAgingCategoryBatch(ids: number[], category: string | null): Promise<ApAging[]>;
   setApAgingCategoryByVendor(vendorName: string, category: string | null): Promise<number>;
@@ -772,6 +773,19 @@ export class DatabaseStorage implements IStorage {
     const result = await db
       .update(apAging)
       .set({ overridePayDate })
+      .where(inArray(apAging.id, ids));
+    return ids.length;
+  }
+
+  async pushApAgingOverrideDateBatch(ids: number[], days: number): Promise<number> {
+    if (ids.length === 0) return 0;
+    // Push each bill's scheduled pay date out by `days`, relative to its current
+    // effective date (existing override, or the due date when none is set).
+    await db
+      .update(apAging)
+      .set({
+        overridePayDate: sql`COALESCE(${apAging.overridePayDate}, ${apAging.dueDate}) + (${days} * interval '1 day')`,
+      })
       .where(inArray(apAging.id, ids));
     return ids.length;
   }

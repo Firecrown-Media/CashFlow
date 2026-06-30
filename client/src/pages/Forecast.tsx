@@ -989,6 +989,18 @@ export default function Forecast() {
     },
   });
 
+  const bulkPushMutation = useMutation({
+    mutationFn: async ({ ids, days }: { ids: number[]; days: number }) => {
+      await apiRequest("PATCH", "/api/ap-aging/bulk-push-date", { ids, days });
+    },
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      setSelectedApIds(new Set());
+      const weeks = Math.round(vars.days / 7);
+      toast({ title: `Pushed out by ${weeks} week${weeks === 1 ? "" : "s"}` });
+    },
+  });
+
   const bulkCategoryMutation = useMutation({
     mutationFn: async ({ ids, category }: { ids: number[]; category: string | null }) => {
       const res = await apiRequest("PATCH", "/api/ap-aging/bulk-category", { ids, category });
@@ -2673,6 +2685,26 @@ export default function Forecast() {
                         >
                           <CalendarDays className="w-4 h-4 mr-1" />
                           Set Pay Date
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => bulkPushMutation.mutate({ ids: Array.from(selectedApIds), days: 7 })}
+                          disabled={bulkPushMutation.isPending}
+                          data-testid="button-push-1-week"
+                        >
+                          <CalendarDays className="w-4 h-4 mr-1" />
+                          Push +1 Week
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => bulkPushMutation.mutate({ ids: Array.from(selectedApIds), days: 28 })}
+                          disabled={bulkPushMutation.isPending}
+                          data-testid="button-push-4-weeks"
+                        >
+                          <CalendarDays className="w-4 h-4 mr-1" />
+                          Push +4 Weeks
                         </Button>
                         <Button
                           size="sm"

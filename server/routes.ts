@@ -1050,6 +1050,27 @@ export async function registerRoutes(
     }
   });
 
+  app.patch("/api/ap-aging/bulk-push-date", async (req, res) => {
+    try {
+      const { ids, days } = req.body;
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return res.status(400).json({ message: "ids array is required" });
+      }
+      const numDays = Number(days);
+      if (!Number.isInteger(numDays) || numDays <= 0) {
+        return res.status(400).json({ message: "days must be a positive whole number" });
+      }
+      const parsedIds = ids.map((id: any) => parseInt(id)).filter((id: number) => !isNaN(id));
+      if (parsedIds.length === 0) {
+        return res.status(400).json({ message: "no valid ids provided" });
+      }
+      const count = await storage.pushApAgingOverrideDateBatch(parsedIds, numDays);
+      res.json({ message: `Updated ${count} entries`, count });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to push out pay dates" });
+    }
+  });
+
   app.patch("/api/ap-aging/:id/category", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
