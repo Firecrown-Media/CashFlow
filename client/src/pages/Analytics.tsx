@@ -2646,21 +2646,35 @@ export default function Analytics() {
                     )}
                   </TableBody>
                   {fvaFilteredRows.length > 0 && (() => {
-                    const totalForecast = fvaFilteredRows.reduce((s, r) => s + (r.forecast || 0), 0);
-                    const totalActual = fvaFilteredRows.reduce((s, r) => s + (r.actual || 0), 0);
+                    // Totals are NET cash: inflows (income categories) minus
+                    // outflows (expense categories), matching the chart's Net Cash.
+                    const totalForecast = fvaNetCash.netForecast;
+                    const totalActual = fvaNetCash.netActual;
                     const totalVariance = totalActual - totalForecast;
+                    const fmtSigned = (n: number) =>
+                      `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
                     return (
                       <TableFooter>
                         <TableRow data-testid="fva-totals-row">
-                          <TableCell className="font-semibold">Total</TableCell>
+                          <TableCell className="font-semibold">Net Total</TableCell>
                           <TableCell className="text-right font-mono font-semibold" data-testid="text-fva-total-forecast">
-                            ${totalForecast.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            {fmtSigned(totalForecast)}
                           </TableCell>
                           <TableCell className="text-right font-mono font-semibold" data-testid="text-fva-total-actual">
-                            ${totalActual.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            {fmtSigned(totalActual)}
                           </TableCell>
-                          <TableCell className="text-right font-mono font-semibold" data-testid="text-fva-total-variance">
-                            {totalVariance > 0 ? "+" : ""}${totalVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          <TableCell
+                            className={`text-right font-mono font-semibold ${
+                              totalVariance === 0
+                                ? "text-muted-foreground"
+                                : totalVariance > 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-destructive"
+                            }`}
+                            data-testid="text-fva-total-variance"
+                          >
+                            {totalVariance > 0 ? "+" : totalVariance < 0 ? "-" : ""}$
+                            {Math.abs(totalVariance).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                           </TableCell>
                         </TableRow>
                       </TableFooter>
@@ -2673,6 +2687,7 @@ export default function Analytics() {
                 Actual inflows/outflows come straight from transaction amounts; forecasts use each category's income/expense type.
                 Per-row variance = Actual − Forecast. For expense categories, over-forecast is red and under is green.
                 For income categories it's flipped — coming in under forecast is red (missed revenue).
+                The Net Total row nets income inflows against expense outflows (not a straight sum of the rows), so it matches the chart's Net Cash.
                 To add or rename categories, use the Categories page in the sidebar; every category appears here automatically.
               </p>
             </div>
