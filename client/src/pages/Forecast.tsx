@@ -1907,7 +1907,7 @@ export default function Forecast() {
 
         {/* Drilldown Dialog */}
         <Dialog open={drilldownPeriodIndex !== null} onOpenChange={(open) => { if (!open) { setDrilldownPeriodIndex(null); setDrilldownCategory(null); setDrilldownEditId(null); } }}>
-          <DialogContent className="max-w-3xl max-h-[80vh] overflow-hidden flex flex-col" data-testid="dialog-drilldown">
+          <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto" data-testid="dialog-drilldown">
             {drilldownPeriodIndex !== null && breakdownData[drilldownPeriodIndex] && (() => {
               const period = breakdownData[drilldownPeriodIndex];
               const periodLabel = period.periodLabel;
@@ -1919,7 +1919,7 @@ export default function Forecast() {
                     <DialogHeader>
                       <DialogTitle data-testid="text-drilldown-title">AR Collections — {periodLabel}</DialogTitle>
                     </DialogHeader>
-                    <ScrollArea className="flex-1 min-h-0">
+                    <div>
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -1943,7 +1943,7 @@ export default function Forecast() {
                       <div className="flex justify-end mt-3 px-4 pb-2 text-sm font-semibold">
                         Total: <span className="ml-1 font-mono">${arBills.reduce((s, ar) => s + Number(ar.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                       </div>
-                    </ScrollArea>
+                    </div>
                   </>
                 );
               }
@@ -1959,7 +1959,7 @@ export default function Forecast() {
                   <DialogHeader>
                     <DialogTitle data-testid="text-drilldown-title">{titleCat} — {periodLabel}</DialogTitle>
                   </DialogHeader>
-                  <ScrollArea className="flex-1 min-h-0">
+                  <div>
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -2041,7 +2041,7 @@ export default function Forecast() {
                     <div className="flex justify-end mt-3 px-4 pb-2 text-sm font-semibold text-destructive">
                       Total: <span className="ml-1 font-mono">${apBills.reduce((s, ap) => s + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                     </div>
-                  </ScrollArea>
+                  </div>
                 </>
               );
             })()}
