@@ -202,6 +202,10 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/rules", pages: ["rules"] },
   { prefix: "/subsidiaries", pages: ["subsidiaries"] },
   { prefix: "/forecasts", pages: ["forecast"] },
+  // AP Aging is a read-only page: the dedicated reader role (ap-aging) may GET the
+  // list, but importing/editing AP data stays restricted to the Cash Forecast page.
+  // More specific entries must come first since the first matching entry wins.
+  { prefix: "/ap-aging", method: "GET", pages: ["forecast", "ap-priority", "ap-aging"] },
   { prefix: "/ap-aging", pages: ["forecast", "ap-priority"] },
   { prefix: "/ap-installments", pages: ["forecast"] },
   { prefix: "/ap-vendor-priorities", pages: ["ap-priority"] },
