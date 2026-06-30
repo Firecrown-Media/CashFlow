@@ -206,6 +206,32 @@ export default function Forecast() {
   const [drilldownType, setDrilldownType] = useState<"ap" | "ar">("ap");
   const [drilldownEditId, setDrilldownEditId] = useState<number | null>(null);
   const [drilldownDateInput, setDrilldownDateInput] = useState("");
+  const [drilldownSortKey, setDrilldownSortKey] = useState<string | null>(null);
+  const [drilldownSortDir, setDrilldownSortDir] = useState<"asc" | "desc">("asc");
+  const toggleDrilldownSort = (key: string) => {
+    if (drilldownSortKey === key) {
+      setDrilldownSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setDrilldownSortKey(key);
+      setDrilldownSortDir("asc");
+    }
+  };
+  const renderSortHead = (key: string, label: string, align?: "right") => {
+    const Icon = drilldownSortKey !== key ? ArrowUpDown : drilldownSortDir === "asc" ? ArrowUp : ArrowDown;
+    return (
+      <TableHead className={align === "right" ? "text-right" : undefined}>
+        <button
+          type="button"
+          onClick={() => toggleDrilldownSort(key)}
+          className={`inline-flex items-center gap-1 hover:text-foreground ${align === "right" ? "ml-auto" : ""} ${drilldownSortKey === key ? "text-foreground font-medium" : ""}`}
+          data-testid={`sort-drilldown-${key}`}
+        >
+          {label}
+          <Icon className="w-3 h-3" />
+        </button>
+      </TableHead>
+    );
+  };
   const [apSortField, setApSortField] = useState<"vendorName" | "invoiceNumber" | "category" | "invoiceDate" | "dueDate" | "amount" | "overridePayDate" | null>(null);
   const [apSortDirection, setApSortDirection] = useState<"asc" | "desc">("asc");
   const [showAddOutflow, setShowAddOutflow] = useState(false);
@@ -1906,7 +1932,7 @@ export default function Forecast() {
         )}
 
         {/* Drilldown Dialog */}
-        <Dialog open={drilldownPeriodIndex !== null} onOpenChange={(open) => { if (!open) { setDrilldownPeriodIndex(null); setDrilldownCategory(null); setDrilldownEditId(null); } }}>
+        <Dialog open={drilldownPeriodIndex !== null} onOpenChange={(open) => { if (!open) { setDrilldownPeriodIndex(null); setDrilldownCategory(null); setDrilldownEditId(null); setDrilldownSortKey(null); setDrilldownSortDir("asc"); } }}>
           <DialogContent className="max-w-5xl max-h-[80vh] overflow-y-auto" data-testid="dialog-drilldown">
             {drilldownPeriodIndex !== null && breakdownData[drilldownPeriodIndex] && (() => {
               const period = breakdownData[drilldownPeriodIndex];
@@ -1914,6 +1940,17 @@ export default function Forecast() {
 
               if (drilldownType === "ar") {
                 const arBills = arAgingData.filter(ar => period.arIds.includes(ar.id));
+                const sortedArBills = [...arBills].sort((a, b) => {
+                  if (!drilldownSortKey) return 0;
+                  const dir = drilldownSortDir === "asc" ? 1 : -1;
+                  switch (drilldownSortKey) {
+                    case "customer": return a.customerName.localeCompare(b.customerName) * dir;
+                    case "invoice": return (a.invoiceNumber || "").localeCompare(b.invoiceNumber || "") * dir;
+                    case "dueDate": return (new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()) * dir;
+                    case "amount": return (Number(a.amount) - Number(b.amount)) * dir;
+                    default: return 0;
+                  }
+                });
                 return (
                   <>
                     <DialogHeader>
@@ -1923,14 +1960,14 @@ export default function Forecast() {
                       <Table>
                         <TableHeader>
                           <TableRow>
-                            <TableHead>Customer</TableHead>
-                            <TableHead>Invoice #</TableHead>
-                            <TableHead>Due Date</TableHead>
-                            <TableHead className="text-right">Amount</TableHead>
+                            {renderSortHead("customer", "Customer")}
+                            {renderSortHead("invoice", "Invoice #")}
+                            {renderSortHead("dueDate", "Due Date")}
+                            {renderSortHead("amount", "Amount", "right")}
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {arBills.map(ar => (
+                          {sortedArBills.map(ar => (
                             <TableRow key={ar.id} data-testid={`drilldown-ar-${ar.id}`}>
                               <TableCell className="font-medium">{ar.customerName}</TableCell>
                               <TableCell className="text-muted-foreground">{ar.invoiceNumber}</TableCell>
@@ -1953,6 +1990,19 @@ export default function Forecast() {
                 : (period.apIdsByCategory[drilldownCategory || ""] || []);
               const apBills = apAgingData.filter(ap => apIds.includes(ap.id));
               const titleCat = drilldownCategory === "__all__" ? "All AP" : (drilldownCategory || "");
+              const sortedApBills = [...apBills].sort((a, b) => {
+                if (!drilldownSortKey) return 0;
+                const dir = drilldownSortDir === "asc" ? 1 : -1;
+                switch (drilldownSortKey) {
+                  case "vendor": return a.vendorName.localeCompare(b.vendorName) * dir;
+                  case "invoice": return (a.invoiceNumber || "").localeCompare(b.invoiceNumber || "") * dir;
+                  case "category": return (a.category || "").localeCompare(b.category || "") * dir;
+                  case "dueDate": return (new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()) * dir;
+                  case "amount": return (Number(a.amount) - Number(b.amount)) * dir;
+                  case "payDate": return (new Date(a.overridePayDate || a.dueDate).getTime() - new Date(b.overridePayDate || b.dueDate).getTime()) * dir;
+                  default: return 0;
+                }
+              });
 
               return (
                 <>
@@ -1963,16 +2013,16 @@ export default function Forecast() {
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead>Vendor</TableHead>
-                          <TableHead>Invoice #</TableHead>
-                          {drilldownCategory === "__all__" && <TableHead>Category</TableHead>}
-                          <TableHead>Due Date</TableHead>
-                          <TableHead className="text-right">Amount</TableHead>
-                          <TableHead>Scheduled Pay Date</TableHead>
+                          {renderSortHead("vendor", "Vendor")}
+                          {renderSortHead("invoice", "Invoice #")}
+                          {drilldownCategory === "__all__" && renderSortHead("category", "Category")}
+                          {renderSortHead("dueDate", "Due Date")}
+                          {renderSortHead("amount", "Amount", "right")}
+                          {renderSortHead("payDate", "Scheduled Pay Date")}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {apBills.map(ap => (
+                        {sortedApBills.map(ap => (
                           <TableRow key={ap.id} data-testid={`drilldown-ap-${ap.id}`}>
                             <TableCell className="font-medium">{ap.vendorName}</TableCell>
                             <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
