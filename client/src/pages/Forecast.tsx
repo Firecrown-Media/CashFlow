@@ -1919,7 +1919,7 @@ export default function Forecast() {
                     <DialogHeader>
                       <DialogTitle data-testid="text-drilldown-title">AR Collections — {periodLabel}</DialogTitle>
                     </DialogHeader>
-                    <ScrollArea className="flex-1">
+                    <ScrollArea className="flex-1 min-h-0">
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -1959,7 +1959,7 @@ export default function Forecast() {
                   <DialogHeader>
                     <DialogTitle data-testid="text-drilldown-title">{titleCat} — {periodLabel}</DialogTitle>
                   </DialogHeader>
-                  <ScrollArea className="flex-1">
+                  <ScrollArea className="flex-1 min-h-0">
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -3333,7 +3333,7 @@ export default function Forecast() {
             <DialogHeader>
               <DialogTitle>Import Forecast from Excel</DialogTitle>
             </DialogHeader>
-            <ScrollArea className="flex-1">
+            <ScrollArea className="flex-1 min-h-0">
               <div className="space-y-4 pr-3">
                 <div className="text-sm text-muted-foreground space-y-1">
                   <p>Copy a block of cells from Excel (including the header row) and paste it below.</p>
