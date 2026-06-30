@@ -351,18 +351,14 @@ export default function Analytics() {
 
   const fvaChartData = useMemo(() => {
     const round = (n: number) => Math.round(n * 100) / 100;
-    return [
-      { category: "Inflows", Forecast: round(fvaNetCash.forecastIn), Actual: round(fvaNetCash.actualIn) },
-      { category: "Outflows", Forecast: round(fvaNetCash.forecastOut), Actual: round(fvaNetCash.actualOut) },
-      { category: "Net Cash", Forecast: round(fvaNetCash.netForecast), Actual: round(fvaNetCash.netActual) },
-    ];
-  }, [fvaNetCash]);
+    return fvaFilteredRows.map((r) => ({
+      category: r.categoryName,
+      Forecast: round(r.forecast),
+      Actual: round(r.actual),
+    }));
+  }, [fvaFilteredRows]);
 
-  const fvaHasChartData =
-    fvaNetCash.forecastIn !== 0 ||
-    fvaNetCash.forecastOut !== 0 ||
-    fvaNetCash.actualIn !== 0 ||
-    fvaNetCash.actualOut !== 0;
+  const fvaHasChartData = fvaChartData.some((d) => d.Forecast !== 0 || d.Actual !== 0);
 
   const handleSaveForecast = (categoryId: number) => {
     const raw = fvaForecastDrafts[categoryId];
