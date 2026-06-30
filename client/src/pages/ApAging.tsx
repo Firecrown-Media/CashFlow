@@ -11,13 +11,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
-import { Receipt, Building2, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, CreditCard, RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/hooks/use-auth";
+import { Receipt, Building2, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, CreditCard } from "lucide-react";
 import { type ApAging } from "@shared/schema";
 
 const fmt = (n: number) =>
@@ -65,33 +61,6 @@ function emptyBuckets(): Record<BucketKey, number> {
 export default function ApAging() {
   const { data: apData = [], isLoading } = useQuery<ApAging[]>({
     queryKey: ["/api/ap-aging"],
-  });
-
-  const { toast } = useToast();
-  const { canAccess } = useAuth();
-  const canSync = canAccess("forecast") || canAccess("ap-priority");
-
-  const syncRampMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/ap-aging/sync-ramp");
-      return res.json();
-    },
-    onSuccess: (data: any) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/ap-vendor-priorities"] });
-      const skippedNote = data?.skippedCount ? `, ${data.skippedCount} skipped` : "";
-      const flagsNote = data?.flagsRemoved ? ` ${data.flagsRemoved} paid vendor flag${data.flagsRemoved === 1 ? "" : "s"} cleared.` : "";
-      const reasons = data?.skipReasons && Object.keys(data.skipReasons).length
-        ? ` (${Object.entries(data.skipReasons).map(([k, v]) => `${k}: ${v}`).join("; ")})`
-        : "";
-      toast({
-        title: `Synced ${data?.importedCount ?? 0} of ${data?.rawCount ?? 0} bills from Ramp${skippedNote}`,
-        description: `${reasons}${flagsNote}`.trim() || undefined,
-      });
-    },
-    onError: (error: any) => {
-      toast({ title: "Failed to sync from Ramp", description: error.message, variant: "destructive" });
-    },
   });
 
   const [search, setSearch] = useState("");
@@ -179,27 +148,14 @@ export default function ApAging() {
     <div className="flex min-h-screen bg-background">
       <Sidebar />
       <main className="flex-1 ml-64 p-8 space-y-6">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight flex items-center gap-3" data-testid="text-page-title">
-              <Receipt className="w-8 h-8 text-primary" />
-              Accounts Payable Aging
-            </h1>
-            <p className="text-muted-foreground mt-1">
-              Outstanding vendor bills imported from Ramp, grouped by how overdue they are. Days past due are calculated as of today.
-            </p>
-          </div>
-          {canSync && (
-            <Button
-              onClick={() => syncRampMutation.mutate()}
-              disabled={syncRampMutation.isPending}
-              data-testid="button-sync-ramp"
-              title="Replace AP aging with the latest open bills from Ramp"
-            >
-              <RefreshCw className={`w-4 h-4 mr-2 ${syncRampMutation.isPending ? "animate-spin" : ""}`} />
-              {syncRampMutation.isPending ? "Syncing..." : "Sync from Ramp"}
-            </Button>
-          )}
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-3" data-testid="text-page-title">
+            <Receipt className="w-8 h-8 text-primary" />
+            Accounts Payable Aging
+          </h1>
+          <p className="text-muted-foreground mt-1">
+            Outstanding vendor bills imported from Ramp, grouped by how overdue they are. Days past due are calculated as of today.
+          </p>
         </div>
 
         {isLoading ? (
@@ -207,7 +163,7 @@ export default function ApAging() {
         ) : apData.length === 0 ? (
           <Card>
             <CardContent className="py-12 text-center text-muted-foreground" data-testid="text-empty">
-              No AP aging data yet. {canSync ? 'Click "Sync from Ramp" to pull your open bills and generate the aging report.' : "Ask an admin to sync bills from Ramp to generate the aging report."}
+              No AP aging data yet. Sync your bills from Ramp on the Cash Forecast page and they'll show up here automatically.
             </CardContent>
           </Card>
         ) : (
