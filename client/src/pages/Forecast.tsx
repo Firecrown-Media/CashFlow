@@ -888,7 +888,7 @@ export default function Forecast() {
       d.setDate(base.getDate() + i * 7);
       weeks.add(weekStartKey(d));
     }
-    monthlyForecastsData.forEach(f => weeks.add(f.month));
+    monthlyForecastsData.forEach(f => { if (isWeekKey(f.month)) weeks.add(f.month); });
     return Array.from(weeks).sort();
   }, [monthlyForecastsData]);
 
