@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { insertCategorySchema, type InsertCategory } from "@shared/schema";
 import { useCategories, useCreateCategory, useUpdateCategory, useDeleteCategory } from "@/hooks/use-categories";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -33,6 +33,7 @@ export default function Categories() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/categories"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/categories/orphan-labels"] });
       queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
       queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/manual-outflows"] });
@@ -48,7 +49,12 @@ export default function Categories() {
     },
   });
 
+  const { data: orphanLabels } = useQuery<string[]>({
+    queryKey: ["/api/categories/orphan-labels"],
+  });
+
   const categoryNames = (categories ?? []).map((c) => c.name);
+  const orphanNames = orphanLabels ?? [];
   const runMerge = () => {
     const from = Array.from(mergeFrom).filter((n) => n !== mergeInto);
     if (from.length === 0 || !mergeInto) return;
@@ -250,6 +256,34 @@ export default function Categories() {
                       </label>
                     ))}
                   </div>
+                  {orphanNames.length > 0 && (
+                    <div className="mt-4">
+                      <p className="text-sm font-medium mb-1">Unsaved labels in use</p>
+                      <p className="text-xs text-muted-foreground mb-2">
+                        These appear on bills or reports (like the Forecast Breakdown) but aren't saved categories. Select one and merge it into a category above to clean it up.
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+                        {orphanNames.map((name) => (
+                          <label key={`orphan-${name}`} className="flex items-center gap-2 rounded-md border border-dashed p-2 cursor-pointer hover:bg-secondary/40" data-testid={`merge-from-${name}`}>
+                            <Checkbox
+                              checked={mergeFrom.has(name)}
+                              disabled={name === mergeInto}
+                              onCheckedChange={(checked) => {
+                                setMergeFrom((prev) => {
+                                  const next = new Set(prev);
+                                  if (checked) next.add(name); else next.delete(name);
+                                  return next;
+                                });
+                              }}
+                              data-testid={`checkbox-merge-${name}`}
+                            />
+                            <span className="text-sm">{name}</span>
+                            <span className="text-[10px] text-muted-foreground border rounded px-1 ml-auto">unsaved</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-end gap-3">
                   <div>

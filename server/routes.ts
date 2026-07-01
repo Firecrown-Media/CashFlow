@@ -528,6 +528,15 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/categories/orphan-labels", async (_req, res) => {
+    try {
+      const labels = await storage.getOrphanCategoryLabels();
+      res.json(labels);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch orphan category labels" });
+    }
+  });
+
   app.post("/api/categories/merge", async (req, res) => {
     try {
       const { from, into } = req.body;

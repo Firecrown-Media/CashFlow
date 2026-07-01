@@ -121,6 +121,7 @@ export interface IStorage {
   getCategories(): Promise<Category[]>;
   createCategory(category: InsertCategory): Promise<Category>;
   mergeCategories(fromNames: string[], into: string): Promise<{ apUpdated: number; vendorUpdated: number; manualUpdated: number; monthlyForecastsUpdated: number; transactionsUpdated: number; rulesUpdated: number; categoriesRemoved: number; }>;
+  getOrphanCategoryLabels(): Promise<string[]>;
   updateCategory(id: number, name: string): Promise<Category | undefined>;
   deleteCategory(id: number): Promise<boolean>;
   
@@ -1229,6 +1230,28 @@ export class DatabaseStorage implements IStorage {
 
       return { apUpdated, vendorUpdated, manualUpdated, monthlyForecastsUpdated, transactionsUpdated, rulesUpdated, categoriesRemoved };
     });
+  }
+
+  // Category labels that are in use somewhere (AP bills, vendor memory, manual
+  // items, monthly forecasts) but have NO matching row in the categories table.
+  // These "orphan" labels show up in reports like the Forecast Breakdown but
+  // can't be managed on the Categories page, so we surface them so they can be
+  // merged into a real category.
+  async getOrphanCategoryLabels(): Promise<string[]> {
+    const result = await db.execute(sql`
+      SELECT DISTINCT t.label AS label FROM (
+        SELECT category AS label FROM ap_aging WHERE category IS NOT NULL AND trim(category) <> ''
+        UNION
+        SELECT category AS label FROM vendor_categories WHERE category IS NOT NULL AND trim(category) <> ''
+        UNION
+        SELECT category AS label FROM manual_outflows WHERE category IS NOT NULL AND trim(category) <> ''
+        UNION
+        SELECT label AS label FROM monthly_forecasts WHERE label IS NOT NULL AND trim(label) <> ''
+      ) t
+      WHERE NOT EXISTS (SELECT 1 FROM categories c WHERE lower(c.name) = lower(t.label))
+      ORDER BY label
+    `);
+    return (result.rows as { label: string }[]).map((r) => r.label);
   }
 }
 
