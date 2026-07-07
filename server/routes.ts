@@ -1581,6 +1581,7 @@ export async function registerRoutes(
           // An amount in the "Write Off" aging bucket means the invoice has been
           // written off and should not be projected as an inflow.
           const writtenOff = writeOffAmount > 0;
+          const pubs = getCsvField(row, ["Pub(s)", "Pubs", "Pub", "Publication", "Publications"]).trim();
 
           if (!customerName.trim()) {
             errors.push({ row: i + 2, reason: "Missing customer name" });
@@ -1616,6 +1617,7 @@ export async function registerRoutes(
             status: "open",
             inCollections,
             writtenOff,
+            pubs: pubs || null,
             importBatchId: batchId,
           });
         } catch (err) {

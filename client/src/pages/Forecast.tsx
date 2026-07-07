@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
 import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment } from "@shared/schema";
+import { isExcludedArPub } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -1172,6 +1173,7 @@ export default function Forecast() {
       // customers flagged uncollectable are not expected to be collected, so they
       // are excluded from projected inflows.
       if (ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) return;
+      if (isExcludedArPub(ar.pubs)) return;
       if (uncollectableSet.has(normalizeVendorKey(ar.customerName))) return;
       const collDate = new Date(ar.projectedCollectionDate);
       if (collDate < today) collDate.setTime(today.getTime());
@@ -3812,7 +3814,7 @@ export default function Forecast() {
                 </TableHeader>
                 <TableBody>
                   {arWithProjectedDates.map((ar) => (
-                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`} className={(ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) ? "opacity-60" : ""}>
+                    <TableRow key={ar.id} data-testid={`ar-row-${ar.id}`} className={(ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0 || isExcludedArPub(ar.pubs)) ? "opacity-60" : ""}>
                       <TableCell className="font-medium">
                         {ar.customerName}
                         {ar.inCollections && (
@@ -3828,6 +3830,11 @@ export default function Forecast() {
                         {!ar.inCollections && !ar.writtenOff && Number(ar.amount) <= 0 && (
                           <Badge variant="outline" className="ml-2 text-muted-foreground" data-testid={`badge-credit-${ar.id}`}>
                             Credit on account
+                          </Badge>
+                        )}
+                        {!ar.inCollections && !ar.writtenOff && Number(ar.amount) > 0 && isExcludedArPub(ar.pubs) && (
+                          <Badge variant="outline" className="ml-2 text-muted-foreground" data-testid={`badge-excluded-pub-${ar.id}`}>
+                            Excluded Pub
                           </Badge>
                         )}
                       </TableCell>
@@ -3854,7 +3861,9 @@ export default function Forecast() {
                             ? <span className="text-muted-foreground">Written off</span>
                             : Number(ar.amount) <= 0
                               ? <span className="text-muted-foreground">Credit</span>
-                              : format(ar.projectedCollectionDate, "MM/dd/yyyy")}
+                              : isExcludedArPub(ar.pubs)
+                                ? <span className="text-muted-foreground">Excluded</span>
+                                : format(ar.projectedCollectionDate, "MM/dd/yyyy")}
                       </TableCell>
                     </TableRow>
                   ))}

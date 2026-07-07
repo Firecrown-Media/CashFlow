@@ -17,7 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { Receipt, Users, AlertTriangle, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, Ban, RotateCcw } from "lucide-react";
-import { type ArAging, type ArUncollectableCustomer } from "@shared/schema";
+import { type ArAging, type ArUncollectableCustomer, isExcludedArPub } from "@shared/schema";
 
 // Mirror the backend's customer-name normalization (trim, collapse whitespace,
 // lowercase) so uncollectable matching lines up with the server.
@@ -476,7 +476,8 @@ export default function ArAging() {
                         const dpd = daysPastDue(ar.dueDate);
                         const b = BUCKETS.find((x) => x.key === bucketFor(dpd))!;
                         const isUncollectable = uncollectableSet.has(normName(ar.customerName));
-                        const dimmed = ar.writtenOff || ar.inCollections || isUncollectable;
+                        const isExcludedPub = isExcludedArPub(ar.pubs);
+                        const dimmed = ar.writtenOff || ar.inCollections || isUncollectable || isExcludedPub;
                         return (
                           <TableRow key={ar.id} className={dimmed ? "opacity-60" : ""} data-testid={`row-invoice-${ar.id}`}>
                             <TableCell className="font-medium">
@@ -485,6 +486,7 @@ export default function ArAging() {
                                 {ar.writtenOff && <Badge variant="outline" className="text-[10px]">Written Off</Badge>}
                                 {ar.inCollections && <Badge variant="destructive" className="text-[10px]">In Collections</Badge>}
                                 {isUncollectable && <Badge variant="outline" className="text-[10px] border-destructive text-destructive">Uncollectable</Badge>}
+                                {isExcludedPub && <Badge variant="outline" className="text-[10px]">Excluded Pub</Badge>}
                                 {isCredit && !ar.writtenOff && <Badge variant="secondary" className="text-[10px]">Credit</Badge>}
                               </span>
                             </TableCell>

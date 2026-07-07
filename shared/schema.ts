@@ -234,9 +234,32 @@ export const arAging = pgTable("ar_aging", {
   status: text("status").notNull().default("open"),
   inCollections: boolean("in_collections").default(false),
   writtenOff: boolean("written_off").default(false),
+  pubs: text("pubs"),
   importBatchId: text("import_batch_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
+
+// Publications (from the AR aging "Pub(s)" column) whose invoices are excluded
+// from the cash forecast's projected AR inflows. The money still shows as
+// outstanding on the AR Aging page; it just isn't expected to be collected.
+// Matching is case/whitespace-insensitive; a "Pub(s)" cell may list several
+// publications separated by ";" and a line is excluded if ANY of them matches.
+export const EXCLUDED_AR_PUBS = [
+  "avbuyer.com",
+  "ga buyer eu - print",
+  "avbuyer - print",
+] as const;
+
+export function isExcludedArPub(pubs: string | null | undefined): boolean {
+  if (!pubs) return false;
+  const segments = pubs
+    .split(";")
+    .map((s) => s.replace(/\s+/g, " ").trim().toLowerCase())
+    .filter(Boolean);
+  return segments.some((seg) =>
+    EXCLUDED_AR_PUBS.some((target) => seg === target || seg.startsWith(target)),
+  );
+}
 
 // Customer-level "uncollectable" flags. When a customer is marked uncollectable,
 // ALL of their open AR invoices are excluded from the cash forecast's projected
