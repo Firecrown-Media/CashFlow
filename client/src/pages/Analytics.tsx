@@ -1730,6 +1730,8 @@ export default function Analytics() {
                   ${weeklyData.trailing4WeeksNet.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </p>
               </div>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2 mt-4">
               <div className="p-4 bg-secondary/30 rounded-lg">
                 <p className="text-sm text-muted-foreground">Avg Weekly Inflow</p>
                 <p className="text-2xl font-bold text-foreground mt-1" data-testid="text-t4w-avg-inflow">${weeklyData.trailing4WeeksAvgInflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
