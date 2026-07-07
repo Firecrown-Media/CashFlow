@@ -1685,21 +1685,21 @@ export async function registerRoutes(
       const customerInvoices = new Map<string, { totalDays: number; count: number }>();
 
       for (const item of arItems) {
-        const invoiceDate = new Date(item.invoiceDate);
-        const dueDate = new Date(item.dueDate);
-        const daysToPay = Math.max(0, Math.round((dueDate.getTime() - invoiceDate.getTime()) / (1000 * 60 * 60 * 24)));
-        const actualDays = item.daysPastDue ? daysToPay + item.daysPastDue : daysToPay;
+        // Average days each customer pays PAST the invoice due date. Projected
+        // collection = due date + this value, so it must be measured from the
+        // due date (not the invoice date).
+        const daysLate = Math.max(0, item.daysPastDue || 0);
 
         const existing = customerInvoices.get(item.customerName) || { totalDays: 0, count: 0 };
-        existing.totalDays += actualDays;
+        existing.totalDays += daysLate;
         existing.count += 1;
         customerInvoices.set(item.customerName, existing);
       }
 
       const results: any[] = [];
       for (const [customerName, data] of customerInvoices.entries()) {
-        const avgDaysToPay = Math.round(data.totalDays / data.count);
-        const result = await storage.upsertArCustomerHistory(customerName, avgDaysToPay, data.count);
+        const avgDaysLate = Math.round(data.totalDays / data.count);
+        const result = await storage.upsertArCustomerHistory(customerName, avgDaysLate, data.count);
         results.push(result);
       }
 

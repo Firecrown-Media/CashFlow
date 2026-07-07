@@ -1100,22 +1100,39 @@ export default function Forecast() {
     },
   });
 
-  const customerHistoryMap = useMemo(() => {
-    const map = new Map<string, number>();
-    customerHistory.forEach(ch => {
-      map.set(ch.customerName, ch.avgDaysToPay);
+  // Average number of days each customer pays PAST the invoice due date,
+  // derived live from the current AR aging data (average of their invoices'
+  // days-past-due, floored at 0). Customers who are current pay ~0 days late.
+  const customerLatenessMap = useMemo(() => {
+    const totals = new Map<string, { sum: number; count: number }>();
+    arAgingData.forEach(ar => {
+      // Only real, collectable invoices should influence the lateness estimate;
+      // in-collections / written-off / credit rows would bias it.
+      if (ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) return;
+      const late = Math.max(0, ar.daysPastDue || 0);
+      const key = normalizeVendorKey(ar.customerName);
+      const t = totals.get(key) || { sum: 0, count: 0 };
+      t.sum += late;
+      t.count += 1;
+      totals.set(key, t);
     });
+    const map = new Map<string, number>();
+    totals.forEach((v, k) => map.set(k, Math.round(v.sum / v.count)));
     return map;
-  }, [customerHistory]);
+  }, [arAgingData]);
 
   const arWithProjectedDates = useMemo(() => {
     return arAgingData.map(ar => {
-      const avgDays = customerHistoryMap.get(ar.customerName) ?? 30;
-      const invoiceDate = new Date(ar.invoiceDate);
-      const projectedCollectionDate = addDays(invoiceDate, avgDays);
-      return { ...ar, projectedCollectionDate, avgDaysToPay: avgDays };
+      // Project collection off the invoice's OWN due date, pushed out by how
+      // many days past due this customer typically pays. This keeps each
+      // invoice in the period around its due date instead of collapsing
+      // everything into the current week.
+      const avgDaysLate = customerLatenessMap.get(normalizeVendorKey(ar.customerName)) ?? 0;
+      const dueDate = new Date(ar.dueDate);
+      const projectedCollectionDate = addDays(dueDate, avgDaysLate);
+      return { ...ar, projectedCollectionDate, avgDaysToPay: avgDaysLate };
     });
-  }, [arAgingData, customerHistoryMap]);
+  }, [arAgingData, customerLatenessMap]);
 
   const forecastEvents = useMemo(() => {
     if (apAgingData.length === 0 && arWithProjectedDates.length === 0 && manualOutflowsData.length === 0) return [];
@@ -3739,7 +3756,7 @@ export default function Forecast() {
                     <TableHead>Due Date</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                     <TableHead>Days Past Due</TableHead>
-                    <TableHead>Avg Days to Pay</TableHead>
+                    <TableHead>Avg Days Late</TableHead>
                     <TableHead>Projected Collection</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -3778,10 +3795,7 @@ export default function Forecast() {
                         {ar.daysPastDue || 0}
                       </TableCell>
                       <TableCell className="font-mono text-muted-foreground">
-                        {ar.avgDaysToPay}
-                        {!customerHistoryMap.has(ar.customerName) && (
-                          <span className="text-xs ml-1">(default)</span>
-                        )}
+                        {ar.avgDaysToPay > 0 ? `${ar.avgDaysToPay}d` : "On time"}
                       </TableCell>
                       <TableCell className="font-mono font-semibold text-primary">
                         {ar.inCollections
@@ -3814,13 +3828,13 @@ export default function Forecast() {
               <h3 className="text-lg font-semibold">Customer Payment History</h3>
               <span className="text-sm text-muted-foreground" data-testid="text-customer-history-count">{customerHistory.length} customers</span>
             </div>
-            <p className="text-sm text-muted-foreground mb-3">Average days to pay calculated from AR aging data</p>
+            <p className="text-sm text-muted-foreground mb-3">Average days each customer pays past the invoice due date, from AR aging data</p>
             <ScrollArea className="h-64 border rounded-lg">
               <Table>
                 <TableHeader className="sticky top-0 bg-background z-10">
                   <TableRow>
                     <TableHead>Customer</TableHead>
-                    <TableHead className="text-right">Avg Days to Pay</TableHead>
+                    <TableHead className="text-right">Avg Days Late</TableHead>
                     <TableHead className="text-right">Invoice Count</TableHead>
                     <TableHead>Last Updated</TableHead>
                   </TableRow>
