@@ -225,6 +225,7 @@ export const apInstallments = pgTable("ap_installments", {
 export const arAging = pgTable("ar_aging", {
   id: serial("id").primaryKey(),
   customerName: text("customer_name").notNull(),
+  companyId: text("company_id"),
   invoiceNumber: text("invoice_number").notNull(),
   invoiceDate: timestamp("invoice_date").notNull(),
   dueDate: timestamp("due_date").notNull(),
@@ -319,7 +320,8 @@ export const apVendorPriorities = pgTable("ap_vendor_priorities", {
 // AR Customer History table (avg days to pay per customer)
 export const arCustomerHistory = pgTable("ar_customer_history", {
   id: serial("id").primaryKey(),
-  customerName: text("customer_name").notNull().unique(),
+  customerName: text("customer_name").notNull(),
+  companyId: text("company_id"),
   avgDaysToPay: integer("avg_days_to_pay").notNull().default(30),
   invoiceCount: integer("invoice_count").notNull().default(0),
   lastUpdated: timestamp("last_updated").defaultNow(),

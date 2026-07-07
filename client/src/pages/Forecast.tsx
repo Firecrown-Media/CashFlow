@@ -1120,8 +1120,21 @@ export default function Forecast() {
 
   // Uploaded per-customer "Average Days to Pay" (counted from the INVOICE DATE),
   // imported via the AR Aging section's "Import Avg Days to Pay" button below.
-  // This drives AR collection projections. Keyed by normalized customer name so
-  // it matches the aging detail.
+  // This drives AR collection projections.
+  // Match the uploaded avg-days-to-pay to the aging detail primarily by company
+  // id (the "ID" column on the avg-days report vs "Company ID" on the aging
+  // report), which is more reliable than customer names that can differ slightly
+  // between the two reports. Names are kept as a fallback so older data (or rows
+  // without an id) still match.
+  const customerHistoryByCompanyId = useMemo(() => {
+    const map = new Map<string, number>();
+    customerHistory.forEach(ch => {
+      const cid = ch.companyId?.trim().toLowerCase();
+      if (cid) map.set(cid, ch.avgDaysToPay);
+    });
+    return map;
+  }, [customerHistory]);
+
   const customerHistoryMap = useMemo(() => {
     const map = new Map<string, number>();
     customerHistory.forEach(ch => {
@@ -1133,13 +1146,17 @@ export default function Forecast() {
   const arWithProjectedDates = useMemo(() => {
     return arAgingData.map(ar => {
       // Project collection off the invoice date using the customer's average
-      // number of days to pay. Any customer without an uploaded number defaults
-      // to net 30 (invoice date + 30 days).
-      const avgDaysToPay = customerHistoryMap.get(normalizeVendorKey(ar.customerName)) ?? 30;
+      // number of days to pay. Match by company id first, then by name. Any
+      // customer without an uploaded number defaults to net 30 (invoice date + 30).
+      const cid = ar.companyId?.trim().toLowerCase();
+      const avgDaysToPay =
+        (cid ? customerHistoryByCompanyId.get(cid) : undefined) ??
+        customerHistoryMap.get(normalizeVendorKey(ar.customerName)) ??
+        30;
       const projectedCollectionDate = addDays(new Date(ar.invoiceDate), avgDaysToPay);
       return { ...ar, projectedCollectionDate, avgDaysToPay };
     });
-  }, [arAgingData, customerHistoryMap]);
+  }, [arAgingData, customerHistoryByCompanyId, customerHistoryMap]);
 
   const forecastEvents = useMemo(() => {
     if (apAgingData.length === 0 && arWithProjectedDates.length === 0 && manualOutflowsData.length === 0) return [];

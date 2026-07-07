@@ -245,7 +245,7 @@ export interface IStorage {
 
   // AR Customer History
   getArCustomerHistory(): Promise<ArCustomerHistory[]>;
-  upsertArCustomerHistory(customerName: string, avgDaysToPay: number, invoiceCount: number): Promise<ArCustomerHistory>;
+  upsertArCustomerHistory(customerName: string, avgDaysToPay: number, invoiceCount: number, companyId?: string | null): Promise<ArCustomerHistory>;
 
   // Manual Outflows
   getManualOutflows(): Promise<ManualOutflow[]>;
@@ -1131,19 +1131,28 @@ export class DatabaseStorage implements IStorage {
     return await db.select().from(arCustomerHistory).orderBy(arCustomerHistory.customerName);
   }
 
-  async upsertArCustomerHistory(customerName: string, avgDaysToPay: number, invoiceCount: number): Promise<ArCustomerHistory> {
-    const [existing] = await db.select().from(arCustomerHistory).where(eq(arCustomerHistory.customerName, customerName));
+  async upsertArCustomerHistory(customerName: string, avgDaysToPay: number, invoiceCount: number, companyId?: string | null): Promise<ArCustomerHistory> {
+    // Identify the customer by company id when we have one (so two customers
+    // that share a name but have different ids stay separate); fall back to
+    // matching by name for rows without a company id.
+    const cid = companyId?.trim() || null;
+    const [existing] = cid
+      ? await db.select().from(arCustomerHistory).where(eq(arCustomerHistory.companyId, cid))
+      : await db
+          .select()
+          .from(arCustomerHistory)
+          .where(and(eq(arCustomerHistory.customerName, customerName), isNull(arCustomerHistory.companyId)));
     if (existing) {
       const [updated] = await db
         .update(arCustomerHistory)
-        .set({ avgDaysToPay, invoiceCount, lastUpdated: new Date() })
+        .set({ customerName, avgDaysToPay, invoiceCount, companyId: cid, lastUpdated: new Date() })
         .where(eq(arCustomerHistory.id, existing.id))
         .returning();
       return updated;
     }
     const [created] = await db
       .insert(arCustomerHistory)
-      .values({ customerName, avgDaysToPay, invoiceCount })
+      .values({ customerName, avgDaysToPay, invoiceCount, companyId: cid })
       .returning();
     return created;
   }

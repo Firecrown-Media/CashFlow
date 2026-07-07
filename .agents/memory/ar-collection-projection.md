@@ -20,7 +20,14 @@ current week.
 - Importing the aging detail does NOT recompute or overwrite the averages; the
   two importers are independent. `/api/ar-customer-history/calculate` still exists
   but is unused/legacy.
-- Match customers with the shared normalizeVendorKey (trim/collapse/lowercase).
+- Join the avg-days report to the aging report by COMPANY ID first, not name:
+  the two exports spell customer names slightly differently, so name-only
+  matching mis-aligns them. Company id is the identity for ar_customer_history
+  (name is not unique); match by id when present, fall back to normalizeVendorKey
+  name only for rows with no id, and a no-id row must never overwrite an id-keyed
+  row of the same name.
+- Match customers with the shared normalizeVendorKey (trim/collapse/lowercase)
+  as the fallback when no company id is present.
 - The forecast still clamps past-due projections to today (overdue = collect
   soon) — keep that clamp.
 - Per-invoice amount contribution is unchanged; this only shifts *timing*, so

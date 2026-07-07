@@ -1543,6 +1543,7 @@ export async function registerRoutes(
         const row = (parsed.data as Record<string, string>[])[i];
         try {
           const customerName = row["Customer Name"] || row["customer_name"] || row["Customer"] || row["Company"] || row["Name"] || "";
+          const companyId = (row["Company ID"] || row["company_id"] || row["CompanyID"] || row["Company Id"] || row["Customer ID"] || row["ID"] || "").trim();
           const invoiceNumber = row["Invoice Number"] || row["invoice_number"] || row["Invoice #"] || row["Invoice"] || row["Num"] || "";
           const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Bill Date"] || row["Date"] || "";
           const dueDateStr = row["Due Date"] || row["due_date"] || row["Bill Due At"] || row["Due"] || "";
@@ -1584,6 +1585,7 @@ export async function registerRoutes(
 
           items.push({
             customerName: customerName.trim(),
+            companyId: companyId || null,
             invoiceNumber: invoiceNumber.trim() || "N/A",
             invoiceDate,
             dueDate,
@@ -1760,6 +1762,7 @@ export async function registerRoutes(
 
       for (const row of rows) {
         const customerName = (row["Customer Name"] || row["customer_name"] || row["Customer"] || row["Company"] || row["Name"] || "").trim();
+        const companyId = (row["ID"] || row["Company ID"] || row["company_id"] || row["CompanyID"] || row["Company Id"] || row["Customer ID"] || "").trim();
         const avgStr = row["Average Days to Pay"] || row["Avg Days to Pay"] || row["Average Days To Pay"] || row["average_days_to_pay"] || row["avg_days_to_pay"] || row["Days to Pay"] || row["Days To Pay"] || row["ADP"] || "";
         const countStr = row["Invoice Count"] || row["invoice_count"] || row["Invoices"] || row["Count"] || row["# Invoices"] || "";
 
@@ -1775,7 +1778,7 @@ export async function registerRoutes(
         }
 
         const invoiceCount = countStr ? parseInt(countStr.replace(/[,]/g, "")) || 0 : 0;
-        await storage.upsertArCustomerHistory(customerName, Math.max(0, avgDaysToPay), invoiceCount);
+        await storage.upsertArCustomerHistory(customerName, Math.max(0, avgDaysToPay), invoiceCount, companyId || null);
         importedCount++;
       }
 
