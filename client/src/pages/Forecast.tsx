@@ -192,7 +192,7 @@ export default function Forecast() {
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
   const [bulkCardInput, setBulkCardInput] = useState("");
   const [showBulkCardPicker, setShowBulkCardPicker] = useState(false);
-  const BREAKDOWN_SECTIONS = ["manualIn", "ap", "manual", "excelIn", "excelOut"] as const;
+  const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap", "manual", "excelIn", "excelOut"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const toggleSection = (key: string) =>
     setCollapsedSections((prev) => {
@@ -1817,177 +1817,226 @@ export default function Forecast() {
                   </TableRow>
                   )}
 
-                  {!breakdownVendor && (
-                  <TableRow className="border-t-2" data-testid="row-ar-collections">
-                    <TableCell className="sticky left-0 bg-background z-10 text-foreground font-medium">+ AR Collections</TableCell>
+                  {/* ===== TOTAL INFLOWS ===== */}
+                  <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-inflows-total">
+                    <TableCell className="sticky left-0 bg-muted/30 z-10 text-foreground">
+                      <button type="button" onClick={() => toggleSection("inflows")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-inflows">
+                        {collapsedSections.has("inflows") ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        <span>+ Total Inflows</span>
+                      </button>
+                    </TableCell>
                     {breakdownData.map((p, i) => (
-                      <TableCell
-                        key={i}
-                        className={`text-right font-mono text-foreground ${p.arIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
-                        onClick={() => { if (p.arIds.length > 0) { setDrilldownType("ar"); setDrilldownCategory(null); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
-                        data-testid={`cell-ar-${i}`}
-                      >
-                        {p.arIn > 0 ? fmt(p.arIn) : "-"}
+                      <TableCell key={i} className="text-right font-mono text-foreground font-semibold">
+                        {p.totalIn > 0 ? fmt(p.totalIn) : "-"}
                       </TableCell>
                     ))}
                   </TableRow>
-                  )}
 
-                  {allManualInCats.length > 0 && (
+                  {!collapsedSections.has("inflows") && (
                     <>
-                      <TableRow className="border-t-2 bg-muted/20" data-testid="row-manual-in-total">
-                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-foreground font-medium">
-                          <button type="button" onClick={() => toggleSection("manualIn")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-manual-in">
-                            {collapsedSections.has("manualIn") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                            <span>+ Recurring Inflows</span>
-                          </button>
-                        </TableCell>
+                      {!breakdownVendor && (
+                      <TableRow data-testid="row-ar-collections">
+                        <TableCell className="sticky left-0 bg-background z-10 pl-8 text-foreground font-medium">AR Collections</TableCell>
                         {breakdownData.map((p, i) => (
-                          <TableCell key={i} className="text-right font-mono text-foreground font-medium">
-                            {p.manualIn > 0 ? fmt(p.manualIn) : "-"}
+                          <TableCell
+                            key={i}
+                            className={`text-right font-mono text-foreground ${p.arIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                            onClick={() => { if (p.arIds.length > 0) { setDrilldownType("ar"); setDrilldownCategory(null); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                            data-testid={`cell-ar-${i}`}
+                          >
+                            {p.arIn > 0 ? fmt(p.arIn) : "-"}
                           </TableCell>
                         ))}
                       </TableRow>
-                      {!collapsedSections.has("manualIn") && allManualInCats.map(cat => (
-                        <TableRow key={`manual-in-${cat}`} data-testid={`row-manual-in-cat-${cat}`}>
-                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                          {breakdownData.map((p, i) => (
-                            <TableCell key={i} className="text-right font-mono text-foreground text-sm">
-                              {p.manualInByCategory[cat] ? fmt(p.manualInByCategory[cat]) : "-"}
+                      )}
+
+                      {allManualInCats.length > 0 && (
+                        <>
+                          <TableRow className="bg-muted/10" data-testid="row-manual-in-total">
+                            <TableCell className="sticky left-0 bg-muted/10 z-10 text-foreground font-medium">
+                              <button type="button" onClick={() => toggleSection("manualIn")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-manual-in">
+                                {collapsedSections.has("manualIn") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                <span>Recurring Inflows</span>
+                              </button>
                             </TableCell>
+                            {breakdownData.map((p, i) => (
+                              <TableCell key={i} className="text-right font-mono text-foreground font-medium">
+                                {p.manualIn > 0 ? fmt(p.manualIn) : "-"}
+                              </TableCell>
+                            ))}
+                          </TableRow>
+                          {!collapsedSections.has("manualIn") && allManualInCats.map(cat => (
+                            <TableRow key={`manual-in-${cat}`} data-testid={`row-manual-in-cat-${cat}`}>
+                              <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
+                              {breakdownData.map((p, i) => (
+                                <TableCell key={i} className="text-right font-mono text-foreground text-sm">
+                                  {p.manualInByCategory[cat] ? fmt(p.manualInByCategory[cat]) : "-"}
+                                </TableCell>
+                              ))}
+                            </TableRow>
                           ))}
-                        </TableRow>
-                      ))}
+                        </>
+                      )}
+
+                      {allExcelInCats.length > 0 && (
+                        <>
+                          <TableRow className="bg-muted/10" data-testid="row-excel-in-total">
+                            <TableCell className="sticky left-0 bg-muted/10 z-10 text-foreground font-medium">
+                              <button type="button" onClick={() => toggleSection("excelIn")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-excel-in">
+                                {collapsedSections.has("excelIn") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                <span>Forecast Inflows</span>
+                              </button>
+                            </TableCell>
+                            {breakdownData.map((p, i) => (
+                              <TableCell key={i} className="text-right font-mono text-foreground font-medium">
+                                {p.excelIn > 0 ? fmt(p.excelIn) : "-"}
+                              </TableCell>
+                            ))}
+                          </TableRow>
+                          {!collapsedSections.has("excelIn") && allExcelInCats.map(cat => (
+                            <TableRow key={`excel-in-${cat}`} data-testid={`row-excel-in-cat-${cat}`}>
+                              <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
+                              {breakdownData.map((p, i) => (
+                                <TableCell key={i} className="text-right font-mono text-foreground text-sm">
+                                  {p.excelInByCategory[cat] ? fmt(p.excelInByCategory[cat]) : "-"}
+                                </TableCell>
+                              ))}
+                            </TableRow>
+                          ))}
+                        </>
+                      )}
                     </>
                   )}
 
-                  <TableRow className="border-t-2 bg-muted/20" data-testid="row-ap-total">
-                    <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">
-                      {allApCats.length > 0 ? (
-                        <button type="button" onClick={() => toggleSection("ap")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-ap">
-                          {collapsedSections.has("ap") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                          <span>- AP Aging Total</span>
-                        </button>
-                      ) : (
-                        <span>- AP Aging Total</span>
-                      )}
+                  {/* ===== TOTAL OUTFLOWS ===== */}
+                  <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-outflows-total">
+                    <TableCell className="sticky left-0 bg-muted/30 z-10 text-destructive">
+                      <button type="button" onClick={() => toggleSection("outflows")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-outflows">
+                        {collapsedSections.has("outflows") ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        <span>- Total Outflows</span>
+                      </button>
                     </TableCell>
-                    {breakdownData.map((p, i) => {
-                      const allApIds = Object.values(p.apIdsByCategory).flat();
-                      return (
-                      <TableCell
-                        key={i}
-                        className={`text-right font-mono text-destructive font-medium ${allApIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
-                        onClick={() => { if (allApIds.length > 0) { setDrilldownType("ap"); setDrilldownCategory("__all__"); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
-                        data-testid={`cell-ap-total-${i}`}
-                      >
-                        {p.apOut > 0 ? fmt(p.apOut) : "-"}
+                    {breakdownData.map((p, i) => (
+                      <TableCell key={i} className="text-right font-mono text-destructive font-semibold">
+                        {p.totalOut > 0 ? fmt(p.totalOut) : "-"}
                       </TableCell>
-                      );
-                    })}
+                    ))}
                   </TableRow>
 
-                  {!collapsedSections.has("ap") && allApCats.map(cat => (
-                    <TableRow key={`ap-${cat}`} data-testid={`row-ap-cat-${cat}`}>
-                      <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                      {breakdownData.map((p, i) => {
-                        const ids = p.apIdsByCategory[cat] || [];
-                        return (
-                        <TableCell
-                          key={i}
-                          className={`text-right font-mono text-destructive text-sm ${ids.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
-                          onClick={() => { if (ids.length > 0) { setDrilldownType("ap"); setDrilldownCategory(cat); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
-                          data-testid={`cell-ap-cat-${cat}-${i}`}
-                        >
-                          {p.apByCategory[cat] ? fmt(p.apByCategory[cat]) : "-"}
-                        </TableCell>
-                        );
-                      })}
-                    </TableRow>
-                  ))}
-
-                  {allManualCats.length > 0 && (
+                  {!collapsedSections.has("outflows") && (
                     <>
-                      <TableRow className="border-t-2 bg-muted/20" data-testid="row-manual-total">
-                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">
-                          <button type="button" onClick={() => toggleSection("manual")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-manual">
-                            {collapsedSections.has("manual") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                            <span>- Other Outflows Total</span>
-                          </button>
+                      <TableRow className="bg-muted/10" data-testid="row-ap-total">
+                        <TableCell className="sticky left-0 bg-muted/10 z-10 text-destructive font-medium">
+                          {allApCats.length > 0 ? (
+                            <button type="button" onClick={() => toggleSection("ap")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-ap">
+                              {collapsedSections.has("ap") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                              <span>AP Aging Total</span>
+                            </button>
+                          ) : (
+                            <span className="pl-6">AP Aging Total</span>
+                          )}
                         </TableCell>
-                        {breakdownData.map((p, i) => (
-                          <TableCell key={i} className="text-right font-mono text-destructive font-medium">
-                            {p.manualOut > 0 ? fmt(p.manualOut) : "-"}
+                        {breakdownData.map((p, i) => {
+                          const allApIds = Object.values(p.apIdsByCategory).flat();
+                          return (
+                          <TableCell
+                            key={i}
+                            className={`text-right font-mono text-destructive font-medium ${allApIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                            onClick={() => { if (allApIds.length > 0) { setDrilldownType("ap"); setDrilldownCategory("__all__"); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                            data-testid={`cell-ap-total-${i}`}
+                          >
+                            {p.apOut > 0 ? fmt(p.apOut) : "-"}
                           </TableCell>
-                        ))}
+                          );
+                        })}
                       </TableRow>
-                      {!collapsedSections.has("manual") && allManualCats.map(cat => (
-                        <TableRow key={`manual-${cat}`} data-testid={`row-manual-cat-${cat}`}>
-                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                          {breakdownData.map((p, i) => (
-                            <TableCell key={i} className="text-right font-mono text-destructive text-sm">
-                              {p.manualByCategory[cat] ? fmt(p.manualByCategory[cat]) : "-"}
+
+                      {!collapsedSections.has("ap") && allApCats.map(cat => (
+                        <TableRow key={`ap-${cat}`} data-testid={`row-ap-cat-${cat}`}>
+                          <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
+                          {breakdownData.map((p, i) => {
+                            const ids = p.apIdsByCategory[cat] || [];
+                            return (
+                            <TableCell
+                              key={i}
+                              className={`text-right font-mono text-destructive text-sm ${ids.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                              onClick={() => { if (ids.length > 0) { setDrilldownType("ap"); setDrilldownCategory(cat); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                              data-testid={`cell-ap-cat-${cat}-${i}`}
+                            >
+                              {p.apByCategory[cat] ? fmt(p.apByCategory[cat]) : "-"}
                             </TableCell>
-                          ))}
+                            );
+                          })}
                         </TableRow>
                       ))}
+
+                      {allManualCats.length > 0 && (
+                        <>
+                          <TableRow className="bg-muted/10" data-testid="row-manual-total">
+                            <TableCell className="sticky left-0 bg-muted/10 z-10 text-destructive font-medium">
+                              <button type="button" onClick={() => toggleSection("manual")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-manual">
+                                {collapsedSections.has("manual") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                <span>Other Outflows Total</span>
+                              </button>
+                            </TableCell>
+                            {breakdownData.map((p, i) => (
+                              <TableCell key={i} className="text-right font-mono text-destructive font-medium">
+                                {p.manualOut > 0 ? fmt(p.manualOut) : "-"}
+                              </TableCell>
+                            ))}
+                          </TableRow>
+                          {!collapsedSections.has("manual") && allManualCats.map(cat => (
+                            <TableRow key={`manual-${cat}`} data-testid={`row-manual-cat-${cat}`}>
+                              <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
+                              {breakdownData.map((p, i) => (
+                                <TableCell key={i} className="text-right font-mono text-destructive text-sm">
+                                  {p.manualByCategory[cat] ? fmt(p.manualByCategory[cat]) : "-"}
+                                </TableCell>
+                              ))}
+                            </TableRow>
+                          ))}
+                        </>
+                      )}
+
+                      {allExcelOutCats.length > 0 && (
+                        <>
+                          <TableRow className="bg-muted/10" data-testid="row-excel-out-total">
+                            <TableCell className="sticky left-0 bg-muted/10 z-10 text-destructive font-medium">
+                              <button type="button" onClick={() => toggleSection("excelOut")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-excel-out">
+                                {collapsedSections.has("excelOut") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                <span>Forecast Outflows</span>
+                              </button>
+                            </TableCell>
+                            {breakdownData.map((p, i) => (
+                              <TableCell key={i} className="text-right font-mono text-destructive font-medium">
+                                {p.excelOut > 0 ? fmt(p.excelOut) : "-"}
+                              </TableCell>
+                            ))}
+                          </TableRow>
+                          {!collapsedSections.has("excelOut") && allExcelOutCats.map(cat => (
+                            <TableRow key={`excel-out-${cat}`} data-testid={`row-excel-out-cat-${cat}`}>
+                              <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
+                              {breakdownData.map((p, i) => (
+                                <TableCell key={i} className="text-right font-mono text-destructive text-sm">
+                                  {p.excelOutByCategory[cat] ? fmt(p.excelOutByCategory[cat]) : "-"}
+                                </TableCell>
+                              ))}
+                            </TableRow>
+                          ))}
+                        </>
+                      )}
                     </>
                   )}
 
-                  {allExcelInCats.length > 0 && (
-                    <>
-                      <TableRow className="border-t-2 bg-muted/20" data-testid="row-excel-in-total">
-                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-foreground font-medium">
-                          <button type="button" onClick={() => toggleSection("excelIn")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-excel-in">
-                            {collapsedSections.has("excelIn") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                            <span>+ Forecast Inflows</span>
-                          </button>
-                        </TableCell>
-                        {breakdownData.map((p, i) => (
-                          <TableCell key={i} className="text-right font-mono text-foreground font-medium">
-                            {p.excelIn > 0 ? fmt(p.excelIn) : "-"}
-                          </TableCell>
-                        ))}
-                      </TableRow>
-                      {!collapsedSections.has("excelIn") && allExcelInCats.map(cat => (
-                        <TableRow key={`excel-in-${cat}`} data-testid={`row-excel-in-cat-${cat}`}>
-                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                          {breakdownData.map((p, i) => (
-                            <TableCell key={i} className="text-right font-mono text-foreground text-sm">
-                              {p.excelInByCategory[cat] ? fmt(p.excelInByCategory[cat]) : "-"}
-                            </TableCell>
-                          ))}
-                        </TableRow>
-                      ))}
-                    </>
-                  )}
-
-                  {allExcelOutCats.length > 0 && (
-                    <>
-                      <TableRow className="border-t-2 bg-muted/20" data-testid="row-excel-out-total">
-                        <TableCell className="sticky left-0 bg-muted/20 z-10 text-destructive font-medium">
-                          <button type="button" onClick={() => toggleSection("excelOut")} className="inline-flex items-center gap-1 hover:opacity-70" data-testid="button-collapse-excel-out">
-                            {collapsedSections.has("excelOut") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                            <span>- Forecast Outflows</span>
-                          </button>
-                        </TableCell>
-                        {breakdownData.map((p, i) => (
-                          <TableCell key={i} className="text-right font-mono text-destructive font-medium">
-                            {p.excelOut > 0 ? fmt(p.excelOut) : "-"}
-                          </TableCell>
-                        ))}
-                      </TableRow>
-                      {!collapsedSections.has("excelOut") && allExcelOutCats.map(cat => (
-                        <TableRow key={`excel-out-${cat}`} data-testid={`row-excel-out-cat-${cat}`}>
-                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-muted-foreground text-sm">{cat}</TableCell>
-                          {breakdownData.map((p, i) => (
-                            <TableCell key={i} className="text-right font-mono text-destructive text-sm">
-                              {p.excelOutByCategory[cat] ? fmt(p.excelOutByCategory[cat]) : "-"}
-                            </TableCell>
-                          ))}
-                        </TableRow>
-                      ))}
-                    </>
+                  {!breakdownVendor && (
+                  <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-cash-burn">
+                    <TableCell className="sticky left-0 bg-muted/30 z-10">{viewMode === "monthly" ? "Monthly" : "Weekly"} Cash Burn (Inflows − Outflows)</TableCell>
+                    {breakdownData.map((p, i) => (
+                      <TableCell key={i} className={`text-right font-mono font-bold ${p.net >= 0 ? "text-green-600 dark:text-green-400" : "text-destructive"}`} data-testid={`cell-cash-burn-${i}`}>
+                        {fmt(p.net)}
+                      </TableCell>
+                    ))}
+                  </TableRow>
                   )}
 
                   {!breakdownVendor && (
