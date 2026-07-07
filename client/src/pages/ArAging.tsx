@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Sidebar } from "@/components/Sidebar";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,10 +16,8 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
-import { Receipt, Users, AlertTriangle, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, Ban, RotateCcw, Upload, CalendarClock } from "lucide-react";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { format } from "date-fns";
-import { type ArAging, type ArUncollectableCustomer, type ArCustomerHistory } from "@shared/schema";
+import { Receipt, Users, AlertTriangle, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, Ban, RotateCcw } from "lucide-react";
+import { type ArAging, type ArUncollectableCustomer } from "@shared/schema";
 
 // Mirror the backend's customer-name normalization (trim, collapse whitespace,
 // lowercase) so uncollectable matching lines up with the server.
@@ -77,34 +75,6 @@ export default function ArAging() {
   const { data: uncollectableCustomers = [] } = useQuery<ArUncollectableCustomer[]>({
     queryKey: ["/api/ar-uncollectable"],
   });
-
-  const { data: customerHistory = [] } = useQuery<ArCustomerHistory[]>({
-    queryKey: ["/api/ar-customer-history"],
-  });
-
-  const historyFileRef = useRef<HTMLInputElement>(null);
-
-  const importHistoryMutation = useMutation({
-    mutationFn: async (file: File) => {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await fetch("/api/ar-customer-history/import", { method: "POST", body: formData });
-      if (!res.ok) throw new Error(await res.text());
-      return res.json();
-    },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/ar-customer-history"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/ar-aging"] });
-      toast({ title: `Avg Days to Pay imported: ${data.importedCount} customers${data.skippedCount ? `, ${data.skippedCount} skipped` : ""}` });
-    },
-    onError: (e: any) => toast({ title: "Failed to import Avg Days to Pay", description: e.message, variant: "destructive" }),
-  });
-
-  const handleHistoryFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) importHistoryMutation.mutate(file);
-    e.target.value = "";
-  };
 
   // Normalized set of customer names currently flagged uncollectable.
   const uncollectableSet = useMemo(
@@ -224,75 +194,15 @@ export default function ArAging() {
     <div className="flex min-h-screen bg-background">
       <Sidebar />
       <main className="flex-1 ml-64 p-8 space-y-6">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight flex items-center gap-3" data-testid="text-page-title">
-              <Receipt className="w-8 h-8 text-primary" />
-              Accounts Receivable Aging
-            </h1>
-            <p className="text-muted-foreground mt-1">
-              Outstanding customer invoices grouped by how overdue they are. Days past due are calculated as of today.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <input
-              ref={historyFileRef}
-              type="file"
-              accept=".csv"
-              className="hidden"
-              onChange={handleHistoryFileChange}
-              data-testid="input-history-file"
-            />
-            <Button
-              variant="outline"
-              onClick={() => historyFileRef.current?.click()}
-              disabled={importHistoryMutation.isPending}
-              data-testid="button-import-history"
-            >
-              <Upload className="w-4 h-4 mr-2" />
-              {importHistoryMutation.isPending ? "Importing..." : "Import Avg Days to Pay"}
-            </Button>
-          </div>
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-3" data-testid="text-page-title">
+            <Receipt className="w-8 h-8 text-primary" />
+            Accounts Receivable Aging
+          </h1>
+          <p className="text-muted-foreground mt-1">
+            Outstanding customer invoices grouped by how overdue they are. Days past due are calculated as of today.
+          </p>
         </div>
-
-        {customerHistory.length > 0 && (
-          <Card data-testid="card-customer-history">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base font-semibold flex items-center gap-2">
-                <CalendarClock className="w-4 h-4 text-primary" /> Customer Average Days to Pay
-              </CardTitle>
-              <CardDescription>
-                Imported average days each customer takes to pay from the invoice date. Used to project AR collection dates in the Cash Forecast. Re-import to replace.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ScrollArea className="h-64 border rounded-lg">
-                <Table>
-                  <TableHeader className="sticky top-0 bg-background z-10">
-                    <TableRow>
-                      <TableHead>Customer</TableHead>
-                      <TableHead className="text-right">Avg Days to Pay</TableHead>
-                      <TableHead className="text-right">Invoice Count</TableHead>
-                      <TableHead>Last Updated</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {customerHistory.map((ch) => (
-                      <TableRow key={ch.id} data-testid={`history-row-${ch.id}`}>
-                        <TableCell className="font-medium">{ch.customerName}</TableCell>
-                        <TableCell className="text-right font-mono">{ch.avgDaysToPay}</TableCell>
-                        <TableCell className="text-right font-mono">{ch.invoiceCount || "—"}</TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {ch.lastUpdated ? format(new Date(ch.lastUpdated), "MMM d, yyyy") : "—"}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </ScrollArea>
-            </CardContent>
-          </Card>
-        )}
 
         {isLoading ? (
           <p className="text-muted-foreground">Loading aging data…</p>

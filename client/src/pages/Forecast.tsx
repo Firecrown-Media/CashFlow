@@ -249,6 +249,7 @@ export default function Forecast() {
   const [gridValues, setGridValues] = useState<Record<string, string>>({});
   const apFileRef = useRef<HTMLInputElement>(null);
   const arFileRef = useRef<HTMLInputElement>(null);
+  const historyFileRef = useRef<HTMLInputElement>(null);
   const [showForecastImport, setShowForecastImport] = useState(false);
   const [forecastPasteText, setForecastPasteText] = useState("");
   const [forecastImportMode, setForecastImportMode] = useState<"sign" | "outflows" | "inflows">("sign");
@@ -624,13 +625,31 @@ export default function Forecast() {
     },
     onSuccess: (data) => {
       // NOTE: we intentionally do NOT recalculate customer history here. The
-      // "Average Days to Pay" used for projections is imported separately on the
-      // AR Aging page and must not be overwritten by re-importing the detail.
+      // "Average Days to Pay" used for projections is imported separately via the
+      // "Import Avg Days to Pay" button in this same AR Aging section and must not
+      // be overwritten by re-importing the detail.
       queryClient.invalidateQueries({ queryKey: ["/api/ar-aging"] });
       toast({ title: `AR Aging imported: ${data.importedCount} entries${data.skippedCount ? `, ${data.skippedCount} skipped` : ""}` });
     },
     onError: (error: any) => {
       toast({ title: "Failed to import AR Aging", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const importHistoryMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/ar-customer-history/import", { method: "POST", body: formData });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ar-customer-history"] });
+      toast({ title: `Avg Days to Pay imported: ${data.importedCount} customers${data.skippedCount ? `, ${data.skippedCount} skipped` : ""}` });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to import Avg Days to Pay", description: error.message, variant: "destructive" });
     },
   });
 
@@ -1100,8 +1119,9 @@ export default function Forecast() {
   });
 
   // Uploaded per-customer "Average Days to Pay" (counted from the INVOICE DATE),
-  // imported on the AR Aging page. This is the preferred source for projecting
-  // AR collections. Keyed by normalized customer name so it matches the detail.
+  // imported via the AR Aging section's "Import Avg Days to Pay" button below.
+  // This drives AR collection projections. Keyed by normalized customer name so
+  // it matches the aging detail.
   const customerHistoryMap = useMemo(() => {
     const map = new Map<string, number>();
     customerHistory.forEach(ch => {
@@ -1110,48 +1130,16 @@ export default function Forecast() {
     return map;
   }, [customerHistory]);
 
-  // Fallback: average number of days each customer pays PAST the invoice due
-  // date, derived live from the current AR aging data (average of their
-  // invoices' days-past-due, floored at 0). Used only for customers who are not
-  // present in the uploaded "Average Days to Pay" summary.
-  const customerLatenessMap = useMemo(() => {
-    const totals = new Map<string, { sum: number; count: number }>();
-    arAgingData.forEach(ar => {
-      // Only real, collectable invoices should influence the lateness estimate;
-      // in-collections / written-off / credit rows would bias it.
-      if (ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) return;
-      const late = Math.max(0, ar.daysPastDue || 0);
-      const key = normalizeVendorKey(ar.customerName);
-      const t = totals.get(key) || { sum: 0, count: 0 };
-      t.sum += late;
-      t.count += 1;
-      totals.set(key, t);
-    });
-    const map = new Map<string, number>();
-    totals.forEach((v, k) => map.set(k, Math.round(v.sum / v.count)));
-    return map;
-  }, [arAgingData]);
-
   const arWithProjectedDates = useMemo(() => {
     return arAgingData.map(ar => {
-      const key = normalizeVendorKey(ar.customerName);
-      const uploadedAvg = customerHistoryMap.get(key);
-      let projectedCollectionDate: Date;
-      let avgDaysToPay: number;
-      if (uploadedAvg !== undefined) {
-        // Preferred: project off the invoice date using the uploaded average
-        // number of days the customer takes to pay.
-        avgDaysToPay = uploadedAvg;
-        projectedCollectionDate = addDays(new Date(ar.invoiceDate), uploadedAvg);
-      } else {
-        // Fallback: project off the invoice's own due date using how many days
-        // past due this customer typically pays (live-computed from the detail).
-        avgDaysToPay = customerLatenessMap.get(key) ?? 0;
-        projectedCollectionDate = addDays(new Date(ar.dueDate), avgDaysToPay);
-      }
+      // Project collection off the invoice date using the customer's average
+      // number of days to pay. Any customer without an uploaded number defaults
+      // to net 30 (invoice date + 30 days).
+      const avgDaysToPay = customerHistoryMap.get(normalizeVendorKey(ar.customerName)) ?? 30;
+      const projectedCollectionDate = addDays(new Date(ar.invoiceDate), avgDaysToPay);
       return { ...ar, projectedCollectionDate, avgDaysToPay };
     });
-  }, [arAgingData, customerHistoryMap, customerLatenessMap]);
+  }, [arAgingData, customerHistoryMap]);
 
   const forecastEvents = useMemo(() => {
     if (apAgingData.length === 0 && arWithProjectedDates.length === 0 && manualOutflowsData.length === 0) return [];
@@ -1531,6 +1519,14 @@ export default function Forecast() {
     const file = e.target.files?.[0];
     if (file) {
       importArMutation.mutate(file);
+      e.target.value = "";
+    }
+  };
+
+  const handleHistoryFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      importHistoryMutation.mutate(file);
       e.target.value = "";
     }
   };
@@ -3722,9 +3718,27 @@ export default function Forecast() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-lg font-semibold">Accounts Receivable Aging</h3>
-              <p className="text-sm text-muted-foreground">Import AR aging to forecast collections (net 30 default)</p>
+              <p className="text-sm text-muted-foreground">Import the aging detail to forecast collections. Optionally import each customer's average days to pay (missing customers default to net 30).</p>
             </div>
             <div className="flex items-center gap-2">
+              <input
+                ref={historyFileRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                onChange={handleHistoryFileChange}
+                data-testid="input-history-file"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => historyFileRef.current?.click()}
+                disabled={importHistoryMutation.isPending}
+                data-testid="button-import-history"
+              >
+                <Upload className="w-4 h-4 mr-2" />
+                {importHistoryMutation.isPending ? "Importing..." : "Import Avg Days to Pay"}
+              </Button>
               <input
                 ref={arFileRef}
                 type="file"
@@ -3741,7 +3755,7 @@ export default function Forecast() {
                 data-testid="button-import-ar"
               >
                 <Upload className="w-4 h-4 mr-2" />
-                {importArMutation.isPending ? "Importing..." : "Import CSV"}
+                {importArMutation.isPending ? "Importing..." : "Import Aging"}
               </Button>
               {arAgingData.length > 0 && (
                 <Button
@@ -3847,7 +3861,7 @@ export default function Forecast() {
               <h3 className="text-lg font-semibold">Customer Payment History</h3>
               <span className="text-sm text-muted-foreground" data-testid="text-customer-history-count">{customerHistory.length} customers</span>
             </div>
-            <p className="text-sm text-muted-foreground mb-3">Average days each customer takes to pay from the invoice date. Imported on the AR Aging page.</p>
+            <p className="text-sm text-muted-foreground mb-3">Average days each customer takes to pay from the invoice date, imported in the Accounts Receivable Aging section above. Customers without a number default to net 30.</p>
             <ScrollArea className="h-64 border rounded-lg">
               <Table>
                 <TableHeader className="sticky top-0 bg-background z-10">

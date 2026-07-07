@@ -1,7 +1,7 @@
 - [Ramp outstanding balance](ramp-outstanding-balance.md) — Ramp bill `amount` is gross; net out credits + only APPLIED partial payments (NOT scheduled/PENDING payouts) or you'll zero out AP.
 - [Ramp invoice number drift](ramp-invoice-number-drift.md) — Ramp bill invoice number isn't stable across syncs (invoice_number→number→id fallback); anything keyed on it (payment plans, override restore) can silently orphan.
 - [drizzle-kit push interactive prompts](drizzle-push-interactive.md) — type-change column prompts can't be answered via piped stdin; apply DDL with executeSql then re-run push to confirm no diff.
-- [AR collection projection](ar-collection-projection.md) — forecast collection date = invoice due date + customer avg days-late, not invoiceDate+age; else future invoices smear into this week.
+- [AR collection projection](ar-collection-projection.md) — forecast collection date = invoiceDate + uploaded avg days-to-pay (separate importer in Forecast AR section); missing customers default to net 30.
 - [Cumulative code-review diff](validation-cumulative-diff.md) — mark_task_complete code_review can reject with findings about prior committed tasks; verify your commit's files, skip if out of scope.
 - [Publish column-type cast conflict](publish-column-type-conflict.md) — "column cannot be cast automatically" on publish: revert dev column to prod type + encode richer shape (JSON in text) so publish stays additive, never overwrite prod.
 - [monthly_forecasts is WEEKLY](monthly-forecasts-is-weekly.md) — monthly_forecasts table / `month` field / /api/monthly-forecasts now store Sunday week-start "YYYY-MM-DD", not months; don't confuse with weekly_forecasts.

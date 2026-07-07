@@ -3,19 +3,24 @@ name: AR collection date projection
 description: How the cash forecast decides WHEN an AR invoice will be collected
 ---
 
-Projected AR collection date = the invoice's OWN due date + the customer's
-average days paid past due (floored at 0), NOT invoiceDate + some average age.
+Projected AR collection date = the invoice's OWN invoice date + the customer's
+uploaded "Average Days to Pay" (counted FROM the invoice date). Customers with no
+uploaded number default to net 30 (invoiceDate + 30).
 
-**Why:** Anchoring on invoiceDate + an age-derived "avg days to pay" smears
-every open invoice into the current week — future-dated invoices (e.g. due in
-August) get projected before today and then clamped to today, so they wrongly
-appear as collected "this week." Due-date anchoring keeps each invoice in the
-period around its own due date.
+**Why:** The business tracks a per-customer average days-to-pay measured from the
+invoice date and wants that number to drive timing directly. A uniform net-30
+fallback keeps un-profiled customers reasonable without smearing them into the
+current week.
 
 **How to apply:**
-- Customer lateness is computed live from AR aging (`daysPastDue`, max(0,·)),
-  averaged per customer using the normalized customer key, EXCLUDING
-  in-collections / written-off / credit (amount<=0) rows so they don't bias it.
+- The uploaded averages live in `ar_customer_history` (customerName +
+  avgDaysToPay). They are imported via a SEPARATE "Import Avg Days to Pay" button
+  in the AR Aging section on the Cash Forecast page — NOT on the AR Aging page
+  (that page stays read-only, derived only from the aging detail).
+- Importing the aging detail does NOT recompute or overwrite the averages; the
+  two importers are independent. `/api/ar-customer-history/calculate` still exists
+  but is unused/legacy.
+- Match customers with the shared normalizeVendorKey (trim/collapse/lowercase).
 - The forecast still clamps past-due projections to today (overdue = collect
   soon) — keep that clamp.
 - Per-invoice amount contribution is unchanged; this only shifts *timing*, so
