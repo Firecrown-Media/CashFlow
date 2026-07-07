@@ -539,14 +539,16 @@ export default function Forecast() {
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
       queryClient.invalidateQueries({ queryKey: ["/api/ap-vendor-priorities"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-installments"] });
       const skippedNote = data?.skippedCount ? `, ${data.skippedCount} skipped` : "";
       const flagsNote = data?.flagsRemoved ? ` ${data.flagsRemoved} paid vendor flag${data.flagsRemoved === 1 ? "" : "s"} cleared.` : "";
+      const plansNote = data?.plansReattached ? ` ${data.plansReattached} payment plan${data.plansReattached === 1 ? "" : "s"} re-attached.` : "";
       const reasons = data?.skipReasons && Object.keys(data.skipReasons).length
         ? ` (${Object.entries(data.skipReasons).map(([k, v]) => `${k}: ${v}`).join("; ")})`
         : "";
       toast({
         title: `Synced ${data?.importedCount ?? 0} of ${data?.rawCount ?? 0} bills from Ramp${skippedNote}`,
-        description: `${reasons}${flagsNote}`.trim() || undefined,
+        description: `${reasons}${flagsNote}${plansNote}`.trim() || undefined,
       });
     },
     onError: (error: any) => {

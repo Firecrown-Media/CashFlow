@@ -1424,6 +1424,50 @@ export async function registerRoutes(
         }
       }
 
+      // Preserve payment plans across the sync. Installments live in a separate
+      // table keyed by vendor + invoice number and are NOT deleted here, so a
+      // plan re-attaches automatically when the same vendor + invoice comes
+      // back. But Ramp can report a different invoice number for the same bill
+      // (its invoice_number field may be populated/changed between syncs, or the
+      // plan was first created on a CSV-imported version), which orphans the
+      // plan. When a plan no longer matches any new bill by invoice number,
+      // re-key it to the unique new bill from the same vendor with the same
+      // amount so the plan sticks.
+      let plansReattached = 0;
+      try {
+        const installments = await storage.getApInstallments();
+        const planKeys = new Map<string, { vendorName: string; invoiceNumber: string }>();
+        for (const inst of installments) {
+          const key = `${normalizeVendorName(inst.vendorName)}||${inst.invoiceNumber.trim()}`;
+          if (!planKeys.has(key)) planKeys.set(key, { vendorName: inst.vendorName, invoiceNumber: inst.invoiceNumber });
+        }
+        if (planKeys.size > 0) {
+          const newKeySet = new Set(created.map(b => `${normalizeVendorName(b.vendorName)}||${b.invoiceNumber.trim()}`));
+          const oldByKey = new Map(existingAp.map(b => [`${normalizeVendorName(b.vendorName)}||${b.invoiceNumber.trim()}`, b]));
+          for (const [key, plan] of planKeys) {
+            if (newKeySet.has(key)) continue; // plan still matches a bill; nothing to do
+            const oldBill = oldByKey.get(key);
+            if (!oldBill) continue; // no prior bill to compare amount against
+            const oldAmount = Number(oldBill.amount);
+            const planVendorKey = normalizeVendorName(plan.vendorName);
+            const candidates = created.filter(b =>
+              normalizeVendorName(b.vendorName) === planVendorKey &&
+              Math.abs(Number(b.amount) - oldAmount) < 0.005
+            );
+            // Only re-key on a unique match to avoid attaching to the wrong bill,
+            // and never onto a bill that already has its own plan (would merge them).
+            if (candidates.length === 1) {
+              const targetKey = `${normalizeVendorName(candidates[0].vendorName)}||${candidates[0].invoiceNumber.trim()}`;
+              if (planKeys.has(targetKey)) continue;
+              const moved = await storage.rekeyApInstallments(plan.vendorName, plan.invoiceNumber, candidates[0].vendorName, candidates[0].invoiceNumber);
+              if (moved > 0) plansReattached++;
+            }
+          }
+        }
+      } catch (planErr) {
+        console.error("Ramp sync: failed to preserve payment plans:", planErr);
+      }
+
       // Drop vendor priority flags whose bills/invoices were paid off in Ramp
       // (present before this sync, gone after it).
       const flagsRemoved = await storage.removePaidVendorPriorities(existingAp, created);
@@ -1434,6 +1478,7 @@ export async function registerRoutes(
         skippedCount: skipped,
         rawCount,
         overridesRestored,
+        plansReattached,
         flagsRemoved,
         skipReasons,
       });

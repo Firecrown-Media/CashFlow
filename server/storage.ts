@@ -214,6 +214,7 @@ export interface IStorage {
   getApInstallments(): Promise<ApInstallment[]>;
   replaceApInstallments(vendorName: string, invoiceNumber: string, items: InsertApInstallment[]): Promise<ApInstallment[]>;
   deleteApInstallmentsForInvoice(vendorName: string, invoiceNumber: string): Promise<void>;
+  rekeyApInstallments(oldVendorName: string, oldInvoiceNumber: string, newVendorName: string, newInvoiceNumber: string): Promise<number>;
 
   // Vendor Categories (sticky vendor -> category memory)
   getVendorCategories(): Promise<VendorCategory[]>;
@@ -877,6 +878,20 @@ export class DatabaseStorage implements IStorage {
     await db
       .delete(apInstallments)
       .where(sql`lower(regexp_replace(trim(${apInstallments.vendorName}), '\\s+', ' ', 'g')) = ${vendorKey} and trim(${apInstallments.invoiceNumber}) = ${invoiceKey}`);
+  }
+
+  // Re-point an existing payment plan onto a new vendor/invoice key. Used when
+  // a re-import (e.g. Ramp sync) brings the same bill back under a changed
+  // invoice number, which would otherwise orphan the plan.
+  async rekeyApInstallments(oldVendorName: string, oldInvoiceNumber: string, newVendorName: string, newInvoiceNumber: string): Promise<number> {
+    const vendorKey = normalizeVendorName(oldVendorName);
+    const invoiceKey = oldInvoiceNumber.trim();
+    const updated = await db
+      .update(apInstallments)
+      .set({ vendorName: newVendorName, invoiceNumber: newInvoiceNumber })
+      .where(sql`lower(regexp_replace(trim(${apInstallments.vendorName}), '\\s+', ' ', 'g')) = ${vendorKey} and trim(${apInstallments.invoiceNumber}) = ${invoiceKey}`)
+      .returning({ id: apInstallments.id });
+    return updated.length;
   }
 
   // Vendor Categories
