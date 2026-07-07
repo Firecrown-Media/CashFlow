@@ -13,12 +13,12 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, ArUncollectableCustomer, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment } from "@shared/schema";
+import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -297,6 +297,47 @@ export default function Forecast() {
     () => new Set(uncollectableCustomers.map((c) => normalizeVendorKey(c.customerName))),
     [uncollectableCustomers],
   );
+
+  const { data: paidBills = [] } = useQuery<ApPaidBill[]>({
+    queryKey: ["/api/ap-paid"],
+  });
+
+  // Normalized set of bills manually marked as paid (vendor + invoice number).
+  // Paid bills are excluded from the cash forecast AP outflows.
+  const paidSet = useMemo(
+    () => new Set(paidBills.map((p) => `${normalizeVendorKey(p.vendorName)}||${p.invoiceNumber.trim()}`)),
+    [paidBills],
+  );
+
+  const markPaidMutation = useMutation({
+    mutationFn: async ({ vendorName, invoiceNumber }: { vendorName: string; invoiceNumber: string }) => {
+      await apiRequest("POST", "/api/ap-paid", { vendorName, invoiceNumber });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-paid"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to mark bill paid", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const unmarkPaidMutation = useMutation({
+    mutationFn: async ({ vendorName, invoiceNumber }: { vendorName: string; invoiceNumber: string }) => {
+      await apiRequest("DELETE", "/api/ap-paid", { vendorName, invoiceNumber });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-paid"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to unmark bill", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const togglePaid = (vendorName: string, invoiceNumber: string) => {
+    const key = `${normalizeVendorKey(vendorName)}||${invoiceNumber.trim()}`;
+    if (paidSet.has(key)) unmarkPaidMutation.mutate({ vendorName, invoiceNumber });
+    else markPaidMutation.mutate({ vendorName, invoiceNumber });
+  };
 
   const { data: manualOutflowsData = [] } = useQuery<ManualOutflow[]>({
     queryKey: ["/api/manual-outflows"],
@@ -1100,6 +1141,10 @@ export default function Forecast() {
       // Bills charged to a credit card are paid by the card, not cash, so they
       // are removed from the cash forecast outflows entirely.
       if (ap.creditCardId) return;
+      const paidKey = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
+      // Bills manually marked as paid are settled, so they are removed from the
+      // cash forecast outflows entirely.
+      if (paidSet.has(paidKey)) return;
       const planKey = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
       const plan = installmentsByInvoice.get(planKey);
       if (plan && plan.length > 0) {
@@ -1162,7 +1207,7 @@ export default function Forecast() {
     });
 
     return events;
-  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet]);
+  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet]);
 
   // Per-card credit usage: bills charged to each card consume its available
   // credit. Available = limit - currentBalance - sum(charged bill amounts).
@@ -1426,11 +1471,14 @@ export default function Forecast() {
   const summaryMetrics = useMemo(() => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
     const totalAR = arAgingData.reduce((sum, ar) => sum + Number(ar.amount), 0);
-    const totalAP = apAgingData.reduce((sum, ap) => sum + Number(ap.amount), 0);
+    // Bills marked paid are settled, so they are excluded from the AP total.
+    const unpaidAp = apAgingData.filter(ap => !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`));
+    const totalAP = unpaidAp.reduce((sum, ap) => sum + Number(ap.amount), 0);
+    const apBillCount = unpaidAp.length;
     const projectedBalance = forecastData.length > 0 ? forecastData[forecastData.length - 1].endingBalance : currentBalance;
     const lowPoint = forecastData.length > 0 ? Math.min(currentBalance, ...forecastData.map(d => d.endingBalance)) : currentBalance;
-    return { currentBalance, totalAR, totalAP, projectedBalance, lowPoint };
-  }, [bankBalanceData, arAgingData, apAgingData, forecastData]);
+    return { currentBalance, totalAR, totalAP, apBillCount, projectedBalance, lowPoint };
+  }, [bankBalanceData, arAgingData, apAgingData, forecastData, paidSet]);
 
   const handleApFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1542,7 +1590,7 @@ export default function Forecast() {
             <p className="text-2xl font-bold text-destructive" data-testid="text-total-ap">
               ${summaryMetrics.totalAP.toLocaleString(undefined, { minimumFractionDigits: 2 })}
             </p>
-            <p className="text-xs text-muted-foreground mt-1">{apAgingData.length} bills</p>
+            <p className="text-xs text-muted-foreground mt-1">{summaryMetrics.apBillCount} bills</p>
           </Card>
 
           <Card className="p-4">
@@ -2796,8 +2844,10 @@ export default function Forecast() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {sortedApData.map((ap) => (
-                    <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`} className={selectedApIds.has(ap.id) ? "bg-accent/50" : ""}>
+                  {sortedApData.map((ap) => {
+                    const isPaid = paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
+                    return (
+                    <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`} className={`${selectedApIds.has(ap.id) ? "bg-accent/50" : ""} ${isPaid ? "opacity-60" : ""}`}>
                       <TableCell>
                         <Checkbox
                           checked={selectedApIds.has(ap.id)}
@@ -2809,7 +2859,14 @@ export default function Forecast() {
                           data-testid={`checkbox-ap-${ap.id}`}
                         />
                       </TableCell>
-                      <TableCell className="font-medium">{ap.vendorName}</TableCell>
+                      <TableCell className="font-medium">
+                        <div className="flex items-center gap-2">
+                          <span>{ap.vendorName}</span>
+                          {isPaid && (
+                            <Badge variant="outline" className="text-[10px] border-green-600 text-green-600 dark:border-green-400 dark:text-green-400" data-testid={`badge-paid-${ap.id}`}>Paid</Badge>
+                          )}
+                        </div>
+                      </TableCell>
                       <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
                       <TableCell>
                         {editingCategoryApId === ap.id ? (
@@ -2947,6 +3004,16 @@ export default function Forecast() {
                             >
                               <CalendarClock className="w-3 h-3" />
                             </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className={`h-6 w-6 ${isPaid ? "text-green-600 dark:text-green-400" : ""}`}
+                              title={isPaid ? "Unmark as paid" : "Mark as paid (removes from forecast)"}
+                              onClick={() => togglePaid(ap.vendorName, ap.invoiceNumber)}
+                              data-testid={`button-toggle-paid-${ap.id}`}
+                            >
+                              {isPaid ? <Undo2 className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
+                            </Button>
                           </div>
                           );
                         })()}
@@ -2975,7 +3042,8 @@ export default function Forecast() {
                         </Select>
                       </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
             </ScrollArea>
@@ -2985,11 +3053,11 @@ export default function Forecast() {
             <div className="mt-3 flex justify-end gap-4 text-sm text-muted-foreground">
               {(apFilterVendor || apFilterCategory) && (
                 <span>Filtered: <span className="font-semibold text-destructive" data-testid="text-ap-filtered-total">
-                  ${filteredApData.reduce((sum, ap) => sum + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  ${filteredApData.filter(ap => !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`)).reduce((sum, ap) => sum + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </span></span>
               )}
               <span>Total: <span className="font-semibold text-destructive" data-testid="text-ap-total">
-                ${apAgingData.reduce((sum, ap) => sum + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                ${summaryMetrics.totalAP.toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </span></span>
             </div>
           )}

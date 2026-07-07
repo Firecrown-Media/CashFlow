@@ -1629,6 +1629,50 @@ export async function registerRoutes(
     }
   });
 
+  // AP Paid Bills routes. Marking a bill paid excludes it from the cash
+  // forecast's AP outflows. Keyed by vendor + invoice number so it survives
+  // Ramp syncs / CSV re-imports.
+  app.get("/api/ap-paid", async (_req, res) => {
+    try {
+      const rows = await storage.getApPaidBills();
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch paid bills" });
+    }
+  });
+
+  app.post("/api/ap-paid", async (req, res) => {
+    try {
+      const { vendorName, invoiceNumber } = req.body ?? {};
+      if (!vendorName || !String(vendorName).trim()) {
+        return res.status(400).json({ message: "vendorName is required" });
+      }
+      if (invoiceNumber == null || !String(invoiceNumber).trim()) {
+        return res.status(400).json({ message: "invoiceNumber is required" });
+      }
+      const row = await storage.addApPaidBill(String(vendorName), String(invoiceNumber));
+      res.json(row);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to mark bill paid" });
+    }
+  });
+
+  app.delete("/api/ap-paid", async (req, res) => {
+    try {
+      const { vendorName, invoiceNumber } = req.body ?? {};
+      if (!vendorName || !String(vendorName).trim()) {
+        return res.status(400).json({ message: "vendorName is required" });
+      }
+      if (invoiceNumber == null || !String(invoiceNumber).trim()) {
+        return res.status(400).json({ message: "invoiceNumber is required" });
+      }
+      const removed = await storage.removeApPaidBill(String(vendorName), String(invoiceNumber));
+      res.json({ removed });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to unmark bill" });
+    }
+  });
+
   // AR Customer History routes
   app.get("/api/ar-customer-history", async (req, res) => {
     const history = await storage.getArCustomerHistory();

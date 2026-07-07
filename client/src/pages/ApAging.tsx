@@ -14,7 +14,9 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { Receipt, Building2, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, CreditCard } from "lucide-react";
-import { type ApAging } from "@shared/schema";
+import { type ApAging, type ApPaidBill } from "@shared/schema";
+
+const normVendorKey = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
 const fmt = (n: number) =>
   `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -63,6 +65,18 @@ export default function ApAging() {
     queryKey: ["/api/ap-aging"],
   });
 
+  const { data: paidBills = [] } = useQuery<ApPaidBill[]>({
+    queryKey: ["/api/ap-paid"],
+  });
+
+  // Bills manually marked as paid (vendor + invoice) are settled: excluded from
+  // totals and the vendor aging matrix, and shown dimmed in the detail table.
+  const paidSet = useMemo(
+    () => new Set(paidBills.map((p) => `${normVendorKey(p.vendorName)}||${p.invoiceNumber.trim()}`)),
+    [paidBills],
+  );
+  const isPaid = (ap: ApAging) => paidSet.has(`${normVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
+
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("total");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
@@ -87,8 +101,11 @@ export default function ApAging() {
     let pastDue = 0;
     let onCard = 0;
     let onCardCount = 0;
+    let billCount = 0;
     const vendors = new Set<string>();
     for (const ap of apData) {
+      if (isPaid(ap)) continue;
+      billCount += 1;
       const amt = Number(ap.amount) || 0;
       const dpd = daysPastDue(ap.dueDate);
       const b = bucketFor(dpd);
@@ -101,13 +118,14 @@ export default function ApAging() {
       }
       vendors.add(ap.vendorName.trim().toLowerCase());
     }
-    return { buckets, total, pastDue, onCard, onCardCount, vendorCount: vendors.size };
-  }, [apData]);
+    return { buckets, total, pastDue, onCard, onCardCount, billCount, vendorCount: vendors.size };
+  }, [apData, paidSet]);
 
   // Vendor aging matrix: one row per vendor with a column per bucket.
   const vendorRows = useMemo(() => {
     const map = new Map<string, { vendorName: string; buckets: Record<BucketKey, number>; total: number; count: number; onCard: boolean }>();
     for (const ap of apData) {
+      if (isPaid(ap)) continue;
       const key = ap.vendorName.trim().toLowerCase();
       const amt = Number(ap.amount) || 0;
       const b = bucketFor(daysPastDue(ap.dueDate));
@@ -131,7 +149,7 @@ export default function ApAging() {
       else cmp = a.buckets[sortKey] - b.buckets[sortKey];
       return sortDir === "asc" ? cmp : -cmp;
     });
-  }, [apData, search, sortKey, sortDir]);
+  }, [apData, search, sortKey, sortDir, paidSet]);
 
   const detailRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -178,7 +196,7 @@ export default function ApAging() {
                 </CardHeader>
                 <CardContent>
                   <p className="text-2xl font-bold" data-testid="text-total-outstanding">{fmt(totals.total)}</p>
-                  <p className="text-xs text-muted-foreground mt-1">{apData.length} open bills</p>
+                  <p className="text-xs text-muted-foreground mt-1">{totals.billCount} open bills</p>
                 </CardContent>
               </Card>
               <Card data-testid="card-past-due">
@@ -407,11 +425,13 @@ export default function ApAging() {
                         const dpd = daysPastDue(ap.dueDate);
                         const b = BUCKETS.find((x) => x.key === bucketFor(dpd))!;
                         const onCard = ap.creditCardId != null;
+                        const paid = isPaid(ap);
                         return (
-                          <TableRow key={ap.id} className={onCard ? "opacity-60" : ""} data-testid={`row-bill-${ap.id}`}>
+                          <TableRow key={ap.id} className={onCard || paid ? "opacity-60" : ""} data-testid={`row-bill-${ap.id}`}>
                             <TableCell className="font-medium">
                               <span className="flex items-center gap-2 flex-wrap">
                                 {ap.vendorName}
+                                {paid && <Badge variant="outline" className="text-[10px] border-green-600 text-green-600 dark:border-green-400 dark:text-green-400">Paid</Badge>}
                                 {onCard && <Badge variant="secondary" className="text-[10px]">On Card</Badge>}
                                 {isCredit && <Badge variant="outline" className="text-[10px]">Credit</Badge>}
                               </span>

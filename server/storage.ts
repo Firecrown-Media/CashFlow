@@ -10,6 +10,7 @@ import {
   apAging,
   arAging,
   arUncollectableCustomers,
+  apPaidBills,
   bankBalance,
   monthlyCashBalances,
   arCustomerHistory,
@@ -38,6 +39,7 @@ import {
   type ArAging,
   type InsertArAging,
   type ArUncollectableCustomer,
+  type ApPaidBill,
   type BankBalance,
   type InsertBankBalance,
   creditCards,
@@ -235,6 +237,11 @@ export interface IStorage {
   getArUncollectableCustomers(): Promise<ArUncollectableCustomer[]>;
   addArUncollectableCustomer(customerName: string, note: string | null): Promise<ArUncollectableCustomer>;
   removeArUncollectableCustomer(customerName: string): Promise<boolean>;
+
+  // AP Paid Bills
+  getApPaidBills(): Promise<ApPaidBill[]>;
+  addApPaidBill(vendorName: string, invoiceNumber: string): Promise<ApPaidBill>;
+  removeApPaidBill(vendorName: string, invoiceNumber: string): Promise<boolean>;
 
   // AR Customer History
   getArCustomerHistory(): Promise<ArCustomerHistory[]>;
@@ -1088,6 +1095,34 @@ export class DatabaseStorage implements IStorage {
     const match = existing.find((r) => normalizeVendorName(r.customerName) === norm);
     if (!match) return false;
     await db.delete(arUncollectableCustomers).where(eq(arUncollectableCustomers.id, match.id));
+    return true;
+  }
+
+  // AP Paid Bills methods. A bill's paid mark is keyed by vendor + invoice
+  // number, matched case/whitespace-insensitively (same identity strategy as
+  // installments) so it survives Ramp syncs / CSV re-imports.
+  async getApPaidBills(): Promise<ApPaidBill[]> {
+    return await db.select().from(apPaidBills).orderBy(apPaidBills.vendorName);
+  }
+
+  async addApPaidBill(vendorName: string, invoiceNumber: string): Promise<ApPaidBill> {
+    const vendor = vendorName.trim();
+    const invoice = invoiceNumber.trim();
+    const vnorm = normalizeVendorName(vendor);
+    const existing = await db.select().from(apPaidBills);
+    const match = existing.find((r) => normalizeVendorName(r.vendorName) === vnorm && r.invoiceNumber.trim() === invoice);
+    if (match) return match;
+    const [inserted] = await db.insert(apPaidBills).values({ vendorName: vendor, invoiceNumber: invoice }).returning();
+    return inserted;
+  }
+
+  async removeApPaidBill(vendorName: string, invoiceNumber: string): Promise<boolean> {
+    const vnorm = normalizeVendorName(vendorName);
+    const invoice = invoiceNumber.trim();
+    const existing = await db.select().from(apPaidBills);
+    const match = existing.find((r) => normalizeVendorName(r.vendorName) === vnorm && r.invoiceNumber.trim() === invoice);
+    if (!match) return false;
+    await db.delete(apPaidBills).where(eq(apPaidBills.id, match.id));
     return true;
   }
 

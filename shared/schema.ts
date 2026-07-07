@@ -250,6 +250,19 @@ export const arUncollectableCustomers = pgTable("ar_uncollectable_customers", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// AP bills manually marked as paid. Keyed by vendor + invoice number (matched
+// case/whitespace-insensitively, same identity strategy as AP installments) so
+// the paid mark survives Ramp syncs and CSV re-imports that recreate ap_aging
+// rows. A paid bill is excluded from the cash forecast's AP outflows.
+export const apPaidBills = pgTable("ap_paid_bills", {
+  id: serial("id").primaryKey(),
+  vendorName: text("vendor_name").notNull(),
+  invoiceNumber: text("invoice_number").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => ({
+  vendorInvoiceUnique: uniqueIndex("ap_paid_bills_vendor_invoice_uniq").on(table.vendorName, table.invoiceNumber),
+}));
+
 // Credit Cards: each card has a total credit limit and a current balance
 // already used. Available credit = creditLimit - currentBalance - (sum of AP
 // bills charged to this card). Bills charged to a card are removed from the
@@ -461,6 +474,10 @@ export type ArAging = typeof arAging.$inferSelect;
 export type InsertArAging = z.infer<typeof insertArAgingSchema>;
 export const insertArUncollectableCustomerSchema = createInsertSchema(arUncollectableCustomers).omit({ id: true, createdAt: true });
 export type ArUncollectableCustomer = typeof arUncollectableCustomers.$inferSelect;
+
+export const insertApPaidBillSchema = createInsertSchema(apPaidBills).omit({ id: true, createdAt: true });
+export type ApPaidBill = typeof apPaidBills.$inferSelect;
+export type InsertApPaidBill = z.infer<typeof insertApPaidBillSchema>;
 export type InsertArUncollectableCustomer = z.infer<typeof insertArUncollectableCustomerSchema>;
 export type BankBalance = typeof bankBalance.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
