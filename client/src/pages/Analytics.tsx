@@ -36,6 +36,11 @@ type MonthDotProps = {
   payload?: MonthlyCashPoint;
 };
 
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
 export default function Analytics() {
   const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
@@ -120,6 +125,11 @@ export default function Analytics() {
   const [fvaForecastDrafts, setFvaForecastDrafts] = useState<Record<number, string>>({});
   const [fvaSortField, setFvaSortField] = useState<"category" | "forecast" | "actual" | "variance">("category");
   const [fvaSortDir, setFvaSortDir] = useState<"asc" | "desc">("asc");
+
+  const now = new Date();
+  const [yoyThroughMonth, setYoyThroughMonth] = useState<number>(now.getUTCMonth() + 1); // 1-12
+  const [yoyCurrentYear, setYoyCurrentYear] = useState<number>(now.getUTCFullYear());
+  const [yoyPriorYear, setYoyPriorYear] = useState<number>(now.getUTCFullYear() - 1);
 
   const [cvpMonth, setCvpMonth] = useState<string>(() => format(new Date(), "yyyy-MM"));
   const [cvpDrafts, setCvpDrafts] = useState<Record<number, string>>({});
@@ -971,6 +981,69 @@ export default function Analytics() {
 
     return filled;
   }, [transactions, categories, balancesByMonth]);
+
+  // Years present in the transaction history, plus the two selected years, so the
+  // dropdowns always offer valid options even before any data is loaded.
+  const yoyAvailableYears = useMemo(() => {
+    const years = new Set<number>([yoyCurrentYear, yoyPriorYear]);
+    (transactions ?? []).forEach((t) => {
+      years.add(new Date(t.date).getUTCFullYear());
+    });
+    return Array.from(years).sort((a, b) => b - a);
+  }, [transactions, yoyCurrentYear, yoyPriorYear]);
+
+  // Year-over-year YTD comparison: sum inflows and outflows from January 1
+  // through the end of the selected "through" month, for both the current and
+  // prior selected years. Uses the same category exclusions as the All-Time
+  // chart so the two views stay consistent.
+  const yoyComparisonData = useMemo(() => {
+    const excludedCategories = ["internal", "owners loan", "motion museum"];
+    const blank = () => ({ inflow: 0, outflow: 0, inflowTxns: [] as Transaction[], outflowTxns: [] as Transaction[] });
+    const perYear = new Map<number, ReturnType<typeof blank>>([
+      [yoyPriorYear, blank()],
+      [yoyCurrentYear, blank()],
+    ]);
+
+    (transactions ?? []).forEach((t) => {
+      const d = new Date(t.date);
+      const year = d.getUTCFullYear();
+      const bucket = perYear.get(year);
+      if (!bucket) return;
+      // YTD window: January through the selected month (inclusive).
+      if (d.getUTCMonth() + 1 > yoyThroughMonth) return;
+      const categoryName = categories?.find((c) => c.id === t.categoryId)?.name?.toLowerCase();
+      if (categoryName && excludedCategories.includes(categoryName)) return;
+      if (isLineOfCreditInflow(t)) return;
+      const amount = Number(t.amount);
+      if (amount >= 0) {
+        bucket.inflow += amount;
+        bucket.inflowTxns.push(t);
+      } else {
+        bucket.outflow += Math.abs(amount);
+        bucket.outflowTxns.push(t);
+      }
+    });
+
+    const prior = perYear.get(yoyPriorYear)!;
+    const curr = perYear.get(yoyCurrentYear)!;
+    const round = (v: number) => parseFloat(v.toFixed(2));
+    return [
+      {
+        name: "Inflows",
+        priorValue: round(prior.inflow),
+        currValue: round(curr.inflow),
+        priorTxns: prior.inflowTxns,
+        currTxns: curr.inflowTxns,
+      },
+      {
+        name: "Outflows",
+        priorValue: round(prior.outflow),
+        currValue: round(curr.outflow),
+        priorTxns: prior.outflowTxns,
+        currTxns: curr.outflowTxns,
+      },
+    ];
+  }, [transactions, categories, yoyThroughMonth, yoyCurrentYear, yoyPriorYear]);
 
   const locMonthlyData = useMemo(() => {
     if (!transactions || transactions.length === 0) return [];
@@ -1909,6 +1982,109 @@ export default function Analytics() {
                 </div>
               )}
             </div>
+          </Card>
+
+          <Card data-pdf-card className="p-6" data-testid="card-yoy-comparison">
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground mb-2">Year-over-Year YTD Comparison</h3>
+                <p className="text-sm text-muted-foreground">
+                  Compare year-to-date inflows and outflows between two years through a chosen month (click a bar to view transactions, ignores filters above)
+                </p>
+              </div>
+              {renderCardPdfButton("Year-over-Year YTD Comparison", "yoy-comparison")}
+            </div>
+
+            <div className="flex flex-wrap items-end gap-4 mb-6" data-pdf-hide>
+              <div>
+                <label className="text-xs font-medium text-muted-foreground block mb-1">Through month</label>
+                <Select value={String(yoyThroughMonth)} onValueChange={(v) => setYoyThroughMonth(Number(v))}>
+                  <SelectTrigger className="w-40" data-testid="select-yoy-through-month">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MONTH_NAMES.map((name, i) => (
+                      <SelectItem key={i} value={String(i + 1)} data-testid={`option-yoy-month-${i + 1}`}>{name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-muted-foreground block mb-1">Current year</label>
+                <Select value={String(yoyCurrentYear)} onValueChange={(v) => setYoyCurrentYear(Number(v))}>
+                  <SelectTrigger className="w-28" data-testid="select-yoy-current-year">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {yoyAvailableYears.map((yr) => (
+                      <SelectItem key={yr} value={String(yr)} data-testid={`option-yoy-current-${yr}`}>{yr}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-muted-foreground block mb-1">Compare to year</label>
+                <Select value={String(yoyPriorYear)} onValueChange={(v) => setYoyPriorYear(Number(v))}>
+                  <SelectTrigger className="w-28" data-testid="select-yoy-prior-year">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {yoyAvailableYears.map((yr) => (
+                      <SelectItem key={yr} value={String(yr)} data-testid={`option-yoy-prior-${yr}`}>{yr}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-xs text-muted-foreground pb-2">
+                YTD = Jan through {MONTH_NAMES[yoyThroughMonth - 1]}
+              </p>
+            </div>
+
+            <ResponsiveContainer width="100%" height={350}>
+              <BarChart data={yoyComparisonData} margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                <XAxis dataKey="name" stroke="hsl(var(--muted-foreground))" />
+                <YAxis
+                  stroke="hsl(var(--muted-foreground))"
+                  tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "hsl(var(--card))",
+                    border: "1px solid hsl(var(--border))",
+                    borderRadius: "8px",
+                  }}
+                  formatter={(value) => `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+                />
+                <Legend />
+                <Bar
+                  dataKey="priorValue"
+                  fill="hsl(var(--muted-foreground))"
+                  name={`${yoyPriorYear} YTD ($)`}
+                  cursor="pointer"
+                  onClick={(data) => {
+                    if (data && data.priorTxns) {
+                      setDrilldownTitle(`${data.name} - ${yoyPriorYear} YTD (Jan–${MONTH_NAMES[yoyThroughMonth - 1]})`);
+                      setDrilldownTransactions(data.priorTxns);
+                      setDrilldownOpen(true);
+                    }
+                  }}
+                />
+                <Bar
+                  dataKey="currValue"
+                  fill="hsl(217, 91%, 60%)"
+                  name={`${yoyCurrentYear} YTD ($)`}
+                  cursor="pointer"
+                  onClick={(data) => {
+                    if (data && data.currTxns) {
+                      setDrilldownTitle(`${data.name} - ${yoyCurrentYear} YTD (Jan–${MONTH_NAMES[yoyThroughMonth - 1]})`);
+                      setDrilldownTransactions(data.currTxns);
+                      setDrilldownOpen(true);
+                    }
+                  }}
+                />
+              </BarChart>
+            </ResponsiveContainer>
           </Card>
 
           <Card data-pdf-card className="p-6" data-testid="card-line-of-credit-proceeds">
