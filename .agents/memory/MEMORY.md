@@ -6,3 +6,4 @@
 - [Publish column-type cast conflict](publish-column-type-conflict.md) — "column cannot be cast automatically" on publish: revert dev column to prod type + encode richer shape (JSON in text) so publish stays additive, never overwrite prod.
 - [monthly_forecasts is WEEKLY](monthly-forecasts-is-weekly.md) — monthly_forecasts table / `month` field / /api/monthly-forecasts now store Sunday week-start "YYYY-MM-DD", not months; don't confuse with weekly_forecasts.
 - [API authz page map](api-authz-page-map.md) — new /api/* route families must be added to PATH_PAGE_MAP in server/auth.ts; unmapped prefixes silently fall through as open-to-any-authenticated-user.
+- [CSV upload encoding](csv-upload-encoding.md) — never decode uploaded CSVs as utf-8 only; Excel exports UTF-16/Latin-1 → 0 rows imported. Use decodeCsvBuffer() in server/routes.ts.

@@ -22,6 +22,32 @@ declare module "express-session" {
   }
 }
 
+// Decode an uploaded CSV buffer into a UTF-8 string, tolerating the encodings
+// Excel commonly produces. Sniffs a byte-order mark for UTF-16 LE/BE (Excel's
+// "Unicode Text" export) and UTF-8, and falls back to Latin-1 when a plain
+// "CSV (Comma delimited)" export contains non-UTF-8 bytes. Always strips a
+// leading BOM so the first header name matches.
+function decodeCsvBuffer(buffer: Buffer): string {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    return buffer.toString("utf16le").replace(/^\uFEFF/, "");
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const swapped = Buffer.from(buffer);
+    swapped.swap16();
+    return swapped.toString("utf16le").replace(/^\uFEFF/, "");
+  }
+  // No UTF-16 BOM but lots of NUL bytes usually means UTF-16LE without a BOM.
+  if (buffer.length >= 2 && buffer.includes(0x00)) {
+    return buffer.toString("utf16le").replace(/^\uFEFF/, "");
+  }
+  const utf8 = buffer.toString("utf8").replace(/^\uFEFF/, "");
+  // A replacement char means the bytes weren't valid UTF-8; retry as Latin-1.
+  if (utf8.includes("\uFFFD")) {
+    return buffer.toString("latin1").replace(/^\uFEFF/, "");
+  }
+  return utf8;
+}
+
 
 export async function registerRoutes(
   httpServer: Server,
@@ -337,7 +363,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "No file provided" });
       }
 
-      const csvContent = req.file.buffer.toString("utf-8");
+      const csvContent = decodeCsvBuffer(req.file.buffer);
       const parsed = Papa.parse(csvContent, { header: true, skipEmptyLines: true });
 
       if (!parsed.data || parsed.data.length === 0) {
@@ -895,7 +921,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "No file provided" });
       }
 
-      const csvContent = req.file.buffer.toString("utf-8").replace(/^\uFEFF/, "");
+      const csvContent = decodeCsvBuffer(req.file.buffer);
       const parsed = Papa.parse(csvContent, { header: true, skipEmptyLines: true });
 
       if (!parsed.data || parsed.data.length === 0) {
@@ -1500,7 +1526,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "No file provided" });
       }
 
-      const csvContent = req.file.buffer.toString("utf-8").replace(/^\uFEFF/, "");
+      const csvContent = decodeCsvBuffer(req.file.buffer);
       const parsed = Papa.parse(csvContent, { header: true, skipEmptyLines: true });
 
       if (!parsed.data || parsed.data.length === 0) {
@@ -1719,7 +1745,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "No file provided" });
       }
 
-      const csvContent = req.file.buffer.toString("utf-8").replace(/^\uFEFF/, "");
+      const csvContent = decodeCsvBuffer(req.file.buffer);
       const parsed = Papa.parse(csvContent, { header: true, skipEmptyLines: true });
 
       if (!parsed.data || parsed.data.length === 0) {
