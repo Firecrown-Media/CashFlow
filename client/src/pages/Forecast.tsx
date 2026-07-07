@@ -193,7 +193,7 @@ export default function Forecast() {
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
   const [bulkCardInput, setBulkCardInput] = useState("");
   const [showBulkCardPicker, setShowBulkCardPicker] = useState(false);
-  const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap", "manual", "excelIn", "excelOut"] as const;
+  const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap", "manual"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const toggleSection = (key: string) =>
     setCollapsedSections((prev) => {
@@ -1784,20 +1784,19 @@ export default function Forecast() {
             <div className="w-full">
               {(() => {
                 const fmt = (v: number) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+                // Outflow categories blend AP bills with typed forecast outflows,
+                // so a forecast-only category still gets its own row.
                 const allApCats = Array.from(
-                  new Set(breakdownData.flatMap(p => Object.keys(p.apByCategory)))
+                  new Set(breakdownData.flatMap(p => [
+                    ...Object.keys(p.apByCategory),
+                    ...Object.keys(p.excelOutByCategory),
+                  ]))
                 ).sort((a, b) => a === "Uncategorized" ? 1 : b === "Uncategorized" ? -1 : a.localeCompare(b));
                 const allManualCats = Array.from(
                   new Set(breakdownData.flatMap(p => Object.keys(p.manualByCategory)))
                 ).sort();
                 const allManualInCats = Array.from(
                   new Set(breakdownData.flatMap(p => Object.keys(p.manualInByCategory)))
-                ).sort();
-                const allExcelInCats = Array.from(
-                  new Set(breakdownData.flatMap(p => Object.keys(p.excelInByCategory)))
-                ).sort();
-                const allExcelOutCats = Array.from(
-                  new Set(breakdownData.flatMap(p => Object.keys(p.excelOutByCategory)))
                 ).sort();
                 return (
               <div className="relative max-h-[70vh] overflow-auto border rounded-lg">
@@ -1844,16 +1843,20 @@ export default function Forecast() {
                       {!breakdownVendor && (
                       <TableRow data-testid="row-ar-collections">
                         <TableCell className="sticky left-0 bg-background z-10 pl-8 text-foreground font-medium">AR Collections</TableCell>
-                        {breakdownData.map((p, i) => (
+                        {breakdownData.map((p, i) => {
+                          const arTotal = p.arIn + p.excelIn;
+                          const clickable = p.arIds.length > 0 || p.excelIn > 0;
+                          return (
                           <TableCell
                             key={i}
-                            className={`text-right font-mono text-foreground ${p.arIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
-                            onClick={() => { if (p.arIds.length > 0) { setDrilldownType("ar"); setDrilldownCategory(null); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                            className={`text-right font-mono text-foreground ${clickable ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                            onClick={() => { if (clickable) { setDrilldownType("ar"); setDrilldownCategory(null); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
                             data-testid={`cell-ar-${i}`}
                           >
-                            {p.arIn > 0 ? fmt(p.arIn) : "-"}
+                            {arTotal > 0 ? fmt(arTotal) : "-"}
                           </TableCell>
-                        ))}
+                          );
+                        })}
                       </TableRow>
                       )}
 
@@ -1885,33 +1888,6 @@ export default function Forecast() {
                         </>
                       )}
 
-                      {allExcelInCats.length > 0 && (
-                        <>
-                          <TableRow className="bg-muted/10" data-testid="row-excel-in-total">
-                            <TableCell className="sticky left-0 bg-muted/10 z-10 text-foreground font-medium">
-                              <button type="button" onClick={() => toggleSection("excelIn")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-excel-in">
-                                {collapsedSections.has("excelIn") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                                <span>Forecast Inflows</span>
-                              </button>
-                            </TableCell>
-                            {breakdownData.map((p, i) => (
-                              <TableCell key={i} className="text-right font-mono text-foreground font-medium">
-                                {p.excelIn > 0 ? fmt(p.excelIn) : "-"}
-                              </TableCell>
-                            ))}
-                          </TableRow>
-                          {!collapsedSections.has("excelIn") && allExcelInCats.map(cat => (
-                            <TableRow key={`excel-in-${cat}`} data-testid={`row-excel-in-cat-${cat}`}>
-                              <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
-                              {breakdownData.map((p, i) => (
-                                <TableCell key={i} className="text-right font-mono text-foreground text-sm">
-                                  {p.excelInByCategory[cat] ? fmt(p.excelInByCategory[cat]) : "-"}
-                                </TableCell>
-                              ))}
-                            </TableRow>
-                          ))}
-                        </>
-                      )}
                     </>
                   )}
 
@@ -1937,22 +1913,24 @@ export default function Forecast() {
                           {allApCats.length > 0 ? (
                             <button type="button" onClick={() => toggleSection("ap")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-ap">
                               {collapsedSections.has("ap") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                              <span>AP Aging Total</span>
+                              <span>AP &amp; Forecast Outflows</span>
                             </button>
                           ) : (
-                            <span className="pl-6">AP Aging Total</span>
+                            <span className="pl-6">AP &amp; Forecast Outflows</span>
                           )}
                         </TableCell>
                         {breakdownData.map((p, i) => {
                           const allApIds = Object.values(p.apIdsByCategory).flat();
+                          const apTotal = p.apOut + p.excelOut;
+                          const clickable = allApIds.length > 0 || p.excelOut > 0;
                           return (
                           <TableCell
                             key={i}
-                            className={`text-right font-mono text-destructive font-medium ${allApIds.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
-                            onClick={() => { if (allApIds.length > 0) { setDrilldownType("ap"); setDrilldownCategory("__all__"); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                            className={`text-right font-mono text-destructive font-medium ${clickable ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                            onClick={() => { if (clickable) { setDrilldownType("ap"); setDrilldownCategory("__all__"); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
                             data-testid={`cell-ap-total-${i}`}
                           >
-                            {p.apOut > 0 ? fmt(p.apOut) : "-"}
+                            {apTotal > 0 ? fmt(apTotal) : "-"}
                           </TableCell>
                           );
                         })}
@@ -1963,14 +1941,16 @@ export default function Forecast() {
                           <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
                           {breakdownData.map((p, i) => {
                             const ids = p.apIdsByCategory[cat] || [];
+                            const catTotal = (p.apByCategory[cat] || 0) + (p.excelOutByCategory[cat] || 0);
+                            const clickable = ids.length > 0 || (p.excelOutByCategory[cat] || 0) > 0;
                             return (
                             <TableCell
                               key={i}
-                              className={`text-right font-mono text-destructive text-sm ${ids.length > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
-                              onClick={() => { if (ids.length > 0) { setDrilldownType("ap"); setDrilldownCategory(cat); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                              className={`text-right font-mono text-destructive text-sm ${clickable ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                              onClick={() => { if (clickable) { setDrilldownType("ap"); setDrilldownCategory(cat); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
                               data-testid={`cell-ap-cat-${cat}-${i}`}
                             >
-                              {p.apByCategory[cat] ? fmt(p.apByCategory[cat]) : "-"}
+                              {catTotal ? fmt(catTotal) : "-"}
                             </TableCell>
                             );
                           })}
@@ -2005,33 +1985,6 @@ export default function Forecast() {
                         </>
                       )}
 
-                      {allExcelOutCats.length > 0 && (
-                        <>
-                          <TableRow className="bg-muted/10" data-testid="row-excel-out-total">
-                            <TableCell className="sticky left-0 bg-muted/10 z-10 text-destructive font-medium">
-                              <button type="button" onClick={() => toggleSection("excelOut")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-excel-out">
-                                {collapsedSections.has("excelOut") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                                <span>Forecast Outflows</span>
-                              </button>
-                            </TableCell>
-                            {breakdownData.map((p, i) => (
-                              <TableCell key={i} className="text-right font-mono text-destructive font-medium">
-                                {p.excelOut > 0 ? fmt(p.excelOut) : "-"}
-                              </TableCell>
-                            ))}
-                          </TableRow>
-                          {!collapsedSections.has("excelOut") && allExcelOutCats.map(cat => (
-                            <TableRow key={`excel-out-${cat}`} data-testid={`row-excel-out-cat-${cat}`}>
-                              <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
-                              {breakdownData.map((p, i) => (
-                                <TableCell key={i} className="text-right font-mono text-destructive text-sm">
-                                  {p.excelOutByCategory[cat] ? fmt(p.excelOutByCategory[cat]) : "-"}
-                                </TableCell>
-                              ))}
-                            </TableRow>
-                          ))}
-                        </>
-                      )}
                     </>
                   )}
 
@@ -2130,6 +2083,13 @@ export default function Forecast() {
                     default: return 0;
                   }
                 });
+                // Typed/grid forecast inflows entered for this period, blended in
+                // after the real invoices.
+                const forecastRows = Object.entries(period.excelInByCategory)
+                  .filter(([, amt]) => amt > 0)
+                  .sort((a, b) => a[0].localeCompare(b[0]));
+                const invoiceTotal = arBills.reduce((s, ar) => s + Number(ar.amount), 0);
+                const forecastTotal = forecastRows.reduce((s, [, amt]) => s + amt, 0);
                 return (
                   <>
                     <DialogHeader>
@@ -2154,10 +2114,26 @@ export default function Forecast() {
                               <TableCell className="text-right font-mono">${Number(ar.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
                             </TableRow>
                           ))}
+                          {forecastRows.map(([label, amt]) => (
+                            <TableRow key={`forecast-in-${label}`} data-testid={`drilldown-ar-forecast-${label}`} className="bg-muted/20">
+                              <TableCell className="font-medium">{label}</TableCell>
+                              <TableCell>
+                                <Badge variant="outline" className="text-[10px] font-normal">Forecast</Badge>
+                              </TableCell>
+                              <TableCell className="font-mono text-muted-foreground">—</TableCell>
+                              <TableCell className="text-right font-mono">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            </TableRow>
+                          ))}
                         </TableBody>
                       </Table>
-                      <div className="flex justify-end mt-3 px-4 pb-2 text-sm font-semibold">
-                        Total: <span className="ml-1 font-mono">${arBills.reduce((s, ar) => s + Number(ar.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      <div className="flex justify-end gap-6 mt-3 px-4 pb-2 text-sm font-semibold">
+                        {forecastRows.length > 0 && (
+                          <>
+                            <div>Invoices: <span className="ml-1 font-mono">${invoiceTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span></div>
+                            <div>Forecast: <span className="ml-1 font-mono">${forecastTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span></div>
+                          </>
+                        )}
+                        <div>Total: <span className="ml-1 font-mono">${(invoiceTotal + forecastTotal).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span></div>
                       </div>
                     </div>
                   </>
@@ -2175,6 +2151,15 @@ export default function Forecast() {
                 return !!(plan && plan.length > 0);
               };
               const titleCat = drilldownCategory === "__all__" ? "All AP" : (drilldownCategory || "");
+              // Typed/grid forecast outflows for this period, blended in after the
+              // real bills — all categories for the "__all__" view, otherwise just
+              // the selected category.
+              const apForecastRows = (drilldownCategory === "__all__"
+                ? Object.entries(period.excelOutByCategory)
+                : Object.entries(period.excelOutByCategory).filter(([cat]) => cat === (drilldownCategory || "")))
+                .filter(([, amt]) => amt > 0)
+                .sort((a, b) => a[0].localeCompare(b[0]));
+              const apForecastTotal = apForecastRows.reduce((s, [, amt]) => s + amt, 0);
               const sortedApBills = [...apBills].sort((a, b) => {
                 if (!drilldownSortKey) return 0;
                 const dir = drilldownSortDir === "asc" ? 1 : -1;
@@ -2281,14 +2266,32 @@ export default function Forecast() {
                             </TableCell>
                           </TableRow>
                         ))}
+                        {apForecastRows.map(([label, amt]) => (
+                          <TableRow key={`forecast-out-${label}`} data-testid={`drilldown-ap-forecast-${label}`} className="bg-muted/20">
+                            <TableCell className="font-medium">{label}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="text-[10px] font-normal">Forecast</Badge>
+                            </TableCell>
+                            {drilldownCategory === "__all__" && <TableCell className="text-sm">{label}</TableCell>}
+                            <TableCell className="font-mono text-muted-foreground">—</TableCell>
+                            <TableCell className="text-right font-mono text-destructive">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="text-right font-mono text-destructive">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="font-mono text-muted-foreground">—</TableCell>
+                          </TableRow>
+                        ))}
                       </TableBody>
                     </Table>
                     <div className="flex justify-end gap-6 mt-3 px-4 pb-2 text-sm font-semibold text-destructive">
                       <div>
                         Invoice Total: <span className="ml-1 font-mono">${apBills.reduce((s, ap) => s + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                       </div>
+                      {apForecastTotal > 0 && (
+                        <div>
+                          Forecast: <span className="ml-1 font-mono">${apForecastTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                        </div>
+                      )}
                       <div>
-                        Paid This Period: <span className="ml-1 font-mono">${(Math.round(apBills.reduce((s, ap) => s + (apAmountsById[ap.id] || 0), 0) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                        Paid This Period: <span className="ml-1 font-mono">${(Math.round((apBills.reduce((s, ap) => s + (apAmountsById[ap.id] || 0), 0) + apForecastTotal) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                       </div>
                     </div>
                   </div>
