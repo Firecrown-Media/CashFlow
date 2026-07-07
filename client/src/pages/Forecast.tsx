@@ -1315,6 +1315,7 @@ export default function Forecast() {
       apByCategory: {} as Record<string, number>, manualByCategory: {} as Record<string, number>,
       manualInByCategory: {} as Record<string, number>,
       apIdsByCategory: {} as Record<string, number[]>, arIds: [] as number[],
+      apAmountsById: {} as Record<number, number>,
       excelInByCategory: {} as Record<string, number>, excelOutByCategory: {} as Record<string, number>,
     });
 
@@ -1349,6 +1350,7 @@ export default function Forecast() {
         if (event.apId != null) {
           if (!period.apIdsByCategory[event.apCategory]) period.apIdsByCategory[event.apCategory] = [];
           period.apIdsByCategory[event.apCategory].push(event.apId);
+          period.apAmountsById[event.apId] = (period.apAmountsById[event.apId] || 0) + event.apOut;
         }
       }
       if (event.arIn > 0 && event.arId != null) {
@@ -1435,6 +1437,7 @@ export default function Forecast() {
         manualByCategory,
         manualInByCategory,
         apIdsByCategory: period.apIdsByCategory,
+        apAmountsById: period.apAmountsById,
         arIds: period.arIds,
         excelIn: round(excelIn),
         excelOut: round(excelOut),
@@ -2065,6 +2068,12 @@ export default function Forecast() {
                 ? Object.values(period.apIdsByCategory).flat()
                 : (period.apIdsByCategory[drilldownCategory || ""] || []);
               const apBills = apAgingData.filter(ap => apIds.includes(ap.id));
+              const apAmountsById = period.apAmountsById || {};
+              const hasPlan = (ap: typeof apBills[number]) => {
+                const key = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
+                const plan = installmentsByInvoice.get(key);
+                return !!(plan && plan.length > 0);
+              };
               const titleCat = drilldownCategory === "__all__" ? "All AP" : (drilldownCategory || "");
               const sortedApBills = [...apBills].sort((a, b) => {
                 if (!drilldownSortKey) return 0;
@@ -2075,6 +2084,7 @@ export default function Forecast() {
                   case "category": return (a.category || "").localeCompare(b.category || "") * dir;
                   case "dueDate": return (new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()) * dir;
                   case "amount": return (Number(a.amount) - Number(b.amount)) * dir;
+                  case "periodAmount": return ((apAmountsById[a.id] || 0) - (apAmountsById[b.id] || 0)) * dir;
                   case "payDate": return (new Date(a.overridePayDate || a.dueDate).getTime() - new Date(b.overridePayDate || b.dueDate).getTime()) * dir;
                   default: return 0;
                 }
@@ -2094,6 +2104,7 @@ export default function Forecast() {
                           {drilldownCategory === "__all__" && renderSortHead("category", "Category")}
                           {renderSortHead("dueDate", "Due Date")}
                           {renderSortHead("amount", "Amount", "right")}
+                          {renderSortHead("periodAmount", "Paid This Period", "right")}
                           {renderSortHead("payDate", "Scheduled Pay Date")}
                         </TableRow>
                       </TableHeader>
@@ -2105,6 +2116,14 @@ export default function Forecast() {
                             {drilldownCategory === "__all__" && <TableCell className="text-sm">{ap.category || "—"}</TableCell>}
                             <TableCell className="font-mono text-muted-foreground">{format(new Date(ap.dueDate), "MM/dd/yyyy")}</TableCell>
                             <TableCell className="text-right font-mono text-destructive">${Number(ap.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="text-right font-mono text-destructive" data-testid={`text-period-amount-${ap.id}`}>
+                              <div className="flex items-center justify-end gap-1.5">
+                                {hasPlan(ap) && (
+                                  <Badge variant="outline" className="text-[10px] font-normal">plan</Badge>
+                                )}
+                                <span>${(apAmountsById[ap.id] || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                              </div>
+                            </TableCell>
                             <TableCell>
                               {drilldownEditId === ap.id ? (
                                 <div className="flex items-center gap-1">
@@ -2164,8 +2183,13 @@ export default function Forecast() {
                         ))}
                       </TableBody>
                     </Table>
-                    <div className="flex justify-end mt-3 px-4 pb-2 text-sm font-semibold text-destructive">
-                      Total: <span className="ml-1 font-mono">${apBills.reduce((s, ap) => s + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    <div className="flex justify-end gap-6 mt-3 px-4 pb-2 text-sm font-semibold text-destructive">
+                      <div>
+                        Invoice Total: <span className="ml-1 font-mono">${apBills.reduce((s, ap) => s + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      </div>
+                      <div>
+                        Paid This Period: <span className="ml-1 font-mono">${(Math.round(apBills.reduce((s, ap) => s + (apAmountsById[ap.id] || 0), 0) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      </div>
                     </div>
                   </div>
                 </>
