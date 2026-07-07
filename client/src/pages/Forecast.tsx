@@ -1253,21 +1253,26 @@ export default function Forecast() {
   }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet]);
 
   // Per-card credit usage: bills charged to each card consume its available
-  // credit. Available = limit - currentBalance - sum(charged bill amounts).
+  // credit, but scheduled paydowns pay the card off and restore the limit.
+  // Projected balance = max(0, currentBalance + charges - scheduled paydowns)
+  // (clamped at 0, mirroring the limit timeline); available = limit - that.
   const creditCardSummary = useMemo(() => {
     const byCard = creditCardsData.map(card => {
       const charged = apAgingData.filter(ap => ap.creditCardId === card.id);
       const chargedTotal = charged.reduce((sum, ap) => sum + Number(ap.amount), 0);
+      const scheduledPayments = (paymentsByCard.get(card.id) || [])
+        .reduce((sum, p) => sum + Number(p.amount), 0);
       const limit = Number(card.creditLimit) || 0;
       const balance = Number(card.currentBalance) || 0;
-      const available = limit - balance - chargedTotal;
-      return { card, chargedCount: charged.length, chargedTotal, limit, balance, available };
+      const projectedBalance = Math.max(0, balance + chargedTotal - scheduledPayments);
+      const available = limit - projectedBalance;
+      return { card, chargedCount: charged.length, chargedTotal, scheduledPayments, limit, balance, projectedBalance, available };
     });
     const totalLimit = byCard.reduce((s, c) => s + c.limit, 0);
     const totalAvailable = byCard.reduce((s, c) => s + c.available, 0);
     const totalCharged = byCard.reduce((s, c) => s + c.chargedTotal, 0);
     return { byCard, totalLimit, totalAvailable, totalCharged };
-  }, [creditCardsData, apAgingData]);
+  }, [creditCardsData, apAgingData, paymentsByCard]);
 
   // Month-by-month limit timeline for the card open in the schedule dialog.
   // Beginning balance starts at the card's current balance. Each month adds AP
@@ -2333,12 +2338,13 @@ export default function Forecast() {
                     <TableHead className="text-right">Credit Limit</TableHead>
                     <TableHead className="text-right">Current Balance</TableHead>
                     <TableHead className="text-right">Charged Bills</TableHead>
+                    <TableHead className="text-right">Scheduled Paydowns</TableHead>
                     <TableHead className="text-right">Available</TableHead>
                     <TableHead></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {creditCardSummary.byCard.map(({ card, chargedCount, chargedTotal, available }) => (
+                  {creditCardSummary.byCard.map(({ card, chargedCount, chargedTotal, scheduledPayments, available }) => (
                     <TableRow key={card.id} data-testid={`card-row-${card.id}`}>
                       {editingCardId === card.id ? (
                         <>
@@ -2371,6 +2377,7 @@ export default function Forecast() {
                           <TableCell className="text-right text-muted-foreground" data-testid={`text-card-charged-${card.id}`}>
                             {chargedCount} (${chargedTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })})
                           </TableCell>
+                          <TableCell className="text-right text-muted-foreground">—</TableCell>
                           <TableCell className="text-right text-muted-foreground">—</TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-1">
@@ -2413,6 +2420,9 @@ export default function Forecast() {
                           </TableCell>
                           <TableCell className="text-right font-mono" data-testid={`text-card-charged-${card.id}`}>
                             {chargedCount} (${chargedTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })})
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-green-600" data-testid={`text-card-scheduled-paydowns-${card.id}`}>
+                            {scheduledPayments > 0 ? `-$${scheduledPayments.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : "—"}
                           </TableCell>
                           <TableCell
                             className={`text-right font-mono font-semibold ${available < 0 ? "text-destructive" : "text-green-600"}`}
