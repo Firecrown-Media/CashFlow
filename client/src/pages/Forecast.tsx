@@ -1644,50 +1644,6 @@ export default function Forecast() {
           </Card>
         </div>
 
-        {/* Long-term forecast from Excel */}
-        <Card className="p-6">
-          <div className="flex items-start justify-between gap-4 flex-wrap">
-            <div className="flex items-start gap-2">
-              <FileSpreadsheet className="w-5 h-5 text-muted-foreground mt-0.5" />
-              <div>
-                <h3 className="text-lg font-semibold">Weekly Forecast (from Excel)</h3>
-                <p className="text-sm text-muted-foreground max-w-2xl mt-1">
-                  Paste your forecast by week. Any week you add here is added on top of your
-                  invoices in the <span className="font-medium">weekly</span> view, and rolled up into
-                  each month in the <span className="font-medium">monthly</span> view. Weeks you leave out stay invoice-based.
-                </p>
-                {monthlyForecastsData.length > 0 && (
-                  <p className="text-sm mt-2 text-primary" data-testid="text-forecast-status">
-                    {monthlyForecastsData.length} forecast values across {excelByWeek.size} week{excelByWeek.size === 1 ? "" : "s"} imported.
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              {monthlyForecastsData.length > 0 && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => clearForecastMutation.mutate()}
-                  disabled={clearForecastMutation.isPending}
-                  data-testid="button-clear-forecast"
-                >
-                  <Trash2 className="w-4 h-4 mr-1" />
-                  Clear
-                </Button>
-              )}
-              <Button
-                size="sm"
-                onClick={() => setShowForecastImport(true)}
-                data-testid="button-open-forecast-import"
-              >
-                <Upload className="w-4 h-4 mr-1" />
-                {monthlyForecastsData.length > 0 ? "Re-import" : "Import from Excel"}
-              </Button>
-            </div>
-          </div>
-        </Card>
-
         {/* Cash Forecast Chart */}
         {forecastData.length > 0 && (
           <Card className="p-6">
@@ -2090,6 +2046,50 @@ export default function Forecast() {
             )}
           </Card>
         )}
+
+        {/* Long-term forecast from Excel */}
+        <Card className="p-6">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="flex items-start gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-muted-foreground mt-0.5" />
+              <div>
+                <h3 className="text-lg font-semibold">Weekly Forecast (from Excel)</h3>
+                <p className="text-sm text-muted-foreground max-w-2xl mt-1">
+                  Paste your forecast by week. Any week you add here is added on top of your
+                  invoices in the <span className="font-medium">weekly</span> view, and rolled up into
+                  each month in the <span className="font-medium">monthly</span> view. Weeks you leave out stay invoice-based.
+                </p>
+                {monthlyForecastsData.length > 0 && (
+                  <p className="text-sm mt-2 text-primary" data-testid="text-forecast-status">
+                    {monthlyForecastsData.length} forecast values across {excelByWeek.size} week{excelByWeek.size === 1 ? "" : "s"} imported.
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {monthlyForecastsData.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => clearForecastMutation.mutate()}
+                  disabled={clearForecastMutation.isPending}
+                  data-testid="button-clear-forecast"
+                >
+                  <Trash2 className="w-4 h-4 mr-1" />
+                  Clear
+                </Button>
+              )}
+              <Button
+                size="sm"
+                onClick={() => setShowForecastImport(true)}
+                data-testid="button-open-forecast-import"
+              >
+                <Upload className="w-4 h-4 mr-1" />
+                {monthlyForecastsData.length > 0 ? "Re-import" : "Import from Excel"}
+              </Button>
+            </div>
+          </div>
+        </Card>
 
         {/* Drilldown Dialog */}
         <Dialog open={drilldownPeriodIndex !== null} onOpenChange={(open) => { if (!open) { setDrilldownPeriodIndex(null); setDrilldownCategory(null); setDrilldownEditId(null); setDrilldownSortKey(null); setDrilldownSortDir("asc"); } }}>
