@@ -1709,6 +1709,56 @@ export async function registerRoutes(
     }
   });
 
+  // Import per-customer "Average Days to Pay" from an aging SUMMARY CSV. Unlike
+  // the calculate endpoint (which derives lateness from the detail), this stores
+  // the customer's average days from INVOICE DATE to payment, which the forecast
+  // uses to project each invoice's collection date (invoiceDate + avgDaysToPay).
+  app.post("/api/ar-customer-history/import", upload.single("file"), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No file provided" });
+      }
+
+      const csvContent = req.file.buffer.toString("utf-8").replace(/^\uFEFF/, "");
+      const parsed = Papa.parse(csvContent, { header: true, skipEmptyLines: true });
+
+      if (!parsed.data || parsed.data.length === 0) {
+        return res.status(400).json({ message: "CSV file is empty or invalid" });
+      }
+
+      await storage.clearArCustomerHistory();
+
+      const rows = parsed.data as Record<string, string>[];
+      let importedCount = 0;
+      let skippedCount = 0;
+
+      for (const row of rows) {
+        const customerName = (row["Customer Name"] || row["customer_name"] || row["Customer"] || row["Company"] || row["Name"] || "").trim();
+        const avgStr = row["Average Days to Pay"] || row["Avg Days to Pay"] || row["Average Days To Pay"] || row["average_days_to_pay"] || row["avg_days_to_pay"] || row["Days to Pay"] || row["Days To Pay"] || row["ADP"] || "";
+        const countStr = row["Invoice Count"] || row["invoice_count"] || row["Invoices"] || row["Count"] || row["# Invoices"] || "";
+
+        if (!customerName) {
+          skippedCount++;
+          continue;
+        }
+
+        const avgDaysToPay = Math.round(parseFloat((avgStr || "").replace(/[,]/g, "")));
+        if (!Number.isFinite(avgDaysToPay)) {
+          skippedCount++;
+          continue;
+        }
+
+        const invoiceCount = countStr ? parseInt(countStr.replace(/[,]/g, "")) || 0 : 0;
+        await storage.upsertArCustomerHistory(customerName, Math.max(0, avgDaysToPay), invoiceCount);
+        importedCount++;
+      }
+
+      res.json({ message: "Customer payment history imported", importedCount, skippedCount });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to import customer history" });
+    }
+  });
+
   // Manual Outflows routes
   app.get("/api/manual-outflows", async (req, res) => {
     const outflows = await storage.getManualOutflows();

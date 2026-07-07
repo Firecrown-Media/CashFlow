@@ -623,11 +623,10 @@ export default function Forecast() {
       return res.json();
     },
     onSuccess: (data) => {
+      // NOTE: we intentionally do NOT recalculate customer history here. The
+      // "Average Days to Pay" used for projections is imported separately on the
+      // AR Aging page and must not be overwritten by re-importing the detail.
       queryClient.invalidateQueries({ queryKey: ["/api/ar-aging"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/ar-customer-history"] });
-      fetch("/api/ar-customer-history/calculate", { method: "POST" }).then(() => {
-        queryClient.invalidateQueries({ queryKey: ["/api/ar-customer-history"] });
-      });
       toast({ title: `AR Aging imported: ${data.importedCount} entries${data.skippedCount ? `, ${data.skippedCount} skipped` : ""}` });
     },
     onError: (error: any) => {
@@ -1100,9 +1099,21 @@ export default function Forecast() {
     },
   });
 
-  // Average number of days each customer pays PAST the invoice due date,
-  // derived live from the current AR aging data (average of their invoices'
-  // days-past-due, floored at 0). Customers who are current pay ~0 days late.
+  // Uploaded per-customer "Average Days to Pay" (counted from the INVOICE DATE),
+  // imported on the AR Aging page. This is the preferred source for projecting
+  // AR collections. Keyed by normalized customer name so it matches the detail.
+  const customerHistoryMap = useMemo(() => {
+    const map = new Map<string, number>();
+    customerHistory.forEach(ch => {
+      map.set(normalizeVendorKey(ch.customerName), ch.avgDaysToPay);
+    });
+    return map;
+  }, [customerHistory]);
+
+  // Fallback: average number of days each customer pays PAST the invoice due
+  // date, derived live from the current AR aging data (average of their
+  // invoices' days-past-due, floored at 0). Used only for customers who are not
+  // present in the uploaded "Average Days to Pay" summary.
   const customerLatenessMap = useMemo(() => {
     const totals = new Map<string, { sum: number; count: number }>();
     arAgingData.forEach(ar => {
@@ -1123,16 +1134,24 @@ export default function Forecast() {
 
   const arWithProjectedDates = useMemo(() => {
     return arAgingData.map(ar => {
-      // Project collection off the invoice's OWN due date, pushed out by how
-      // many days past due this customer typically pays. This keeps each
-      // invoice in the period around its due date instead of collapsing
-      // everything into the current week.
-      const avgDaysLate = customerLatenessMap.get(normalizeVendorKey(ar.customerName)) ?? 0;
-      const dueDate = new Date(ar.dueDate);
-      const projectedCollectionDate = addDays(dueDate, avgDaysLate);
-      return { ...ar, projectedCollectionDate, avgDaysToPay: avgDaysLate };
+      const key = normalizeVendorKey(ar.customerName);
+      const uploadedAvg = customerHistoryMap.get(key);
+      let projectedCollectionDate: Date;
+      let avgDaysToPay: number;
+      if (uploadedAvg !== undefined) {
+        // Preferred: project off the invoice date using the uploaded average
+        // number of days the customer takes to pay.
+        avgDaysToPay = uploadedAvg;
+        projectedCollectionDate = addDays(new Date(ar.invoiceDate), uploadedAvg);
+      } else {
+        // Fallback: project off the invoice's own due date using how many days
+        // past due this customer typically pays (live-computed from the detail).
+        avgDaysToPay = customerLatenessMap.get(key) ?? 0;
+        projectedCollectionDate = addDays(new Date(ar.dueDate), avgDaysToPay);
+      }
+      return { ...ar, projectedCollectionDate, avgDaysToPay };
     });
-  }, [arAgingData, customerLatenessMap]);
+  }, [arAgingData, customerHistoryMap, customerLatenessMap]);
 
   const forecastEvents = useMemo(() => {
     if (apAgingData.length === 0 && arWithProjectedDates.length === 0 && manualOutflowsData.length === 0) return [];
@@ -3756,7 +3775,7 @@ export default function Forecast() {
                     <TableHead>Due Date</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                     <TableHead>Days Past Due</TableHead>
-                    <TableHead>Avg Days Late</TableHead>
+                    <TableHead>Avg Days to Pay</TableHead>
                     <TableHead>Projected Collection</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -3795,7 +3814,7 @@ export default function Forecast() {
                         {ar.daysPastDue || 0}
                       </TableCell>
                       <TableCell className="font-mono text-muted-foreground">
-                        {ar.avgDaysToPay > 0 ? `${ar.avgDaysToPay}d` : "On time"}
+                        {`${ar.avgDaysToPay}d`}
                       </TableCell>
                       <TableCell className="font-mono font-semibold text-primary">
                         {ar.inCollections
@@ -3828,13 +3847,13 @@ export default function Forecast() {
               <h3 className="text-lg font-semibold">Customer Payment History</h3>
               <span className="text-sm text-muted-foreground" data-testid="text-customer-history-count">{customerHistory.length} customers</span>
             </div>
-            <p className="text-sm text-muted-foreground mb-3">Average days each customer pays past the invoice due date, from AR aging data</p>
+            <p className="text-sm text-muted-foreground mb-3">Average days each customer takes to pay from the invoice date. Imported on the AR Aging page.</p>
             <ScrollArea className="h-64 border rounded-lg">
               <Table>
                 <TableHeader className="sticky top-0 bg-background z-10">
                   <TableRow>
                     <TableHead>Customer</TableHead>
-                    <TableHead className="text-right">Avg Days Late</TableHead>
+                    <TableHead className="text-right">Avg Days to Pay</TableHead>
                     <TableHead className="text-right">Invoice Count</TableHead>
                     <TableHead>Last Updated</TableHead>
                   </TableRow>
