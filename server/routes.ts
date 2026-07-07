@@ -48,6 +48,28 @@ function decodeCsvBuffer(buffer: Buffer): string {
   return utf8;
 }
 
+// Look up a value from a parsed CSV row by trying several candidate header
+// names, comparing after stripping surrounding quotes/whitespace and lowercasing.
+// This tolerates messy exports where a header comes through like ` "Company"`
+// (embedded quotes) or with stray spacing, which would otherwise never match an
+// exact-string alias and cause every row to be silently skipped.
+function getCsvField(row: Record<string, string>, candidates: string[]): string {
+  const norm = (s: string) => s.replace(/["']/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const keys = Object.keys(row);
+  // Try candidates in priority order so the first-listed header wins even if a
+  // lower-priority alias appears earlier among the row's columns.
+  for (const cand of candidates) {
+    const nc = norm(cand);
+    for (const key of keys) {
+      if (norm(key) === nc) {
+        const val = row[key];
+        if (val != null && String(val).trim() !== "") return String(val);
+      }
+    }
+  }
+  return "";
+}
+
 
 export async function registerRoutes(
   httpServer: Server,
@@ -1542,19 +1564,19 @@ export async function registerRoutes(
       for (let i = 0; i < (parsed.data as Record<string, string>[]).length; i++) {
         const row = (parsed.data as Record<string, string>[])[i];
         try {
-          const customerName = row["Customer Name"] || row["customer_name"] || row["Customer"] || row["Company"] || row["Name"] || "";
-          const companyId = (row["Company ID"] || row["company_id"] || row["CompanyID"] || row["Company Id"] || row["Customer ID"] || row["ID"] || "").trim();
-          const invoiceNumber = row["Invoice Number"] || row["invoice_number"] || row["Invoice #"] || row["Invoice"] || row["Num"] || "";
-          const invoiceDateStr = row["Invoice Date"] || row["invoice_date"] || row["Bill Date"] || row["Date"] || "";
-          const dueDateStr = row["Due Date"] || row["due_date"] || row["Bill Due At"] || row["Due"] || "";
-          const amountStr = row["Amount"] || row["amount"] || row["Total Due"] || row["total_due"] || row["Total"] || row["Balance"] || row["Open Balance"] || row["Subtotal"] || "";
-          const daysPastDueStr = row["Days Past Due"] || row["days_past_due"] || row["Past Due"] || row["Days Outstanding"] || row["DPD"] || "";
-          const collectionsStr = row["Collections"] || row["collections"] || row["In Collections"] || row["Collection Status"] || "";
+          const customerName = getCsvField(row, ["Customer Name", "customer_name", "Customer", "Company", "Name", "Publisher"]);
+          const companyId = getCsvField(row, ["Company ID", "company_id", "CompanyID", "Company Id", "Customer ID", "ID"]).trim();
+          const invoiceNumber = getCsvField(row, ["Invoice Number", "invoice_number", "Invoice #", "Invoice", "Num"]);
+          const invoiceDateStr = getCsvField(row, ["Invoice Date", "invoice_date", "Bill Date", "Date"]);
+          const dueDateStr = getCsvField(row, ["Due Date", "due_date", "Bill Due At", "Due"]);
+          const amountStr = getCsvField(row, ["Amount", "amount", "Total Due", "total_due", "Total", "Balance", "Open Balance", "Subtotal"]);
+          const daysPastDueStr = getCsvField(row, ["Days Past Due", "days_past_due", "Past Due", "Days Outstanding", "DPD"]);
+          const collectionsStr = getCsvField(row, ["Collections", "In Collections", "Collection Status"]);
           const collectionsAmount = parseFloat((collectionsStr || "").replace(/[,$]/g, "")) || 0;
           // An amount in the "Collections" aging bucket means the invoice is in
           // collections and should not be projected as an inflow.
           const inCollections = collectionsAmount > 0;
-          const writeOffStr = row["Write Off"] || row["Write-Off"] || row["Write off"] || row["write_off"] || row["Written Off"] || row["Writeoff"] || row["Bad Debt"] || "";
+          const writeOffStr = getCsvField(row, ["Write Off", "Write-Off", "write_off", "Written Off", "Writeoff", "Bad Debt"]);
           const writeOffAmount = parseFloat((writeOffStr || "").replace(/[,$]/g, "")) || 0;
           // An amount in the "Write Off" aging bucket means the invoice has been
           // written off and should not be projected as an inflow.
@@ -1761,10 +1783,10 @@ export async function registerRoutes(
       let skippedCount = 0;
 
       for (const row of rows) {
-        const customerName = (row["Customer Name"] || row["customer_name"] || row["Customer"] || row["Company"] || row["Name"] || "").trim();
-        const companyId = (row["ID"] || row["Company ID"] || row["company_id"] || row["CompanyID"] || row["Company Id"] || row["Customer ID"] || "").trim();
-        const avgStr = row["Average Days to Pay"] || row["Avg Days to Pay"] || row["Average Days To Pay"] || row["average_days_to_pay"] || row["avg_days_to_pay"] || row["Days to Pay"] || row["Days To Pay"] || row["ADP"] || "";
-        const countStr = row["Invoice Count"] || row["invoice_count"] || row["Invoices"] || row["Count"] || row["# Invoices"] || "";
+        const customerName = getCsvField(row, ["Customer Name", "customer_name", "Customer", "Company", "Name", "Publisher"]).trim();
+        const companyId = getCsvField(row, ["ID", "Company ID", "company_id", "CompanyID", "Company Id", "Customer ID"]).trim();
+        const avgStr = getCsvField(row, ["Average Days to Pay", "Avg Days to Pay", "Average Days To Pay", "average_days_to_pay", "avg_days_to_pay", "Days to Pay", "Days To Pay", "ADP", "Avg Pay", "Average Pay"]);
+        const countStr = getCsvField(row, ["Invoice Count", "invoice_count", "Invoices", "Count", "# Invoices"]);
 
         if (!customerName) {
           skippedCount++;
