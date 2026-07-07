@@ -1052,7 +1052,7 @@ export default function Forecast() {
       queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
       setSelectedApIds(new Set());
       const weeks = Math.round(vars.days / 7);
-      toast({ title: `Pushed out by ${weeks} week${weeks === 1 ? "" : "s"}` });
+      toast({ title: `Pay date set to ${weeks} week${weeks === 1 ? "" : "s"} from today` });
     },
   });
 

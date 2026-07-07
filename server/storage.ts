@@ -795,12 +795,12 @@ export class DatabaseStorage implements IStorage {
 
   async pushApAgingOverrideDateBatch(ids: number[], days: number): Promise<number> {
     if (ids.length === 0) return 0;
-    // Push each bill's scheduled pay date out by `days`, relative to its current
-    // effective date (existing override, or the due date when none is set).
+    // Set each bill's scheduled pay date to `days` out from today's date,
+    // regardless of the bill's current due date or existing override.
     await db
       .update(apAging)
       .set({
-        overridePayDate: sql`COALESCE(${apAging.overridePayDate}, ${apAging.dueDate}) + (${days} * interval '1 day')`,
+        overridePayDate: sql`CURRENT_DATE + (${days} * interval '1 day')`,
       })
       .where(inArray(apAging.id, ids));
     return ids.length;
