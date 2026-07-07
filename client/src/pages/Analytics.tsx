@@ -713,7 +713,7 @@ export default function Analytics() {
   }, [transactions, startDate, endDate, categories, subsidiaryFilter, lineOfCreditCategoryIds]);
 
   const weeklyData = useMemo(() => {
-    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], incomeBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0, trailing4WeeksAvgInflow: 0, trailing4WeeksAvgOutflow: 0 };
+    if (!filteredTransactions) return { weekly: [], categoryBreakdown: [], incomeBreakdown: [], totalOutflow: 0, totalInflow: 0, transactionCount: 0, netFlow: 0, trailing4WeeksInflow: 0, trailing4WeeksOutflow: 0, trailing4WeeksNet: 0, trailing4WeeksAvgInflow: 0, trailing4WeeksAvgOutflow: 0, trailing4WeeksAvgDailyInflow: 0, trailing4WeeksAvgDailyOutflow: 0 };
 
     // Group by week - separating inflows and outflows
     const weekMap = new Map<string, { inflow: number; outflow: number; count: number; date: Date; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
@@ -920,6 +920,8 @@ export default function Analytics() {
       trailing4WeeksNet: parseFloat(trailing4WeeksNet.toFixed(2)),
       trailing4WeeksAvgInflow: parseFloat((trailing4WeeksInflow / 4).toFixed(2)),
       trailing4WeeksAvgOutflow: parseFloat((trailing4WeeksOutflow / 4).toFixed(2)),
+      trailing4WeeksAvgDailyInflow: parseFloat((trailing4WeeksInflow / 28).toFixed(2)),
+      trailing4WeeksAvgDailyOutflow: parseFloat((trailing4WeeksOutflow / 28).toFixed(2)),
     };
   }, [filteredTransactions, categories, transactions]);
 
@@ -1735,6 +1737,14 @@ export default function Analytics() {
               <div className="p-4 bg-secondary/30 rounded-lg">
                 <p className="text-sm text-muted-foreground">Avg Weekly Outflow</p>
                 <p className="text-2xl font-bold text-destructive mt-1" data-testid="text-t4w-avg-outflow">${weeklyData.trailing4WeeksAvgOutflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+              </div>
+              <div className="p-4 bg-secondary/30 rounded-lg">
+                <p className="text-sm text-muted-foreground">Avg Daily Inflow</p>
+                <p className="text-2xl font-bold text-foreground mt-1" data-testid="text-t4w-avg-daily-inflow">${weeklyData.trailing4WeeksAvgDailyInflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+              </div>
+              <div className="p-4 bg-secondary/30 rounded-lg">
+                <p className="text-sm text-muted-foreground">Avg Daily Outflow</p>
+                <p className="text-2xl font-bold text-destructive mt-1" data-testid="text-t4w-avg-daily-outflow">${weeklyData.trailing4WeeksAvgDailyOutflow.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
               </div>
             </div>
           </Card>
