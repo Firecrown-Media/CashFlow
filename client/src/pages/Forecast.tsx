@@ -1160,7 +1160,7 @@ export default function Forecast() {
   }, [arAgingData, customerHistoryByCompanyId, customerHistoryMap]);
 
   const forecastEvents = useMemo(() => {
-    if (apAgingData.length === 0 && arWithProjectedDates.length === 0 && manualOutflowsData.length === 0) return [];
+    if (apAgingData.length === 0 && arWithProjectedDates.length === 0 && manualOutflowsData.length === 0 && creditCardPaymentsData.length === 0) return [];
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -1249,8 +1249,23 @@ export default function Forecast() {
       }
     });
 
+    // Scheduled credit card paydowns are real cash leaving the bank to pay the
+    // card company, so they count as outflows on their pay date. (The bills
+    // charged to the card are already excluded above, so this is not a double
+    // count.) The same paydown also restores the card's available credit in the
+    // card summary/timeline.
+    const cardNameById = new Map(creditCardsData.map(c => [c.id, c.name]));
+    creditCardPaymentsData.forEach(p => {
+      const amount = Number(p.amount);
+      if (!(amount > 0)) return;
+      const payDate = new Date(p.payDate);
+      if (payDate < today) payDate.setTime(today.getTime());
+      const label = `${cardNameById.get(p.creditCardId) || "Credit Card"} Payment`;
+      events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: label });
+    });
+
     return events;
-  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet]);
+  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet, creditCardPaymentsData, creditCardsData]);
 
   // Per-card credit usage: bills charged to each card consume its available
   // credit, but scheduled paydowns pay the card off and restore the limit.
