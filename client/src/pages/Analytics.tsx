@@ -1391,7 +1391,10 @@ export default function Analytics() {
     }
     // Only show months where BOTH sides have something — future P&L
     // forecast months with no cash yet would just show giant noise.
+    // Also cap at the month selected on the category card so both
+    // reports cover the same date range.
     const months = Array.from(new Set([...pnlIn.keys(), ...pnlOut.keys()]))
+      .filter((m) => m <= cvpMonth)
       .filter((m) => (cashIn.get(m) ?? 0) !== 0 || (cashOut.get(m) ?? 0) !== 0)
       .sort();
     return months.map((m) => {
@@ -1414,7 +1417,7 @@ export default function Analytics() {
         netVariance: parseFloat((ci - co - (pi - po)).toFixed(2)),
       };
     });
-  }, [transactions, allPnlEntries, fvaExcludedCategoryIds, fvaCategoryIsIncome, lineOfCreditCategoryIds]);
+  }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, fvaCategoryIsIncome, lineOfCreditCategoryIds]);
 
   type CvpRollupDetailRow = {
     categoryId: number;
@@ -2634,7 +2637,7 @@ export default function Analytics() {
                 <div>
                   <h3 className="text-lg font-semibold text-foreground mb-1">Cash vs P&L Variance by Month</h3>
                   <p className="text-sm text-muted-foreground">
-                    Month-over-month variance (Cash − P&L) for inflows, outflows, and net cash. Above the dashed zero line, cash ran ahead of the P&L; below it, cash lagged. Same exclusions as the category card. Only months with both cash activity and P&L amounts are shown.
+                    Month-over-month variance (Cash − P&L) for inflows, outflows, and net cash. Above the dashed zero line, cash ran ahead of the P&L; below it, cash lagged. Same exclusions as the category card. Shows months through {cvpMonthLabel} (set by the month picker on the card above) that have both cash activity and P&L amounts.
                   </p>
                 </div>
                 {renderCardPdfButton("Cash vs P&L Variance by Month", "cvp-monthly-variance")}
