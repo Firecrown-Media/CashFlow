@@ -1407,6 +1407,8 @@ export default function Analytics() {
         cashOut: parseFloat(co.toFixed(2)),
         pnlIn: parseFloat(pi.toFixed(2)),
         pnlOut: parseFloat(po.toFixed(2)),
+        cashNet: parseFloat((ci - co).toFixed(2)),
+        pnlNet: parseFloat((pi - po).toFixed(2)),
         inflowVariance: parseFloat((ci - pi).toFixed(2)),
         outflowVariance: parseFloat((co - po).toFixed(2)),
         netVariance: parseFloat((ci - co - (pi - po)).toFixed(2)),
@@ -2665,7 +2667,7 @@ export default function Analytics() {
                     <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" strokeDasharray="4 4" />
                     <Line type="monotone" dataKey="inflowVariance" name="Inflow Variance" stroke="hsl(160 84% 39%)" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} />
                     <Line type="monotone" dataKey="outflowVariance" name="Outflow Variance" stroke="hsl(0 72% 51%)" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                    <Line type="monotone" dataKey="netVariance" name="Net Cash Variance" stroke="hsl(217 91% 60%)" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                    <Line type="monotone" dataKey="netVariance" name="Net Variance (Cash Net − P&L Net)" stroke="hsl(217 91% 60%)" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
                   </LineChart>
                 </ResponsiveContainer>
                 <div className="mt-4 border rounded-md overflow-x-auto">
@@ -2679,7 +2681,9 @@ export default function Analytics() {
                         <TableHead className="text-right">Cash Out</TableHead>
                         <TableHead className="text-right">P&L Out</TableHead>
                         <TableHead className="text-right">Outflow Var</TableHead>
-                        <TableHead className="text-right">Net Cash Var</TableHead>
+                        <TableHead className="text-right">Cash Net</TableHead>
+                        <TableHead className="text-right">P&L Net</TableHead>
+                        <TableHead className="text-right">Net Var</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -2695,6 +2699,12 @@ export default function Analytics() {
                           <TableCell className="text-right font-mono text-sm">${r.pnlOut.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
                           <TableCell className={`text-right font-mono text-sm ${r.outflowVariance === 0 ? "text-muted-foreground" : r.outflowVariance > 0 ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"}`}>
                             {r.outflowVariance > 0 ? "+" : ""}${r.outflowVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${r.cashNet === 0 ? "text-muted-foreground" : r.cashNet > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                            {r.cashNet > 0 ? "+" : ""}${r.cashNet.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${r.pnlNet === 0 ? "text-muted-foreground" : r.pnlNet > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                            {r.pnlNet > 0 ? "+" : ""}${r.pnlNet.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                           </TableCell>
                           <TableCell className={`text-right font-mono text-sm font-semibold ${r.netVariance === 0 ? "text-muted-foreground" : r.netVariance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
                             {r.netVariance > 0 ? "+" : ""}${r.netVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
