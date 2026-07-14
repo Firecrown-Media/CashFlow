@@ -1363,6 +1363,57 @@ export default function Analytics() {
     return { cash, pnl, variance: cash - pnl, year: cvpYtdByCategory.year };
   }, [transactions, cvpMonth, cvpYtdByCategory, fvaCategoryIsIncome, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
 
+  // Month-over-month Cash vs P&L variance: for every month that has P&L
+  // entries or cash activity, compute inflow/outflow/net variance
+  // (Cash − P&L) using the same exclusion rules as the CVP card.
+  const cvpMonthlyVariance = useMemo(() => {
+    const cashIn = new Map<string, number>();
+    const cashOut = new Map<string, number>();
+    if (transactions) {
+      for (const t of transactions) {
+        if (t.categoryId == null) continue;
+        if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
+        if (isLineOfCreditInflow(t)) continue;
+        const d = new Date(t.date);
+        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        const amt = Number(t.amount);
+        if (amt >= 0) cashIn.set(key, (cashIn.get(key) ?? 0) + amt);
+        else cashOut.set(key, (cashOut.get(key) ?? 0) + Math.abs(amt));
+      }
+    }
+    const pnlIn = new Map<string, number>();
+    const pnlOut = new Map<string, number>();
+    for (const p of allPnlEntries) {
+      if (fvaExcludedCategoryIds.has(p.categoryId)) continue;
+      const v = Math.abs(Number(p.amount));
+      if (fvaCategoryIsIncome.get(p.categoryId)) pnlIn.set(p.month, (pnlIn.get(p.month) ?? 0) + v);
+      else pnlOut.set(p.month, (pnlOut.get(p.month) ?? 0) + v);
+    }
+    // Only show months where BOTH sides have something — future P&L
+    // forecast months with no cash yet would just show giant noise.
+    const months = Array.from(new Set([...pnlIn.keys(), ...pnlOut.keys()]))
+      .filter((m) => (cashIn.get(m) ?? 0) !== 0 || (cashOut.get(m) ?? 0) !== 0)
+      .sort();
+    return months.map((m) => {
+      const ci = cashIn.get(m) ?? 0;
+      const co = cashOut.get(m) ?? 0;
+      const pi = pnlIn.get(m) ?? 0;
+      const po = pnlOut.get(m) ?? 0;
+      const [y, mo] = m.split("-").map(Number);
+      return {
+        month: m,
+        label: format(new Date(y, (mo ?? 1) - 1, 1), "MMM yyyy"),
+        cashIn: parseFloat(ci.toFixed(2)),
+        cashOut: parseFloat(co.toFixed(2)),
+        pnlIn: parseFloat(pi.toFixed(2)),
+        pnlOut: parseFloat(po.toFixed(2)),
+        inflowVariance: parseFloat((ci - pi).toFixed(2)),
+        outflowVariance: parseFloat((co - po).toFixed(2)),
+        netVariance: parseFloat((ci - co - (pi - po)).toFixed(2)),
+      };
+    });
+  }, [transactions, allPnlEntries, fvaExcludedCategoryIds, fvaCategoryIsIncome, lineOfCreditCategoryIds]);
+
   type CvpRollupDetailRow = {
     categoryId: number;
     categoryName: string;
@@ -2573,6 +2624,87 @@ export default function Analytics() {
                 Per-category numbers are absolute (income or expense). The totals row and YTD tiles are <strong>net</strong> (revenue − expense), so they reflect overall profitability rather than a sum of inflows and outflows. Variance = Net Cash − Net P&L Booked. YTD totals cover January through {cvpMonthLabel}.
               </p>
             </div>
+          </Card>
+
+          <Card data-pdf-card className="p-6" data-testid="card-cvp-monthly-variance">
+            <div className="mb-4 flex items-start justify-between gap-4 flex-wrap">
+              <div className="flex items-start gap-2">
+                <div>
+                  <h3 className="text-lg font-semibold text-foreground mb-1">Cash vs P&L Variance by Month</h3>
+                  <p className="text-sm text-muted-foreground">
+                    Month-over-month variance (Cash − P&L) for inflows, outflows, and net cash. Positive bars mean cash ran ahead of the P&L; negative bars mean it lagged. Same exclusions as the category card. Only months with both cash activity and P&L amounts are shown.
+                  </p>
+                </div>
+                {renderCardPdfButton("Cash vs P&L Variance by Month", "cvp-monthly-variance")}
+              </div>
+            </div>
+            {cvpMonthlyVariance.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground">
+                <p>No months with both cash activity and P&L amounts yet.</p>
+                <p className="text-xs mt-1">Import your P&L to populate this chart.</p>
+              </div>
+            ) : (
+              <>
+                <ResponsiveContainer width="100%" height={320}>
+                  <BarChart data={cvpMonthlyVariance} margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                    <XAxis dataKey="label" stroke="hsl(var(--muted-foreground))" tick={{ fontSize: 12 }} />
+                    <YAxis
+                      stroke="hsl(var(--muted-foreground))"
+                      tickFormatter={(value) => `$${(value / 1000).toFixed(0)}k`}
+                    />
+                    <Tooltip
+                      formatter={(value: number, name: string) => [
+                        `${value > 0 ? "+" : ""}$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+                        name,
+                      ]}
+                      labelStyle={{ color: "hsl(var(--foreground))" }}
+                      contentStyle={{ backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: "6px" }}
+                    />
+                    <Legend />
+                    <Bar dataKey="inflowVariance" name="Inflow Variance" fill="hsl(160 84% 39%)" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="outflowVariance" name="Outflow Variance" fill="hsl(0 72% 51%)" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="netVariance" name="Net Cash Variance" fill="hsl(217 91% 60%)" radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+                <div className="mt-4 border rounded-md overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Month</TableHead>
+                        <TableHead className="text-right">Cash In</TableHead>
+                        <TableHead className="text-right">P&L In</TableHead>
+                        <TableHead className="text-right">Inflow Var</TableHead>
+                        <TableHead className="text-right">Cash Out</TableHead>
+                        <TableHead className="text-right">P&L Out</TableHead>
+                        <TableHead className="text-right">Outflow Var</TableHead>
+                        <TableHead className="text-right">Net Cash Var</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {cvpMonthlyVariance.map((r) => (
+                        <TableRow key={r.month} data-testid={`row-cvp-monthly-${r.month}`}>
+                          <TableCell className="font-medium">{r.label}</TableCell>
+                          <TableCell className="text-right font-mono text-sm">${r.cashIn.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                          <TableCell className="text-right font-mono text-sm">${r.pnlIn.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${r.inflowVariance === 0 ? "text-muted-foreground" : r.inflowVariance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                            {r.inflowVariance > 0 ? "+" : ""}${r.inflowVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-sm">${r.cashOut.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                          <TableCell className="text-right font-mono text-sm">${r.pnlOut.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${r.outflowVariance === 0 ? "text-muted-foreground" : r.outflowVariance > 0 ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"}`}>
+                            {r.outflowVariance > 0 ? "+" : ""}${r.outflowVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono text-sm font-semibold ${r.netVariance === 0 ? "text-muted-foreground" : r.netVariance > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                            {r.netVariance > 0 ? "+" : ""}${r.netVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </>
+            )}
           </Card>
 
           <Card data-pdf-card className="p-6">
