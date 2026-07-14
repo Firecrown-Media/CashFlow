@@ -80,6 +80,11 @@ export function PnlImportDialog({
           } else if (r.categoryId != null) {
             // The file's own Category column is the strongest signal
             next[key] = String(r.categoryId);
+          } else if (data.hasCategoryColumn && !r.category) {
+            // File has a Category column and this row is blank there:
+            // treat it as intentionally excluded (likely a subtotal).
+            // Saved mappings must not resurrect it and double count.
+            next[key] = IGNORE_VALUE;
           } else if (mapByLabel.has(key)) {
             const cid = mapByLabel.get(key);
             next[key] = cid == null ? IGNORE_VALUE : String(cid);
