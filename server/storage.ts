@@ -202,6 +202,7 @@ export interface IStorage {
   getPnlEntries(month?: string): Promise<PnlEntry[]>;
   upsertPnlEntry(month: string, categoryId: number, amount: string): Promise<PnlEntry>;
   deletePnlEntry(id: number): Promise<boolean>;
+  deletePnlEntriesForMonths(months: string[]): Promise<number>;
   getPnlRowMappings(): Promise<PnlRowMapping[]>;
   upsertPnlRowMapping(rowLabel: string, categoryId: number | null): Promise<PnlRowMapping>;
 
@@ -766,6 +767,12 @@ export class DatabaseStorage implements IStorage {
   async deletePnlEntry(id: number): Promise<boolean> {
     const result = await db.delete(pnlEntries).where(eq(pnlEntries.id, id));
     return (result.rowCount ?? 0) > 0;
+  }
+
+  async deletePnlEntriesForMonths(months: string[]): Promise<number> {
+    if (months.length === 0) return 0;
+    const result = await db.delete(pnlEntries).where(inArray(pnlEntries.month, months));
+    return result.rowCount ?? 0;
   }
 
   async getPnlRowMappings(): Promise<PnlRowMapping[]> {

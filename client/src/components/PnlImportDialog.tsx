@@ -69,19 +69,25 @@ export function PnlImportDialog({
       mappings.forEach((m) => mapByLabel.set(m.rowLabel, m.categoryId));
       const catByName = new Map<string, number>();
       categories.forEach((c) => catByName.set(normalizeLabel(c.name), c.id));
-      const next: Record<string, string> = {};
-      data.rows.forEach((r) => {
-        const key = normalizeLabel(r.label);
-        if (mapByLabel.has(key)) {
-          const cid = mapByLabel.get(key);
-          next[key] = cid == null ? IGNORE_VALUE : String(cid);
-        } else if (catByName.has(key)) {
-          next[key] = String(catByName.get(key));
-        } else {
-          next[key] = IGNORE_VALUE;
-        }
+      // Prefill defaults, but NEVER overwrite a choice the user already made
+      // in this dialog (e.g. after switching sheets or re-picking the file).
+      setAssignments((prev) => {
+        const next: Record<string, string> = {};
+        data.rows.forEach((r) => {
+          const key = normalizeLabel(r.label);
+          if (prev[key] !== undefined) {
+            next[key] = prev[key];
+          } else if (mapByLabel.has(key)) {
+            const cid = mapByLabel.get(key);
+            next[key] = cid == null ? IGNORE_VALUE : String(cid);
+          } else if (catByName.has(key)) {
+            next[key] = String(catByName.get(key));
+          } else {
+            next[key] = IGNORE_VALUE;
+          }
+        });
+        return next;
       });
-      setAssignments(next);
     },
     onError: (err: any) => {
       toast({ title: "Could not read the Excel file", description: err.message, variant: "destructive" });
@@ -296,7 +302,7 @@ export function PnlImportDialog({
                 </div>
                 <p className="text-xs text-muted-foreground mt-2">
                   Amounts are saved as positive totals (the app knows which categories are income vs expense).
-                  Months with no data for a category are left untouched.
+                  Importing replaces all previously saved P&L amounts (including manual entries) for the months in this report.
                 </p>
               </div>
             )}

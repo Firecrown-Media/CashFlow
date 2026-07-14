@@ -1538,6 +1538,10 @@ export async function registerRoutes(
         }
       }
 
+      // Overwrite: clear ALL saved P&L amounts for the months covered by the
+      // report (including manually entered ones), then write the new totals.
+      await storage.deletePnlEntriesForMonths(validMonths);
+
       let saved = 0;
       for (const [key, net] of Array.from(totals.entries())) {
         const [month, cidStr] = key.split("|");
