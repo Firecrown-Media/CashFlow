@@ -2,7 +2,7 @@ import { useState, useMemo, useRef } from "react";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 import { format, startOfWeek, endOfWeek, eachDayOfInterval, subWeeks, subDays, subMonths, startOfMonth, endOfMonth, startOfYear } from "date-fns";
-import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
+import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell, ReferenceLine } from "recharts";
 import { Sidebar } from "@/components/Sidebar";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useCategories } from "@/hooks/use-categories";
@@ -2632,7 +2632,7 @@ export default function Analytics() {
                 <div>
                   <h3 className="text-lg font-semibold text-foreground mb-1">Cash vs P&L Variance by Month</h3>
                   <p className="text-sm text-muted-foreground">
-                    Month-over-month variance (Cash − P&L) for inflows, outflows, and net cash. Positive bars mean cash ran ahead of the P&L; negative bars mean it lagged. Same exclusions as the category card. Only months with both cash activity and P&L amounts are shown.
+                    Month-over-month variance (Cash − P&L) for inflows, outflows, and net cash. Above the dashed zero line, cash ran ahead of the P&L; below it, cash lagged. Same exclusions as the category card. Only months with both cash activity and P&L amounts are shown.
                   </p>
                 </div>
                 {renderCardPdfButton("Cash vs P&L Variance by Month", "cvp-monthly-variance")}
@@ -2646,7 +2646,7 @@ export default function Analytics() {
             ) : (
               <>
                 <ResponsiveContainer width="100%" height={320}>
-                  <BarChart data={cvpMonthlyVariance} margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
+                  <LineChart data={cvpMonthlyVariance} margin={{ top: 10, right: 30, left: 10, bottom: 10 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                     <XAxis dataKey="label" stroke="hsl(var(--muted-foreground))" tick={{ fontSize: 12 }} />
                     <YAxis
@@ -2662,10 +2662,11 @@ export default function Analytics() {
                       contentStyle={{ backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: "6px" }}
                     />
                     <Legend />
-                    <Bar dataKey="inflowVariance" name="Inflow Variance" fill="hsl(160 84% 39%)" radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="outflowVariance" name="Outflow Variance" fill="hsl(0 72% 51%)" radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="netVariance" name="Net Cash Variance" fill="hsl(217 91% 60%)" radius={[3, 3, 0, 0]} />
-                  </BarChart>
+                    <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" strokeDasharray="4 4" />
+                    <Line type="monotone" dataKey="inflowVariance" name="Inflow Variance" stroke="hsl(160 84% 39%)" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                    <Line type="monotone" dataKey="outflowVariance" name="Outflow Variance" stroke="hsl(0 72% 51%)" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                    <Line type="monotone" dataKey="netVariance" name="Net Cash Variance" stroke="hsl(217 91% 60%)" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                  </LineChart>
                 </ResponsiveContainer>
                 <div className="mt-4 border rounded-md overflow-x-auto">
                   <Table>
