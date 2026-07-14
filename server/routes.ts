@@ -1406,6 +1406,153 @@ export async function registerRoutes(
     res.json({ message: "Deleted" });
   });
 
+  // --- P&L Excel import ---
+  const normalizePnlLabel = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+
+  app.get("/api/pnl-mappings", async (_req, res) => {
+    const items = await storage.getPnlRowMappings();
+    res.json(items);
+  });
+
+  // Parse an uploaded P&L workbook: month columns like "Jan-26" become
+  // "2026-01"; YTD/Budget/Variance columns are ignored. When the same row
+  // label appears more than once (detail lines followed by a subtotal line
+  // with the same name), only the LAST occurrence is kept — in these reports
+  // the last one is the section subtotal, so keeping both would double count.
+  app.post("/api/pnl-import/parse", upload.single("file"), async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ message: "No file uploaded" });
+      const XLSX = await import("xlsx");
+      const wb = XLSX.read(req.file.buffer, { type: "buffer" });
+      const requestedSheet = typeof req.body?.sheet === "string" ? req.body.sheet : undefined;
+      const sheetName = requestedSheet && wb.SheetNames.includes(requestedSheet) ? requestedSheet : wb.SheetNames[0];
+      const ws = wb.Sheets[sheetName];
+      if (!ws) return res.status(400).json({ message: "Workbook has no sheets" });
+      const grid: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+
+      const MONTH_IDX: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+      const parseMonthHeader = (v: any): string | null => {
+        if (v == null) return null;
+        const s = String(v).trim();
+        if (/ytd|budget|variance|total/i.test(s)) return null;
+        let m = s.match(/^([A-Za-z]{3,9})[-\s/]+(\d{2,4})$/);
+        if (m) {
+          const mi = MONTH_IDX[m[1].slice(0, 3).toLowerCase()];
+          if (!mi) return null;
+          const y = m[2].length === 2 ? 2000 + parseInt(m[2]) : parseInt(m[2]);
+          return `${y}-${String(mi).padStart(2, "0")}`;
+        }
+        m = s.match(/^(\d{4})-(\d{2})$/);
+        if (m) return `${m[1]}-${m[2]}`;
+        return null;
+      };
+
+      // Find the header row: the first row with at least 2 parseable month columns
+      let headerRowIdx = -1;
+      let monthCols: { col: number; month: string }[] = [];
+      for (let i = 0; i < Math.min(grid.length, 20); i++) {
+        const cols: { col: number; month: string }[] = [];
+        (grid[i] ?? []).forEach((cell, ci) => {
+          const mo = parseMonthHeader(cell);
+          if (mo) cols.push({ col: ci, month: mo });
+        });
+        if (cols.length >= 2) {
+          headerRowIdx = i;
+          monthCols = cols;
+          break;
+        }
+      }
+      if (headerRowIdx === -1) {
+        return res.status(400).json({ message: "Could not find a header row with month columns (like Jan-26, Feb-26)" });
+      }
+
+      // Collect data rows; keep only the last occurrence of each label
+      const byLabel = new Map<string, { label: string; values: Record<string, number> }>();
+      for (let i = headerRowIdx + 1; i < grid.length; i++) {
+        const row = grid[i] ?? [];
+        const labelCell = row[0] ?? row[1];
+        const rawLabel = labelCell == null ? "" : String(labelCell).trim();
+        if (!rawLabel) continue;
+        const values: Record<string, number> = {};
+        let hasNumber = false;
+        for (const { col, month } of monthCols) {
+          const v = row[col];
+          if (typeof v === "number" && isFinite(v)) {
+            values[month] = v;
+            if (v !== 0) hasNumber = true;
+          }
+        }
+        if (!hasNumber) continue;
+        byLabel.set(normalizePnlLabel(rawLabel), { label: rawLabel, values });
+      }
+
+      res.json({
+        sheetNames: wb.SheetNames,
+        sheet: sheetName,
+        months: monthCols.map((c) => c.month),
+        rows: Array.from(byLabel.values()),
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err?.message || "Failed to parse Excel file" });
+    }
+  });
+
+  // Apply an import: save the row->category mappings, then total the mapped
+  // rows per category per month and upsert pnl_entries (stored as positive
+  // magnitudes, matching manual entry). Zero totals are skipped so months
+  // without data are left untouched.
+  app.post("/api/pnl-import/apply", async (req, res) => {
+    try {
+      const mappings = req.body?.mappings;
+      const rows = req.body?.rows;
+      const months = req.body?.months;
+      if (!Array.isArray(mappings) || !Array.isArray(rows) || !Array.isArray(months)) {
+        return res.status(400).json({ message: "mappings, rows and months are required" });
+      }
+      const validMonths = months.filter((m: any) => typeof m === "string" && /^\d{4}-\d{2}$/.test(m));
+
+      // Save mappings (normalized label -> categoryId or null=ignore)
+      const mapByLabel = new Map<string, number | null>();
+      for (const m of mappings) {
+        const label = typeof m?.rowLabel === "string" ? normalizePnlLabel(m.rowLabel) : "";
+        if (!label) continue;
+        const cid = m?.categoryId == null ? null : Number(m.categoryId);
+        if (cid !== null && !Number.isFinite(cid)) continue;
+        mapByLabel.set(label, cid);
+        await storage.upsertPnlRowMapping(label, cid);
+      }
+
+      // Total per category per month
+      const totals = new Map<string, number>(); // `${month}|${categoryId}` -> net sum
+      for (const r of rows) {
+        const label = typeof r?.label === "string" ? normalizePnlLabel(r.label) : "";
+        if (!label) continue;
+        const cid = mapByLabel.get(label);
+        if (cid == null) continue;
+        const values = r?.values ?? {};
+        for (const month of validMonths) {
+          const v = Number(values[month]);
+          if (!isFinite(v) || v === 0) continue;
+          const key = `${month}|${cid}`;
+          totals.set(key, (totals.get(key) ?? 0) + v);
+        }
+      }
+
+      let saved = 0;
+      for (const [key, net] of Array.from(totals.entries())) {
+        const [month, cidStr] = key.split("|");
+        const amount = Math.abs(net);
+        if (amount === 0) continue;
+        await storage.upsertPnlEntry(month, parseInt(cidStr), amount.toFixed(2));
+        saved++;
+      }
+
+      res.json({ saved, mappingsSaved: mapByLabel.size, months: validMonths });
+    } catch (err: any) {
+      res.status(500).json({ message: err?.message || "Failed to apply P&L import" });
+    }
+  });
+
   app.post("/api/ap-aging/sync-ramp", async (req, res) => {
     try {
       const { bills, skipped, rawCount, skipReasons } = await fetchRampBills();

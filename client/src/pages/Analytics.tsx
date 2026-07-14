@@ -9,7 +9,8 @@ import { useCategories } from "@/hooks/use-categories";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown, Download, Plus, Trash2, Pencil } from "lucide-react";
+import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown, Download, Plus, Trash2, Pencil, Upload } from "lucide-react";
+import { PnlImportDialog } from "@/components/PnlImportDialog";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -132,6 +133,7 @@ export default function Analytics() {
   const [yoyPriorYear, setYoyPriorYear] = useState<number>(now.getUTCFullYear() - 1);
 
   const [cvpMonth, setCvpMonth] = useState<string>(() => format(new Date(), "yyyy-MM"));
+  const [pnlImportOpen, setPnlImportOpen] = useState(false);
   const [cvpDrafts, setCvpDrafts] = useState<Record<number, string>>({});
   const [cvpSearch, setCvpSearch] = useState<string>("");
   const [cvpSortField, setCvpSortField] = useState<"category" | "pnl" | "cash" | "variance" | "ytdPnl" | "ytdCash" | "ytdVariance">("category");
@@ -2281,6 +2283,9 @@ export default function Analytics() {
                 {renderCardPdfButton("Actual Cash vs P&L by Category", "cash-vs-pnl")}
               </div>
               <div className="flex items-center gap-2 flex-wrap">
+                <Button variant="outline" size="sm" onClick={() => setPnlImportOpen(true)} data-testid="button-import-pnl">
+                  <Upload className="w-4 h-4 mr-1" /> Import P&L from Excel
+                </Button>
                 <Button variant="outline" size="sm" onClick={() => shiftCvpMonth(-1)} data-testid="button-cvp-prev-month">◀ Prev</Button>
                 <Input
                   type="month"
@@ -2909,6 +2914,8 @@ export default function Analytics() {
 
         </div>
       </main>
+
+      <PnlImportDialog open={pnlImportOpen} onOpenChange={setPnlImportOpen} categories={categories ?? []} />
 
       {/* Drilldown Dialog for viewing transactions */}
       <Dialog open={drilldownOpen} onOpenChange={handleDrilldownOpenChange}>

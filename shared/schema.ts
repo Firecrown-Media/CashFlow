@@ -552,3 +552,26 @@ export const insertPnlEntrySchema = createInsertSchema(pnlEntries).omit({ id: tr
 });
 export type PnlEntry = typeof pnlEntries.$inferSelect;
 export type InsertPnlEntry = z.infer<typeof insertPnlEntrySchema>;
+
+// Saved mapping from a P&L report row label (e.g. "Print Advertising Revenue")
+// to an app category. categoryId null = explicitly ignored row. Labels are
+// stored normalized (trimmed, lowercased, collapsed whitespace) so re-uploads
+// of the same report reuse the mapping.
+export const pnlRowMappings = pgTable(
+  "pnl_row_mappings",
+  {
+    id: serial("id").primaryKey(),
+    rowLabel: text("row_label").notNull(),
+    categoryId: integer("category_id").references(() => categories.id),
+  },
+  (table) => ({
+    rowLabelUnique: uniqueIndex("pnl_row_mappings_row_label_uniq").on(table.rowLabel),
+  }),
+);
+
+export const insertPnlRowMappingSchema = createInsertSchema(pnlRowMappings).omit({ id: true }).extend({
+  rowLabel: z.string().min(1),
+  categoryId: z.number().int().nullable(),
+});
+export type PnlRowMapping = typeof pnlRowMappings.$inferSelect;
+export type InsertPnlRowMapping = z.infer<typeof insertPnlRowMappingSchema>;

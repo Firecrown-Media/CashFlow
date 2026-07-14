@@ -225,6 +225,8 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/weekly-forecasts", pages: ["analytics"] },
   { prefix: "/monthly-cash-balances", pages: ["analytics"] },
   { prefix: "/pnl-entries", pages: ["analytics", "forecast"] },
+  { prefix: "/pnl-mappings", pages: ["analytics", "forecast"] },
+  { prefix: "/pnl-import", pages: ["analytics", "forecast"] },
 ];
 
 const REFERENCE_GET_PREFIXES = ["/categories", "/subsidiaries"];

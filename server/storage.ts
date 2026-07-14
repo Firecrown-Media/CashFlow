@@ -18,6 +18,7 @@ import {
   weeklyForecasts,
   monthlyForecasts,
   pnlEntries,
+  pnlRowMappings,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -69,6 +70,7 @@ import {
   type MonthlyForecast,
   type InsertMonthlyForecast,
   type PnlEntry,
+  type PnlRowMapping,
 } from "@shared/schema";
 import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
@@ -200,6 +202,8 @@ export interface IStorage {
   getPnlEntries(month?: string): Promise<PnlEntry[]>;
   upsertPnlEntry(month: string, categoryId: number, amount: string): Promise<PnlEntry>;
   deletePnlEntry(id: number): Promise<boolean>;
+  getPnlRowMappings(): Promise<PnlRowMapping[]>;
+  upsertPnlRowMapping(rowLabel: string, categoryId: number | null): Promise<PnlRowMapping>;
 
   // AP Aging
   getApAging(): Promise<ApAging[]>;
@@ -762,6 +766,22 @@ export class DatabaseStorage implements IStorage {
   async deletePnlEntry(id: number): Promise<boolean> {
     const result = await db.delete(pnlEntries).where(eq(pnlEntries.id, id));
     return (result.rowCount ?? 0) > 0;
+  }
+
+  async getPnlRowMappings(): Promise<PnlRowMapping[]> {
+    return await db.select().from(pnlRowMappings).orderBy(pnlRowMappings.rowLabel);
+  }
+
+  async upsertPnlRowMapping(rowLabel: string, categoryId: number | null): Promise<PnlRowMapping> {
+    const [saved] = await db
+      .insert(pnlRowMappings)
+      .values({ rowLabel, categoryId })
+      .onConflictDoUpdate({
+        target: [pnlRowMappings.rowLabel],
+        set: { categoryId },
+      })
+      .returning();
+    return saved;
   }
 
   // AP Aging methods
