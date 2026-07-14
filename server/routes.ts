@@ -1415,10 +1415,12 @@ export async function registerRoutes(
   });
 
   // Parse an uploaded P&L workbook: month columns like "Jan-26" become
-  // "2026-01"; YTD/Budget/Variance columns are ignored. When the same row
-  // label appears more than once (detail lines followed by a subtotal line
-  // with the same name), only the LAST occurrence is kept — in these reports
-  // the last one is the section subtotal, so keeping both would double count.
+  // "2026-01"; YTD/Budget/Variance columns are ignored. If the sheet has a
+  // "Category" column, its value is captured per row — categorized rows are
+  // the user's own line assignments and take priority. Duplicate labels:
+  // a categorized row beats an uncategorized one (subtotal); two categorized
+  // rows with the same label are summed; otherwise the LAST occurrence wins
+  // (in these reports the last one is the section subtotal).
   app.post("/api/pnl-import/parse", upload.single("file"), async (req, res) => {
     try {
       if (!req.file) return res.status(400).json({ message: "No file uploaded" });
@@ -1466,8 +1468,14 @@ export async function registerRoutes(
         return res.status(400).json({ message: "Could not find a header row with month columns (like Jan-26, Feb-26)" });
       }
 
-      // Collect data rows; keep only the last occurrence of each label
-      const byLabel = new Map<string, { label: string; values: Record<string, number> }>();
+      // Optional "Category" column in the header row
+      const headerRow = grid[headerRowIdx] ?? [];
+      const categoryCol = headerRow.findIndex(
+        (h: any) => typeof h === "string" && h.trim().toLowerCase() === "category",
+      );
+
+      // Collect data rows
+      const byLabel = new Map<string, { label: string; values: Record<string, number>; category: string | null }>();
       for (let i = headerRowIdx + 1; i < grid.length; i++) {
         const row = grid[i] ?? [];
         const labelCell = row[0] ?? row[1];
@@ -1483,14 +1491,37 @@ export async function registerRoutes(
           }
         }
         if (!hasNumber) continue;
-        byLabel.set(normalizePnlLabel(rawLabel), { label: rawLabel, values });
+        const catCell = categoryCol >= 0 ? row[categoryCol] : null;
+        const category = catCell != null && String(catCell).trim() !== "" ? String(catCell).trim() : null;
+        const key = normalizePnlLabel(rawLabel);
+        const existing = byLabel.get(key);
+        if (existing) {
+          if (existing.category && !category) continue; // keep the categorized row
+          if (existing.category && category) {
+            // Two categorized detail lines with the same name: sum them
+            for (const [mo, v] of Object.entries(values)) {
+              existing.values[mo] = (existing.values[mo] ?? 0) + v;
+            }
+            continue;
+          }
+        }
+        byLabel.set(key, { label: rawLabel, values, category });
       }
+
+      // Match file category names to app categories (case/space-insensitive)
+      const cats = await storage.getCategories();
+      const catIdByName = new Map(cats.map((c) => [normalizePnlLabel(c.name), c.id]));
+      const rowsOut = Array.from(byLabel.values()).map((r) => ({
+        ...r,
+        categoryId: r.category != null ? (catIdByName.get(normalizePnlLabel(r.category)) ?? null) : null,
+      }));
 
       res.json({
         sheetNames: wb.SheetNames,
         sheet: sheetName,
         months: monthCols.map((c) => c.month),
-        rows: Array.from(byLabel.values()),
+        hasCategoryColumn: categoryCol >= 0,
+        rows: rowsOut,
       });
     } catch (err: any) {
       res.status(500).json({ message: err?.message || "Failed to parse Excel file" });

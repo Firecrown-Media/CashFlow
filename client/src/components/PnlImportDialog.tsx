@@ -12,8 +12,8 @@ import type { Category, PnlRowMapping } from "@shared/schema";
 
 const IGNORE_VALUE = "__ignore__";
 
-type ParsedRow = { label: string; values: Record<string, number> };
-type ParseResult = { sheetNames: string[]; sheet: string; months: string[]; rows: ParsedRow[] };
+type ParsedRow = { label: string; values: Record<string, number>; category?: string | null; categoryId?: number | null };
+type ParseResult = { sheetNames: string[]; sheet: string; months: string[]; hasCategoryColumn?: boolean; rows: ParsedRow[] };
 
 const normalizeLabel = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -77,6 +77,9 @@ export function PnlImportDialog({
           const key = normalizeLabel(r.label);
           if (prev[key] !== undefined) {
             next[key] = prev[key];
+          } else if (r.categoryId != null) {
+            // The file's own Category column is the strongest signal
+            next[key] = String(r.categoryId);
           } else if (mapByLabel.has(key)) {
             const cid = mapByLabel.get(key);
             next[key] = cid == null ? IGNORE_VALUE : String(cid);
@@ -173,8 +176,9 @@ export function PnlImportDialog({
         <DialogHeader>
           <DialogTitle>Import P&L from Excel</DialogTitle>
           <DialogDescription>
-            Upload your monthly P&L report. Assign each report line to one of your categories once — the app remembers your choices,
-            adds the lines up per category, and fills in the P&L amounts for every month in the report.
+            Upload your monthly P&L report. If the sheet has a "Category" column, every line with a category listed is
+            picked up automatically and lines without one are ignored. You can still adjust any line here — the app
+            remembers your choices for next time.
           </DialogDescription>
         </DialogHeader>
 
@@ -246,7 +250,14 @@ export function PnlImportDialog({
                     const lastMonthWithData = [...parsed.months].reverse().find((m) => (r.values[m] ?? 0) !== 0);
                     return (
                       <TableRow key={key} data-testid={`row-pnl-line-${key.replace(/\W+/g, "-")}`}>
-                        <TableCell className="text-sm">{r.label}</TableCell>
+                        <TableCell className="text-sm">
+                          {r.label}
+                          {r.category && r.categoryId == null && (
+                            <div className="text-xs text-amber-600 dark:text-amber-500">
+                              File says "{r.category}" — no matching category, pick one
+                            </div>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right font-mono text-sm text-muted-foreground">
                           {lastMonthWithData ? `${fmt(r.values[lastMonthWithData])} (${monthLabel(lastMonthWithData)})` : "—"}
                         </TableCell>
