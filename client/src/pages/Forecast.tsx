@@ -2499,12 +2499,37 @@ export default function Forecast() {
               const apForecastTotal = apForecastRows.reduce((s, [, amt]) => s + amt, 0);
               // Manual/recurring outflow items (Payroll, Rent, etc.) for this
               // period, shown alongside bills and typed forecast rows.
-              const apManualRows = (drilldownCategory === "__all__"
+              const CC_CAT = "Credit Card Payments";
+              const allManualEntries = (drilldownCategory === "__all__"
                 ? Object.entries(period.manualByCategory)
                 : Object.entries(period.manualByCategory).filter(([cat]) => cat === (drilldownCategory || "")))
                 .filter(([, amt]) => amt > 0)
                 .sort((a, b) => a[0].localeCompare(b[0]));
-              const apManualTotal = apManualRows.reduce((s, [, amt]) => s + amt, 0);
+              const apManualTotal = allManualEntries.reduce((s, [, amt]) => s + amt, 0);
+              // Credit card paydowns are aggregated into one category in the
+              // table, but the drilldown breaks them back out per card.
+              const showCcDetail = allManualEntries.some(([cat]) => cat === CC_CAT);
+              const apManualRows = showCcDetail ? allManualEntries.filter(([cat]) => cat !== CC_CAT) : allManualEntries;
+              const drilldownToday = new Date();
+              drilldownToday.setHours(0, 0, 0, 0);
+              const ccCardNameById = new Map(creditCardsData.map(c => [c.id, c.name]));
+              const ccDetailRows = showCcDetail ? creditCardPaymentsData
+                .map(p => {
+                  const amount = Number(p.amount);
+                  const eff = new Date(p.payDate);
+                  if (eff < drilldownToday) eff.setTime(drilldownToday.getTime());
+                  let ps: Date;
+                  if (viewMode === "monthly") {
+                    ps = startOfMonth(eff);
+                  } else {
+                    const d = new Date(eff);
+                    ps = new Date(d.setDate(d.getDate() - d.getDay()));
+                    ps.setHours(0, 0, 0, 0);
+                  }
+                  return { payment: p, amount, effDate: eff, periodKey: format(ps, "yyyy-MM-dd") };
+                })
+                .filter(r => r.amount > 0 && r.periodKey === format(period.periodStart, "yyyy-MM-dd"))
+                .sort((a, b) => a.effDate.getTime() - b.effDate.getTime()) : [];
               const sortedApBills = [...apBills].sort((a, b) => {
                 if (!drilldownSortKey) return 0;
                 const dir = drilldownSortDir === "asc" ? 1 : -1;
@@ -2640,6 +2665,19 @@ export default function Forecast() {
                             <TableCell className="text-right font-mono text-destructive">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
                             <TableCell className="text-right font-mono text-destructive">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
                             <TableCell className="font-mono text-muted-foreground">—</TableCell>
+                          </TableRow>
+                        ))}
+                        {ccDetailRows.map(({ payment, amount, effDate }) => (
+                          <TableRow key={`cc-pay-${payment.id}`} data-testid={`drilldown-cc-payment-${payment.id}`} className="bg-muted/20">
+                            <TableCell className="font-medium">{ccCardNameById.get(payment.creditCardId) || "Credit Card"}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="text-[10px] font-normal">Card Payment</Badge>
+                            </TableCell>
+                            {drilldownCategory === "__all__" && <TableCell className="text-sm">{CC_CAT}</TableCell>}
+                            <TableCell className="font-mono text-muted-foreground">{format(effDate, "MM/dd/yyyy")}</TableCell>
+                            <TableCell className="text-right font-mono text-destructive">${amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="text-right font-mono text-destructive">${amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="font-mono text-muted-foreground">{format(new Date(payment.payDate), "MM/dd/yyyy")}</TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
