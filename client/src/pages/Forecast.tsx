@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
 import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
-import { isExcludedArPub } from "@shared/schema";
+import { isExcludedArPub, isMotionMuseumCategory } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -1258,6 +1258,9 @@ export default function Forecast() {
     });
 
     apAgingData.forEach(ap => {
+      // Motion Museum bills live on their own dedicated page with their own
+      // forecast breakdown, so they are excluded from the main forecast.
+      if (isMotionMuseumCategory(ap.category)) return;
       // Bills charged to a credit card are paid by the card, not cash, so they
       // are removed from the cash forecast outflows entirely.
       if (ap.creditCardId) return;

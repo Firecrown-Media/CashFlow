@@ -14,7 +14,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { Receipt, Building2, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, CreditCard } from "lucide-react";
-import { type ApAging, type ApPaidBill } from "@shared/schema";
+import { type ApAging as ApAgingRow, type ApPaidBill, isMotionMuseumCategory } from "@shared/schema";
 
 const normVendorKey = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -61,9 +61,15 @@ function emptyBuckets(): Record<BucketKey, number> {
 }
 
 export default function ApAging() {
-  const { data: apData = [], isLoading } = useQuery<ApAging[]>({
+  const { data: apDataRaw = [], isLoading } = useQuery<ApAgingRow[]>({
     queryKey: ["/api/ap-aging"],
   });
+
+  // Motion Museum bills are tracked on their own dedicated page.
+  const apData = useMemo(
+    () => apDataRaw.filter((ap) => !isMotionMuseumCategory(ap.category)),
+    [apDataRaw],
+  );
 
   const { data: paidBills = [] } = useQuery<ApPaidBill[]>({
     queryKey: ["/api/ap-paid"],
@@ -75,7 +81,7 @@ export default function ApAging() {
     () => new Set(paidBills.map((p) => `${normVendorKey(p.vendorName)}||${p.invoiceNumber.trim()}`)),
     [paidBills],
   );
-  const isPaid = (ap: ApAging) => paidSet.has(`${normVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
+  const isPaid = (ap: ApAgingRow) => paidSet.has(`${normVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
 
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("total");

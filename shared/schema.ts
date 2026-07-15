@@ -90,6 +90,7 @@ export const APP_PAGES = [
   { key: "ar-aging", label: "AR Aging" },
   { key: "ap-aging", label: "AP Aging" },
   { key: "ap-priority", label: "AP Priority" },
+  { key: "motion-museum", label: "Motion Museum" },
   { key: "categories", label: "Categories" },
   { key: "rules", label: "Rules engine" },
   { key: "subsidiaries", label: "Subsidiaries" },
@@ -97,6 +98,14 @@ export const APP_PAGES = [
 ] as const;
 export type AppPageKey = (typeof APP_PAGES)[number]["key"];
 export const APP_PAGE_KEYS: string[] = APP_PAGES.map((p) => p.key);
+
+// Bills whose category is "Motion Museum" (case/whitespace-insensitive) are
+// tracked on their own dedicated page and excluded from the main AP Aging page
+// and the cash forecast breakdown.
+export const MOTION_MUSEUM_CATEGORY = "Motion Museum";
+export function isMotionMuseumCategory(category: string | null | undefined): boolean {
+  return (category || "").trim().replace(/\s+/g, " ").toLowerCase() === "motion museum";
+}
 
 // Named roles. Each role grants access to a set of pages. The "admin" role is a
 // built-in super-role with full access (it does not need rows in `pages`).

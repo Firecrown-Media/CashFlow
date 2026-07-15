@@ -18,6 +18,7 @@ import Forecast from "@/pages/Forecast";
 import ArAging from "@/pages/ArAging";
 import ApAging from "@/pages/ApAging";
 import ApPriority from "@/pages/ApPriority";
+import MotionMuseum from "@/pages/MotionMuseum";
 import Login from "@/pages/Login";
 import Users from "@/pages/Users";
 
@@ -81,6 +82,7 @@ function ProtectedRouter() {
       <Route path="/ar-aging"><Guarded page="ar-aging" component={ArAging} /></Route>
       <Route path="/ap-aging"><Guarded page="ap-aging" component={ApAging} /></Route>
       <Route path="/ap-priority"><Guarded page="ap-priority" component={ApPriority} /></Route>
+      <Route path="/motion-museum"><Guarded page="motion-museum" component={MotionMuseum} /></Route>
       <Route path="/categories"><Guarded page="categories" component={Categories} /></Route>
       <Route path="/rules"><Guarded page="rules" component={Rules} /></Route>
       <Route path="/subsidiaries"><Guarded page="subsidiaries" component={Subsidiaries} /></Route>
