@@ -307,6 +307,7 @@ export default function Forecast() {
   const [newPaymentDate, setNewPaymentDate] = useState("");
   const [newPaymentAmount, setNewPaymentAmount] = useState("");
   const [newPaymentNote, setNewPaymentNote] = useState("");
+  const [newPaymentMustPay, setNewPaymentMustPay] = useState(false);
 
   const { data: bankBalanceData } = useQuery<BankBalance>({
     queryKey: ["/api/bank-balance"],
@@ -712,7 +713,7 @@ export default function Forecast() {
   });
 
   const createCardPaymentMutation = useMutation({
-    mutationFn: async (data: { creditCardId: number; payDate: string; amount: string; note?: string }) => {
+    mutationFn: async (data: { creditCardId: number; payDate: string; amount: string; note?: string; mustPay?: boolean }) => {
       const res = await apiRequest("POST", "/api/credit-card-payments", data);
       return res.json();
     },
@@ -721,6 +722,7 @@ export default function Forecast() {
       setNewPaymentDate("");
       setNewPaymentAmount("");
       setNewPaymentNote("");
+      setNewPaymentMustPay(false);
       toast({ title: "Scheduled payment added" });
     },
     onError: (error: any) => {
@@ -1503,7 +1505,7 @@ export default function Forecast() {
       if (!(amount > 0)) return;
       const payDate = parseLocalDate(p.payDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: "Credit Card Payments" });
+      events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: "Credit Card Payments", mustPay: !!p.mustPay });
     });
 
     return events;
@@ -2957,7 +2959,12 @@ export default function Forecast() {
                           <TableRow key={`cc-pay-${payment.id}`} data-testid={`drilldown-cc-payment-${payment.id}`} className="bg-muted/20">
                             <TableCell className="font-medium">{ccCardNameById.get(payment.creditCardId) || "Credit Card"}</TableCell>
                             <TableCell>
-                              <Badge variant="outline" className="text-[10px] font-normal">Card Payment</Badge>
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant="outline" className="text-[10px] font-normal">Card Payment</Badge>
+                                {payment.mustPay && (
+                                  <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-600 dark:border-amber-400 dark:text-amber-400" data-testid={`badge-cc-must-pay-${payment.id}`}>Must Pay</Badge>
+                                )}
+                              </div>
                             </TableCell>
                             {drilldownCategory === "__all__" && <TableCell className="text-sm">{CC_CAT}</TableCell>}
                             <TableCell className="font-mono text-muted-foreground">{format(effDate, "MM/dd/yyyy")}</TableCell>
@@ -3309,6 +3316,18 @@ export default function Forecast() {
                       data-testid="input-payment-note"
                     />
                   </div>
+                  <div className="flex items-center gap-2 pb-2">
+                    <Checkbox
+                      id="new-payment-must-pay"
+                      checked={newPaymentMustPay}
+                      onCheckedChange={(checked) => setNewPaymentMustPay(checked === true)}
+                      data-testid="checkbox-payment-must-pay"
+                    />
+                    <Label htmlFor="new-payment-must-pay" className="flex items-center gap-1 cursor-pointer text-xs text-muted-foreground">
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                      Must pay
+                    </Label>
+                  </div>
                   <Button
                     onClick={() =>
                       createCardPaymentMutation.mutate({
@@ -3316,6 +3335,7 @@ export default function Forecast() {
                         payDate: newPaymentDate,
                         amount: newPaymentAmount || "0",
                         note: newPaymentNote.trim() || undefined,
+                        mustPay: newPaymentMustPay,
                       })
                     }
                     disabled={!newPaymentDate || !newPaymentAmount || createCardPaymentMutation.isPending}
@@ -3351,7 +3371,14 @@ export default function Forecast() {
                               <TableCell className="text-right font-mono" data-testid={`text-payment-amount-${p.id}`}>
                                 ${Number(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                               </TableCell>
-                              <TableCell className="text-muted-foreground">{p.note || "—"}</TableCell>
+                              <TableCell className="text-muted-foreground">
+                                <div className="flex items-center gap-1.5">
+                                  <span>{p.note || "—"}</span>
+                                  {p.mustPay && (
+                                    <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-600 dark:border-amber-400 dark:text-amber-400" data-testid={`badge-payment-must-pay-${p.id}`}>Must Pay</Badge>
+                                  )}
+                                </div>
+                              </TableCell>
                               <TableCell className="text-right">
                                 <Button
                                   size="icon"

@@ -491,6 +491,7 @@ export const creditCardPayments = pgTable("credit_card_payments", {
   payDate: timestamp("pay_date").notNull(),
   amount: numeric("amount").notNull(),
   note: text("note"),
+  mustPay: boolean("must_pay").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -499,6 +500,7 @@ export const insertCreditCardPaymentSchema = createInsertSchema(creditCardPaymen
   payDate: z.string().or(z.date()).transform(val => new Date(val)).refine(d => !isNaN(d.getTime()), "Invalid payment date"),
   amount: z.string().or(z.number()).transform(val => val.toString()).refine(val => Number(val) > 0, "Payment amount must be greater than 0"),
   note: z.string().optional().nullable(),
+  mustPay: z.boolean().optional().default(false),
 });
 export type CreditCardPayment = typeof creditCardPayments.$inferSelect;
 export type InsertCreditCardPayment = z.infer<typeof insertCreditCardPaymentSchema>;
