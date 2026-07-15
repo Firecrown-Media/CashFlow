@@ -69,6 +69,11 @@ import {
   type WeeklyForecast,
   type MonthlyForecast,
   type InsertMonthlyForecast,
+  expectedBillings,
+  type ExpectedBilling,
+  billingCollectionRates,
+  type BillingCollectionRate,
+  type InsertBillingCollectionRate,
   type PnlEntry,
   type PnlRowMapping,
 } from "@shared/schema";
@@ -264,6 +269,13 @@ export interface IStorage {
   replaceMonthlyForecastScope(months: string[], labels: string[], forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
   mergeMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
   deleteAllMonthlyForecasts(): Promise<void>;
+
+  // Expected Billings + collection curve
+  getExpectedBillings(): Promise<ExpectedBilling[]>;
+  upsertExpectedBilling(month: string, amount: string): Promise<ExpectedBilling>;
+  deleteExpectedBilling(id: number): Promise<void>;
+  getBillingCollectionRates(): Promise<BillingCollectionRate[]>;
+  replaceBillingCollectionRates(rates: InsertBillingCollectionRate[]): Promise<BillingCollectionRate[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1254,6 +1266,38 @@ export class DatabaseStorage implements IStorage {
 
   async deleteAllMonthlyForecasts(): Promise<void> {
     await db.delete(monthlyForecasts);
+  }
+
+  async getExpectedBillings(): Promise<ExpectedBilling[]> {
+    return await db.select().from(expectedBillings).orderBy(expectedBillings.month);
+  }
+
+  async upsertExpectedBilling(month: string, amount: string): Promise<ExpectedBilling> {
+    const [saved] = await db
+      .insert(expectedBillings)
+      .values({ month, amount })
+      .onConflictDoUpdate({
+        target: [expectedBillings.month],
+        set: { amount, updatedAt: new Date() },
+      })
+      .returning();
+    return saved;
+  }
+
+  async deleteExpectedBilling(id: number): Promise<void> {
+    await db.delete(expectedBillings).where(eq(expectedBillings.id, id));
+  }
+
+  async getBillingCollectionRates(): Promise<BillingCollectionRate[]> {
+    return await db.select().from(billingCollectionRates).orderBy(billingCollectionRates.monthOffset);
+  }
+
+  async replaceBillingCollectionRates(rates: InsertBillingCollectionRate[]): Promise<BillingCollectionRate[]> {
+    return await db.transaction(async (tx) => {
+      await tx.delete(billingCollectionRates);
+      if (rates.length === 0) return [];
+      return await tx.insert(billingCollectionRates).values(rates).returning();
+    });
   }
 
   // Merge one or more category names into a single target category. Repoints

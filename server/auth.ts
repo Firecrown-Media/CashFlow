@@ -222,6 +222,8 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/ar-customer-history", pages: ["forecast"] },
   { prefix: "/manual-outflows", pages: ["forecast"] },
   { prefix: "/monthly-forecasts", pages: ["forecast"] },
+  { prefix: "/expected-billings", pages: ["forecast"] },
+  { prefix: "/collection-rates", pages: ["forecast"] },
   { prefix: "/weekly-forecasts", pages: ["analytics"] },
   { prefix: "/monthly-cash-balances", pages: ["analytics"] },
   { prefix: "/pnl-entries", pages: ["analytics", "forecast"] },

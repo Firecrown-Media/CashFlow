@@ -2156,6 +2156,77 @@ export async function registerRoutes(
     res.json({ message: "Monthly forecasts cleared" });
   });
 
+  // Expected Billings (feeds projected AR collections in the cash forecast)
+  app.get("/api/expected-billings", async (_req, res) => {
+    const items = await storage.getExpectedBillings();
+    res.json(items);
+  });
+
+  app.post("/api/expected-billings", async (req, res) => {
+    try {
+      const month = String(req.body?.month || "").trim();
+      const amountNum = parseFloat(String(req.body?.amount).replace(/[,$]/g, ""));
+      if (!/^\d{4}-\d{2}$/.test(month)) {
+        return res.status(400).json({ message: `Invalid month "${month}". Expected YYYY-MM.` });
+      }
+      if (!Number.isFinite(amountNum) || amountNum < 0) {
+        return res.status(400).json({ message: "Amount must be a number of 0 or more." });
+      }
+      const saved = await storage.upsertExpectedBilling(month, String(amountNum));
+      res.json(saved);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to save expected billing" });
+    }
+  });
+
+  app.delete("/api/expected-billings/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    if (!Number.isFinite(id)) return res.status(400).json({ message: "Invalid id" });
+    await storage.deleteExpectedBilling(id);
+    res.json({ message: "Expected billing deleted" });
+  });
+
+  // Collection curve: % of a month's billings collected N months later
+  app.get("/api/collection-rates", async (_req, res) => {
+    const items = await storage.getBillingCollectionRates();
+    res.json(items);
+  });
+
+  app.put("/api/collection-rates", async (req, res) => {
+    try {
+      const { rates } = req.body;
+      if (!Array.isArray(rates)) {
+        return res.status(400).json({ message: "rates must be an array" });
+      }
+      const rows: { monthOffset: number; percent: string }[] = [];
+      const seen = new Set<number>();
+      let total = 0;
+      for (const r of rates) {
+        const monthOffset = parseInt(String(r?.monthOffset));
+        const pct = parseFloat(String(r?.percent).replace(/[,%]/g, ""));
+        if (!Number.isInteger(monthOffset) || monthOffset < 0 || monthOffset > 11) {
+          return res.status(400).json({ message: "Month offset must be between 0 and 11." });
+        }
+        if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+          return res.status(400).json({ message: "Each percent must be between 0 and 100." });
+        }
+        if (seen.has(monthOffset)) {
+          return res.status(400).json({ message: "Duplicate month offset." });
+        }
+        seen.add(monthOffset);
+        total += pct;
+        if (pct > 0) rows.push({ monthOffset, percent: String(pct) });
+      }
+      if (total > 100.001) {
+        return res.status(400).json({ message: `Percentages add up to ${total.toFixed(1)}% — they can't exceed 100%.` });
+      }
+      const saved = await storage.replaceBillingCollectionRates(rows);
+      res.json(saved);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to save collection rates" });
+    }
+  });
+
   // Seed Data
   await seedDatabase();
 

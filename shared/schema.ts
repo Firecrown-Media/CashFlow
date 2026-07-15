@@ -365,6 +365,21 @@ export const weeklyForecasts = pgTable(
   }),
 );
 
+// Expected billings by month (YYYY-MM) — feeds projected AR collections
+export const expectedBillings = pgTable("expected_billings", {
+  id: serial("id").primaryKey(),
+  month: text("month").notNull().unique(), // YYYY-MM
+  amount: numeric("amount").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Collection curve: what % of a month's billings is collected N months later
+export const billingCollectionRates = pgTable("billing_collection_rates", {
+  id: serial("id").primaryKey(),
+  monthOffset: integer("month_offset").notNull().unique(), // 0 = billing month, 1 = next month...
+  percent: numeric("percent").notNull(), // 0-100
+});
+
 // Monthly per-category forecast overrides imported from Excel.
 // A month that has any rows here is driven entirely by these values (by category)
 // instead of the invoice-based AP/AR projection. Amount is signed: positive =
@@ -529,6 +544,20 @@ export const insertMonthlyForecastSchema = createInsertSchema(monthlyForecasts).
 });
 export type MonthlyForecast = typeof monthlyForecasts.$inferSelect;
 export type InsertMonthlyForecast = z.infer<typeof insertMonthlyForecastSchema>;
+
+export const insertExpectedBillingSchema = createInsertSchema(expectedBillings).omit({ id: true, updatedAt: true }).extend({
+  month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
+  amount: z.string().or(z.number()).transform(val => val.toString()),
+});
+export type ExpectedBilling = typeof expectedBillings.$inferSelect;
+export type InsertExpectedBilling = z.infer<typeof insertExpectedBillingSchema>;
+
+export const insertBillingCollectionRateSchema = createInsertSchema(billingCollectionRates).omit({ id: true }).extend({
+  monthOffset: z.number().int().min(0).max(11),
+  percent: z.string().or(z.number()).transform(val => val.toString()),
+});
+export type BillingCollectionRate = typeof billingCollectionRates.$inferSelect;
+export type InsertBillingCollectionRate = z.infer<typeof insertBillingCollectionRateSchema>;
 
 // Monthly per-category P&L entries (booked amounts) used to compare against actual cash transactions
 export const pnlEntries = pgTable(

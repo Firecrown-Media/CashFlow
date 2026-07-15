@@ -18,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment } from "@shared/schema";
+import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
 import { isExcludedArPub } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
@@ -182,7 +182,12 @@ export default function Forecast() {
   const [splitFrequency, setSplitFrequency] = useState<"weekly" | "biweekly" | "monthly">("weekly");
   const [splitStartDate, setSplitStartDate] = useState("");
   const [viewMode, setViewMode] = useState<"weekly" | "monthly">("weekly");
+  const [chart12Weeks, setChart12Weeks] = useState(false);
   const [showBeyond2026, setShowBeyond2026] = useState(false);
+  const [billingMonthInput, setBillingMonthInput] = useState("");
+  const [billingAmountInput, setBillingAmountInput] = useState("");
+  const [rateDraft, setRateDraft] = useState<Record<number, string>>({});
+  const [ratesDirty, setRatesDirty] = useState(false);
   const [apFilterVendor, setApFilterVendor] = useState("");
   const [apFilterCategory, setApFilterCategory] = useState("");
   const [breakdownVendor, setBreakdownVendor] = useState("");
@@ -353,6 +358,14 @@ export default function Forecast() {
     queryKey: ["/api/ap-installments"],
   });
 
+  const { data: expectedBillingsData = [] } = useQuery<ExpectedBilling[]>({
+    queryKey: ["/api/expected-billings"],
+  });
+
+  const { data: collectionRatesData = [] } = useQuery<BillingCollectionRate[]>({
+    queryKey: ["/api/collection-rates"],
+  });
+
   const { data: creditCardPaymentsData = [] } = useQuery<CreditCardPayment[]>({
     queryKey: ["/api/credit-card-payments"],
   });
@@ -397,6 +410,51 @@ export default function Forecast() {
     },
     onError: (error: any) => {
       toast({ title: "Failed to import forecast", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const saveBillingMutation = useMutation({
+    mutationFn: async (args: { month: string; amount: string }) => {
+      const res = await apiRequest("POST", "/api/expected-billings", args);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/expected-billings"] });
+      setBillingMonthInput("");
+      setBillingAmountInput("");
+      toast({ title: "Expected billing saved" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to save billing", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteBillingMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("DELETE", `/api/expected-billings/${id}`);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/expected-billings"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to delete billing", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const saveRatesMutation = useMutation({
+    mutationFn: async (rates: { monthOffset: number; percent: number }[]) => {
+      const res = await apiRequest("PUT", "/api/collection-rates", { rates });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/collection-rates"] });
+      setRateDraft({});
+      setRatesDirty(false);
+      toast({ title: "Collection percentages saved" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to save percentages", description: error.message, variant: "destructive" });
     },
   });
 
@@ -1355,13 +1413,40 @@ export default function Forecast() {
     return rows;
   }, [timelineCard, apAgingData, paymentsByCard]);
 
+  // Expected AR collections from entered billings + collection curve:
+  // each billing month's amount is spread across future months using the
+  // saved percentages (offset 0 = the billing month itself). Collection
+  // months already in the past fold into the current month so nothing is
+  // dropped from the forecast.
+  const billingCollectionsByMonth = useMemo(() => {
+    const map = new Map<string, number>();
+    if (expectedBillingsData.length === 0 || collectionRatesData.length === 0) return map;
+    const now = new Date();
+    const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    for (const b of expectedBillingsData) {
+      const m = (b.month || "").match(/^(\d{4})-(\d{2})$/);
+      if (!m) continue;
+      const amount = Number(b.amount);
+      if (!(amount > 0)) continue;
+      for (const r of collectionRatesData) {
+        const pct = Number(r.percent);
+        if (!(pct > 0)) continue;
+        const d = new Date(+m[1], +m[2] - 1 + r.monthOffset, 1);
+        let key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        if (key < currentKey) key = currentKey;
+        map.set(key, (map.get(key) || 0) + amount * pct / 100);
+      }
+    }
+    return map;
+  }, [expectedBillingsData, collectionRatesData]);
+
   // Builds the period-by-period forecast. `vendorKey` (normalized) optionally
   // scopes the result to a single vendor's AP outflows for the breakdown table's
   // vendor filter; passing "" produces the full, unfiltered forecast used by the
   // summary metrics and the projection chart.
-  const computeForecast = (vendorKey: string) => {
+  const computeForecast = (vendorKey: string, modeOverride?: "weekly" | "monthly") => {
     const currentBalance = Number(bankBalanceData?.amount) || 0;
-    const isMonthly = viewMode === "monthly";
+    const isMonthly = (modeOverride ?? viewMode) === "monthly";
     // When a vendor filter is active, keep just that vendor's AP events and drop
     // AR / manual / Excel rows (which aren't vendor-specific).
     const scopedEvents = vendorKey
@@ -1371,7 +1456,8 @@ export default function Forecast() {
     // and the monthly view (where weeks are rolled up into their month) so the two
     // views always match. Suppressed only while filtering by vendor.
     const excelWeeks = (!vendorKey) ? new Set(excelByWeek.keys()) : new Set<string>();
-    if (scopedEvents.length === 0 && excelWeeks.size === 0) return [];
+    const billingMonths = (!vendorKey) ? billingCollectionsByMonth : new Map<string, number>();
+    if (scopedEvents.length === 0 && excelWeeks.size === 0 && billingMonths.size === 0) return [];
 
     const emptyPeriod = (periodStart: Date) => ({
       periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, manualIn: 0,
@@ -1448,6 +1534,34 @@ export default function Forecast() {
       }
     }
 
+    // Merge expected AR collections (from entered billings x collection curve)
+    // ADDITIVELY as a forecast inflow line. In the monthly view each amount
+    // lands in its month; in the weekly view it lands in the week containing
+    // the 1st of that month.
+    for (const [monthKey, amt] of Array.from(billingMonths.entries())) {
+      if (!(amt > 0)) continue;
+      const [y, mo] = monthKey.split("-").map(Number);
+      const monthStart = new Date(y, mo - 1, 1);
+      let periodStart: Date;
+      let periodKey: string;
+      if (isMonthly) {
+        periodStart = monthStart;
+        periodKey = monthKey;
+      } else {
+        // Week containing the 1st of the month, but never a week in the past —
+        // folded past amounts land in the current week.
+        const nowWk = weekStartKey(new Date());
+        let wk = weekStartKey(monthStart);
+        if (wk < nowWk) wk = nowWk;
+        periodStart = new Date(`${wk}T00:00:00`);
+        periodKey = wk;
+      }
+      if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(periodStart));
+      const period = periodMap.get(periodKey)!;
+      period.excelInByCategory["Expected AR Collections"] =
+        (period.excelInByCategory["Expected AR Collections"] || 0) + amt;
+    }
+
     // Hide anything beyond 2026 unless the user opts in to see 2027+.
     const sortedPeriods = Array.from(periodMap.entries())
       .filter(([, period]) => showBeyond2026 || period.periodStart.getFullYear() <= 2026)
@@ -1515,14 +1629,21 @@ export default function Forecast() {
   // Full, unfiltered forecast — powers the summary metrics and projection chart.
   const forecastData = useMemo(
     () => computeForecast(""),
-    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026],
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth],
+  );
+
+  // Chart-only series: when the 12-week toggle is on, the projection graph
+  // shows the next 12 weeks (always weekly, regardless of the table view).
+  const chartData = useMemo(
+    () => (chart12Weeks ? computeForecast("", "weekly").slice(0, 12) : forecastData),
+    [chart12Weeks, bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, forecastData],
   );
 
   // Forecast scoped to the selected vendor (if any) — powers only the breakdown
   // table. Falls back to the full forecast when no vendor is selected.
   const breakdownData = useMemo(
     () => (breakdownVendor ? computeForecast(normalizeVendorKey(breakdownVendor)) : forecastData),
-    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, breakdownVendor, forecastData],
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, breakdownVendor, forecastData],
   );
 
   const breakdownVendorOptions = useMemo(() => {
@@ -1684,6 +1805,181 @@ export default function Forecast() {
         </div>
 
         {/* Cash Forecast Chart */}
+        {/* Expected Billings & Collection Curve */}
+        <Card className="p-6">
+          <div className="flex items-center gap-2 mb-1">
+            <CalendarDays className="w-5 h-5 text-muted-foreground" />
+            <h3 className="text-lg font-semibold" data-testid="text-expected-billings-title">Expected Billings &amp; AR Collections</h3>
+          </div>
+          <p className="text-sm text-muted-foreground mb-4">
+            Enter how much you expect to bill each month and what percent gets collected in each following month.
+            The computed collections flow into the forecast below as "Expected AR Collections" inflows.
+          </p>
+          <div className="grid gap-6 lg:grid-cols-2">
+            {/* Collection curve */}
+            <div>
+              <h4 className="text-sm font-medium mb-2">Collection % by month</h4>
+              <div className="grid grid-cols-3 gap-2">
+                {Array.from({ length: 12 }, (_, i) => {
+                  const saved = collectionRatesData.find((r) => r.monthOffset === i);
+                  const value = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
+                  return (
+                    <div key={i}>
+                      <Label className="text-xs text-muted-foreground">
+                        {i === 0 ? "Billing month" : i === 1 ? "1 month later" : `${i} months later`}
+                      </Label>
+                      <div className="relative">
+                        <Input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          placeholder="0"
+                          value={value}
+                          onChange={(e) => { setRateDraft((prev) => ({ ...prev, [i]: e.target.value })); setRatesDirty(true); }}
+                          className="pr-7"
+                          data-testid={`input-collection-rate-${i}`}
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">%</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {(() => {
+                const total = Array.from({ length: 12 }, (_, i) => {
+                  const saved = collectionRatesData.find((r) => r.monthOffset === i);
+                  const v = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
+                  const n = parseFloat(v);
+                  return Number.isFinite(n) ? n : 0;
+                }).reduce((s, v) => s + v, 0);
+                return (
+                  <div className={`mt-2 text-sm ${total > 100 ? "text-destructive" : "text-muted-foreground"}`} data-testid="text-collection-rate-total">
+                    Total: {total.toFixed(0)}% {total > 100 ? "— can't exceed 100%" : total < 100 && total > 0 ? `(${(100 - total).toFixed(0)}% assumed uncollected)` : ""}
+                  </div>
+                );
+              })()}
+              <Button
+                size="sm"
+                className="mt-3"
+                disabled={!ratesDirty || saveRatesMutation.isPending}
+                onClick={() => {
+                  const rates = Array.from({ length: 12 }, (_, i) => {
+                    const saved = collectionRatesData.find((r) => r.monthOffset === i);
+                    const v = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
+                    const n = parseFloat(v);
+                    return { monthOffset: i, percent: Number.isFinite(n) ? n : 0 };
+                  });
+                  saveRatesMutation.mutate(rates);
+                }}
+                data-testid="button-save-collection-rates"
+              >
+                {saveRatesMutation.isPending ? "Saving..." : "Save Percentages"}
+              </Button>
+            </div>
+
+            {/* Billings entry + list */}
+            <div>
+              <h4 className="text-sm font-medium mb-2">Expected billings by month</h4>
+              <div className="flex items-end gap-2 mb-3">
+                <div>
+                  <Label className="text-xs text-muted-foreground">Month</Label>
+                  <Input
+                    type="month"
+                    value={billingMonthInput}
+                    onChange={(e) => setBillingMonthInput(e.target.value)}
+                    data-testid="input-billing-month"
+                  />
+                </div>
+                <div className="flex-1">
+                  <Label className="text-xs text-muted-foreground">Expected billings ($)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={billingAmountInput}
+                    onChange={(e) => setBillingAmountInput(e.target.value)}
+                    data-testid="input-billing-amount"
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  disabled={!billingMonthInput || billingAmountInput === "" || saveBillingMutation.isPending}
+                  onClick={() => saveBillingMutation.mutate({ month: billingMonthInput, amount: billingAmountInput })}
+                  data-testid="button-add-billing"
+                >
+                  <Plus className="w-4 h-4 mr-1" /> Save
+                </Button>
+              </div>
+              {expectedBillingsData.length > 0 ? (
+                <div className="border rounded-lg overflow-hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Month</TableHead>
+                        <TableHead className="text-right">Billings</TableHead>
+                        <TableHead className="w-10"></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {expectedBillingsData.map((b) => (
+                        <TableRow key={b.id} data-testid={`row-billing-${b.id}`}>
+                          <TableCell>{format(new Date(`${b.month}-01T00:00:00`), "MMM yyyy")}</TableCell>
+                          <TableCell className="text-right">${Number(b.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                          <TableCell>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7"
+                              onClick={() => deleteBillingMutation.mutate(b.id)}
+                              data-testid={`button-delete-billing-${b.id}`}
+                            >
+                              <Trash2 className="w-4 h-4 text-destructive" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">No expected billings entered yet.</p>
+              )}
+              {billingCollectionsByMonth.size > 0 && (
+                <div className="mt-4">
+                  <h4 className="text-sm font-medium mb-2">Computed AR collections</h4>
+                  <div className="border rounded-lg overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Collection month</TableHead>
+                          <TableHead className="text-right">Expected inflow</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {Array.from(billingCollectionsByMonth.entries())
+                          .sort((a, b) => a[0].localeCompare(b[0]))
+                          .map(([month, amt]) => (
+                            <TableRow key={month} data-testid={`row-collection-${month}`}>
+                              <TableCell>{format(new Date(`${month}-01T00:00:00`), "MMM yyyy")}</TableCell>
+                              <TableCell className="text-right">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            </TableRow>
+                          ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              )}
+              {expectedBillingsData.length > 0 && collectionRatesData.length === 0 && (
+                <p className="mt-3 text-sm text-amber-600 dark:text-amber-500">
+                  Set and save collection percentages on the left so these billings can flow into the forecast.
+                </p>
+              )}
+            </div>
+          </div>
+        </Card>
+
         {forecastData.length > 0 && (
           <Card className="p-6">
             <div className="flex items-center justify-between mb-4">
@@ -1693,22 +1989,31 @@ export default function Forecast() {
               </div>
               <div className="flex items-center border rounded-lg overflow-hidden" data-testid="toggle-view-mode">
                 <Button
-                  variant={viewMode === "weekly" ? "default" : "ghost"}
+                  variant={viewMode === "weekly" && !chart12Weeks ? "default" : "ghost"}
                   size="sm"
-                  onClick={() => setViewMode("weekly")}
+                  onClick={() => { setViewMode("weekly"); setChart12Weeks(false); }}
                   className="rounded-none"
                   data-testid="button-view-weekly"
                 >
                   Weekly
                 </Button>
                 <Button
-                  variant={viewMode === "monthly" ? "default" : "ghost"}
+                  variant={viewMode === "monthly" && !chart12Weeks ? "default" : "ghost"}
                   size="sm"
-                  onClick={() => setViewMode("monthly")}
+                  onClick={() => { setViewMode("monthly"); setChart12Weeks(false); }}
                   className="rounded-none"
                   data-testid="button-view-monthly"
                 >
                   Monthly
+                </Button>
+                <Button
+                  variant={chart12Weeks ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => setChart12Weeks((v) => !v)}
+                  className="rounded-none"
+                  data-testid="button-view-12-weeks"
+                >
+                  12 Weeks
                 </Button>
               </div>
               <Button
@@ -1722,7 +2027,7 @@ export default function Forecast() {
             </div>
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={forecastData}>
+                <LineChart data={chartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                   <XAxis dataKey="periodLabel" stroke="hsl(var(--muted-foreground))" />
                   <YAxis
