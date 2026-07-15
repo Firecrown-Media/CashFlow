@@ -212,6 +212,27 @@ export default function Forecast() {
   const [museumMoveConfirm, setMuseumMoveConfirm] = useState<{ ids: number[]; extraCount: number; vendors: string[] } | null>(null);
   const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
+  // Collapsible section cards below the Forecast Breakdown table
+  const SECTION_CARDS = ["billings", "excel", "cards", "ap-aging", "manual", "typed", "ar-aging", "history"] as const;
+  const [collapsedCards, setCollapsedCards] = useState<Set<string>>(new Set());
+  const allCardsCollapsed = collapsedCards.size >= SECTION_CARDS.length;
+  const toggleCard = (id: string) => setCollapsedCards((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const sectionCardCls = (id: string) => collapsedCards.has(id) ? "p-6 [&>*:not(:first-child)]:hidden" : "p-6";
+  const CardChevron = ({ id }: { id: string }) => (
+    <button
+      type="button"
+      onClick={() => toggleCard(id)}
+      className="inline-flex items-center align-middle mr-1.5 hover:opacity-70"
+      aria-label={collapsedCards.has(id) ? "Expand section" : "Collapse section"}
+      data-testid={`button-collapse-card-${id}`}
+    >
+      {collapsedCards.has(id) ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+    </button>
+  );
   const toggleSection = (key: string) =>
     setCollapsedSections((prev) => {
       const next = new Set(prev);
@@ -2243,8 +2264,21 @@ export default function Forecast() {
         )}
 
         {/* Expected Billings & Collection Curve */}
-        <Card className="p-6">
+        <div className="flex justify-end">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setCollapsedCards(allCardsCollapsed ? new Set() : new Set(SECTION_CARDS))}
+            data-testid="button-toggle-all-sections"
+          >
+            {allCardsCollapsed ? <ChevronDown className="w-4 h-4 mr-2" /> : <ChevronRight className="w-4 h-4 mr-2" />}
+            {allCardsCollapsed ? "Expand all sections below" : "Collapse all sections below"}
+          </Button>
+        </div>
+
+        <Card className={sectionCardCls("billings")}>
           <div className="flex items-center gap-2 mb-1">
+            <CardChevron id="billings" />
             <CalendarDays className="w-5 h-5 text-muted-foreground" />
             <h3 className="text-lg font-semibold" data-testid="text-expected-billings-title">Expected Billings &amp; AR Collections</h3>
           </div>
@@ -2418,9 +2452,10 @@ export default function Forecast() {
         </Card>
 
         {/* Long-term forecast from Excel */}
-        <Card className="p-6">
+        <Card className={sectionCardCls("excel")}>
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div className="flex items-start gap-2">
+              <span className="mt-1"><CardChevron id="excel" /></span>
               <FileSpreadsheet className="w-5 h-5 text-muted-foreground mt-0.5" />
               <div>
                 <h3 className="text-lg font-semibold">Weekly Forecast (from Excel)</h3>
@@ -2828,10 +2863,10 @@ export default function Forecast() {
         </Dialog>
 
         {/* Credit Cards Section */}
-        <Card className="p-6">
+        <Card className={sectionCardCls("cards")}>
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-lg font-semibold">Credit Cards</h3>
+              <h3 className="text-lg font-semibold"><CardChevron id="cards" />Credit Cards</h3>
               <p className="text-sm text-muted-foreground">
                 Manage card limits and move AP bills onto a card. A bill charged to a card leaves the cash forecast and draws down that card's available credit.
               </p>
@@ -3217,10 +3252,10 @@ export default function Forecast() {
         </Dialog>
 
         {/* AP Aging Section */}
-        <Card className="p-6">
+        <Card className={sectionCardCls("ap-aging")}>
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-lg font-semibold">Accounts Payable Aging</h3>
+              <h3 className="text-lg font-semibold"><CardChevron id="ap-aging" />Accounts Payable Aging</h3>
               <p className="text-sm text-muted-foreground">Import AP aging to schedule upcoming payments</p>
             </div>
             <div className="flex items-center gap-2">
@@ -3792,10 +3827,10 @@ export default function Forecast() {
         </Dialog>
 
         {/* Manual Forecast Items Section */}
-        <Card className="p-6">
+        <Card className={sectionCardCls("manual")}>
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-lg font-semibold">Manual forecast items</h3>
+              <h3 className="text-lg font-semibold"><CardChevron id="manual" />Manual forecast items</h3>
               <p className="text-sm text-muted-foreground">Add recurring or one-time money in (expected deposits, owner funding) or money out (Payroll, Credit Cards) not already in AP/AR.</p>
             </div>
             <Button
@@ -3883,10 +3918,10 @@ export default function Forecast() {
         </Card>
 
         {/* Typed Forecast Grid Section */}
-        <Card className="p-6">
+        <Card className={sectionCardCls("typed")}>
           <div className="flex items-center justify-between mb-2">
             <div>
-              <h3 className="text-lg font-semibold">Typed forecast by week</h3>
+              <h3 className="text-lg font-semibold"><CardChevron id="typed" />Typed forecast by week</h3>
               <p className="text-sm text-muted-foreground">Type forecast amounts directly into a grid (categories × weeks), or use "Import from Excel" above. These amounts add to AR/AP and manual items in the weekly forecast.</p>
             </div>
             <Button variant="outline" size="sm" onClick={openGrid} data-testid="button-open-grid">
@@ -4337,10 +4372,10 @@ export default function Forecast() {
         </Dialog>
 
         {/* AR Aging Section */}
-        <Card className="p-6">
+        <Card className={sectionCardCls("ar-aging")}>
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-lg font-semibold">Accounts Receivable Aging</h3>
+              <h3 className="text-lg font-semibold"><CardChevron id="ar-aging" />Accounts Receivable Aging</h3>
               <p className="text-sm text-muted-foreground">Import the aging detail to forecast collections. Optionally import each customer's average days to pay (missing customers default to net 30).</p>
             </div>
             <div className="flex items-center gap-2">
@@ -4486,9 +4521,9 @@ export default function Forecast() {
 
         {/* Customer Payment History */}
         {customerHistory.length > 0 && (
-          <Card className="p-6">
+          <Card className={sectionCardCls("history")}>
             <div className="flex items-center justify-between mb-1">
-              <h3 className="text-lg font-semibold">Customer Payment History</h3>
+              <h3 className="text-lg font-semibold"><CardChevron id="history" />Customer Payment History</h3>
               <span className="text-sm text-muted-foreground" data-testid="text-customer-history-count">{customerHistory.length} customers</span>
             </div>
             <p className="text-sm text-muted-foreground mb-3">Average days each customer takes to pay from the invoice date, imported in the Accounts Receivable Aging section above. Customers without a number default to net 30.</p>
