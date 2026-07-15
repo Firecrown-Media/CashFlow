@@ -198,7 +198,7 @@ export default function Forecast() {
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
   const [bulkCardInput, setBulkCardInput] = useState("");
   const [showBulkCardPicker, setShowBulkCardPicker] = useState(false);
-  const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap", "manual"] as const;
+  const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const toggleSection = (key: string) =>
     setCollapsedSections((prev) => {
@@ -1960,11 +1960,9 @@ export default function Forecast() {
                   new Set(breakdownData.flatMap(p => [
                     ...Object.keys(p.apByCategory),
                     ...Object.keys(p.excelOutByCategory),
+                    ...Object.keys(p.manualByCategory),
                   ]))
                 ).sort((a, b) => a === "Uncategorized" ? 1 : b === "Uncategorized" ? -1 : a.localeCompare(b));
-                const allManualCats = Array.from(
-                  new Set(breakdownData.flatMap(p => Object.keys(p.manualByCategory)))
-                ).sort();
                 const allManualInCats = Array.from(
                   new Set(breakdownData.flatMap(p => Object.keys(p.manualInByCategory)))
                 ).sort();
@@ -2091,8 +2089,8 @@ export default function Forecast() {
                         </TableCell>
                         {breakdownData.map((p, i) => {
                           const allApIds = Object.values(p.apIdsByCategory).flat();
-                          const apTotal = p.apOut + p.excelOut;
-                          const clickable = allApIds.length > 0 || p.excelOut > 0;
+                          const apTotal = p.apOut + p.excelOut + p.manualOut;
+                          const clickable = allApIds.length > 0 || p.excelOut > 0 || p.manualOut > 0;
                           return (
                           <TableCell
                             key={i}
@@ -2111,8 +2109,8 @@ export default function Forecast() {
                           <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
                           {breakdownData.map((p, i) => {
                             const ids = p.apIdsByCategory[cat] || [];
-                            const catTotal = (p.apByCategory[cat] || 0) + (p.excelOutByCategory[cat] || 0);
-                            const clickable = ids.length > 0 || (p.excelOutByCategory[cat] || 0) > 0;
+                            const catTotal = (p.apByCategory[cat] || 0) + (p.excelOutByCategory[cat] || 0) + (p.manualByCategory[cat] || 0);
+                            const clickable = ids.length > 0 || (p.excelOutByCategory[cat] || 0) > 0 || (p.manualByCategory[cat] || 0) > 0;
                             return (
                             <TableCell
                               key={i}
@@ -2126,34 +2124,6 @@ export default function Forecast() {
                           })}
                         </TableRow>
                       ))}
-
-                      {allManualCats.length > 0 && (
-                        <>
-                          <TableRow className="bg-muted/10" data-testid="row-manual-total">
-                            <TableCell className="sticky left-0 bg-muted/10 z-10 text-destructive font-medium">
-                              <button type="button" onClick={() => toggleSection("manual")} className="inline-flex items-center gap-1 pl-6 hover:opacity-70" data-testid="button-collapse-manual">
-                                {collapsedSections.has("manual") ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                                <span>Other Outflows Total</span>
-                              </button>
-                            </TableCell>
-                            {breakdownData.map((p, i) => (
-                              <TableCell key={i} className="text-right font-mono text-destructive font-medium">
-                                {p.manualOut > 0 ? fmt(p.manualOut) : "-"}
-                              </TableCell>
-                            ))}
-                          </TableRow>
-                          {!collapsedSections.has("manual") && allManualCats.map(cat => (
-                            <TableRow key={`manual-${cat}`} data-testid={`row-manual-cat-${cat}`}>
-                              <TableCell className="sticky left-0 bg-background z-10 pl-14 text-muted-foreground text-sm">{cat}</TableCell>
-                              {breakdownData.map((p, i) => (
-                                <TableCell key={i} className="text-right font-mono text-destructive text-sm">
-                                  {p.manualByCategory[cat] ? fmt(p.manualByCategory[cat]) : "-"}
-                                </TableCell>
-                              ))}
-                            </TableRow>
-                          ))}
-                        </>
-                      )}
 
                     </>
                   )}
@@ -2527,6 +2497,14 @@ export default function Forecast() {
                 .filter(([, amt]) => amt > 0)
                 .sort((a, b) => a[0].localeCompare(b[0]));
               const apForecastTotal = apForecastRows.reduce((s, [, amt]) => s + amt, 0);
+              // Manual/recurring outflow items (Payroll, Rent, etc.) for this
+              // period, shown alongside bills and typed forecast rows.
+              const apManualRows = (drilldownCategory === "__all__"
+                ? Object.entries(period.manualByCategory)
+                : Object.entries(period.manualByCategory).filter(([cat]) => cat === (drilldownCategory || "")))
+                .filter(([, amt]) => amt > 0)
+                .sort((a, b) => a[0].localeCompare(b[0]));
+              const apManualTotal = apManualRows.reduce((s, [, amt]) => s + amt, 0);
               const sortedApBills = [...apBills].sort((a, b) => {
                 if (!drilldownSortKey) return 0;
                 const dir = drilldownSortDir === "asc" ? 1 : -1;
@@ -2651,6 +2629,19 @@ export default function Forecast() {
                             </TableCell>
                           </TableRow>
                         ))}
+                        {apManualRows.map(([label, amt]) => (
+                          <TableRow key={`manual-out-${label}`} data-testid={`drilldown-ap-manual-${label}`} className="bg-muted/20">
+                            <TableCell className="font-medium">{label}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="text-[10px] font-normal">Recurring</Badge>
+                            </TableCell>
+                            {drilldownCategory === "__all__" && <TableCell className="text-sm">{label}</TableCell>}
+                            <TableCell className="font-mono text-muted-foreground">—</TableCell>
+                            <TableCell className="text-right font-mono text-destructive">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="text-right font-mono text-destructive">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="font-mono text-muted-foreground">—</TableCell>
+                          </TableRow>
+                        ))}
                       </TableBody>
                     </Table>
                     <div className="flex justify-end gap-6 mt-3 px-4 pb-2 text-sm font-semibold text-destructive">
@@ -2662,8 +2653,13 @@ export default function Forecast() {
                           Forecast: <span className="ml-1 font-mono">${apForecastTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                         </div>
                       )}
+                      {apManualTotal > 0 && (
+                        <div>
+                          Recurring: <span className="ml-1 font-mono">${apManualTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                        </div>
+                      )}
                       <div>
-                        Paid This Period: <span className="ml-1 font-mono">${(Math.round((apBills.reduce((s, ap) => s + (apAmountsById[ap.id] || 0), 0) + apForecastTotal) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                        Paid This Period: <span className="ml-1 font-mono">${(Math.round((apBills.reduce((s, ap) => s + (apAmountsById[ap.id] || 0), 0) + apForecastTotal + apManualTotal) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                       </div>
                     </div>
                   </div>
