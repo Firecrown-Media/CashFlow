@@ -1805,181 +1805,6 @@ export default function Forecast() {
         </div>
 
         {/* Cash Forecast Chart */}
-        {/* Expected Billings & Collection Curve */}
-        <Card className="p-6">
-          <div className="flex items-center gap-2 mb-1">
-            <CalendarDays className="w-5 h-5 text-muted-foreground" />
-            <h3 className="text-lg font-semibold" data-testid="text-expected-billings-title">Expected Billings &amp; AR Collections</h3>
-          </div>
-          <p className="text-sm text-muted-foreground mb-4">
-            Enter how much you expect to bill each month and what percent gets collected in each following month.
-            The computed collections flow into the forecast below as "Expected AR Collections" inflows.
-          </p>
-          <div className="grid gap-6 lg:grid-cols-2">
-            {/* Collection curve */}
-            <div>
-              <h4 className="text-sm font-medium mb-2">Collection % by month</h4>
-              <div className="grid grid-cols-3 gap-2">
-                {Array.from({ length: 12 }, (_, i) => {
-                  const saved = collectionRatesData.find((r) => r.monthOffset === i);
-                  const value = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
-                  return (
-                    <div key={i}>
-                      <Label className="text-xs text-muted-foreground">
-                        {i === 0 ? "Billing month" : i === 1 ? "1 month later" : `${i} months later`}
-                      </Label>
-                      <div className="relative">
-                        <Input
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="1"
-                          placeholder="0"
-                          value={value}
-                          onChange={(e) => { setRateDraft((prev) => ({ ...prev, [i]: e.target.value })); setRatesDirty(true); }}
-                          className="pr-7"
-                          data-testid={`input-collection-rate-${i}`}
-                        />
-                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">%</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              {(() => {
-                const total = Array.from({ length: 12 }, (_, i) => {
-                  const saved = collectionRatesData.find((r) => r.monthOffset === i);
-                  const v = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
-                  const n = parseFloat(v);
-                  return Number.isFinite(n) ? n : 0;
-                }).reduce((s, v) => s + v, 0);
-                return (
-                  <div className={`mt-2 text-sm ${total > 100 ? "text-destructive" : "text-muted-foreground"}`} data-testid="text-collection-rate-total">
-                    Total: {total.toFixed(0)}% {total > 100 ? "— can't exceed 100%" : total < 100 && total > 0 ? `(${(100 - total).toFixed(0)}% assumed uncollected)` : ""}
-                  </div>
-                );
-              })()}
-              <Button
-                size="sm"
-                className="mt-3"
-                disabled={!ratesDirty || saveRatesMutation.isPending}
-                onClick={() => {
-                  const rates = Array.from({ length: 12 }, (_, i) => {
-                    const saved = collectionRatesData.find((r) => r.monthOffset === i);
-                    const v = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
-                    const n = parseFloat(v);
-                    return { monthOffset: i, percent: Number.isFinite(n) ? n : 0 };
-                  });
-                  saveRatesMutation.mutate(rates);
-                }}
-                data-testid="button-save-collection-rates"
-              >
-                {saveRatesMutation.isPending ? "Saving..." : "Save Percentages"}
-              </Button>
-            </div>
-
-            {/* Billings entry + list */}
-            <div>
-              <h4 className="text-sm font-medium mb-2">Expected billings by month</h4>
-              <div className="flex items-end gap-2 mb-3">
-                <div>
-                  <Label className="text-xs text-muted-foreground">Month</Label>
-                  <Input
-                    type="month"
-                    value={billingMonthInput}
-                    onChange={(e) => setBillingMonthInput(e.target.value)}
-                    data-testid="input-billing-month"
-                  />
-                </div>
-                <div className="flex-1">
-                  <Label className="text-xs text-muted-foreground">Expected billings ($)</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="0.00"
-                    value={billingAmountInput}
-                    onChange={(e) => setBillingAmountInput(e.target.value)}
-                    data-testid="input-billing-amount"
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  disabled={!billingMonthInput || billingAmountInput === "" || saveBillingMutation.isPending}
-                  onClick={() => saveBillingMutation.mutate({ month: billingMonthInput, amount: billingAmountInput })}
-                  data-testid="button-add-billing"
-                >
-                  <Plus className="w-4 h-4 mr-1" /> Save
-                </Button>
-              </div>
-              {expectedBillingsData.length > 0 ? (
-                <div className="border rounded-lg overflow-hidden">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Month</TableHead>
-                        <TableHead className="text-right">Billings</TableHead>
-                        <TableHead className="w-10"></TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {expectedBillingsData.map((b) => (
-                        <TableRow key={b.id} data-testid={`row-billing-${b.id}`}>
-                          <TableCell>{format(new Date(`${b.month}-01T00:00:00`), "MMM yyyy")}</TableCell>
-                          <TableCell className="text-right">${Number(b.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
-                          <TableCell>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7"
-                              onClick={() => deleteBillingMutation.mutate(b.id)}
-                              data-testid={`button-delete-billing-${b.id}`}
-                            >
-                              <Trash2 className="w-4 h-4 text-destructive" />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">No expected billings entered yet.</p>
-              )}
-              {billingCollectionsByMonth.size > 0 && (
-                <div className="mt-4">
-                  <h4 className="text-sm font-medium mb-2">Computed AR collections</h4>
-                  <div className="border rounded-lg overflow-hidden">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Collection month</TableHead>
-                          <TableHead className="text-right">Expected inflow</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {Array.from(billingCollectionsByMonth.entries())
-                          .sort((a, b) => a[0].localeCompare(b[0]))
-                          .map(([month, amt]) => (
-                            <TableRow key={month} data-testid={`row-collection-${month}`}>
-                              <TableCell>{format(new Date(`${month}-01T00:00:00`), "MMM yyyy")}</TableCell>
-                              <TableCell className="text-right">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
-                            </TableRow>
-                          ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                </div>
-              )}
-              {expectedBillingsData.length > 0 && collectionRatesData.length === 0 && (
-                <p className="mt-3 text-sm text-amber-600 dark:text-amber-500">
-                  Set and save collection percentages on the left so these billings can flow into the forecast.
-                </p>
-              )}
-            </div>
-          </div>
-        </Card>
-
         {forecastData.length > 0 && (
           <Card className="p-6">
             <div className="flex items-center justify-between mb-4">
@@ -2343,6 +2168,181 @@ export default function Forecast() {
             )}
           </Card>
         )}
+
+        {/* Expected Billings & Collection Curve */}
+        <Card className="p-6">
+          <div className="flex items-center gap-2 mb-1">
+            <CalendarDays className="w-5 h-5 text-muted-foreground" />
+            <h3 className="text-lg font-semibold" data-testid="text-expected-billings-title">Expected Billings &amp; AR Collections</h3>
+          </div>
+          <p className="text-sm text-muted-foreground mb-4">
+            Enter how much you expect to bill each month and what percent gets collected in each following month.
+            The computed collections flow into the forecast below as "Expected AR Collections" inflows.
+          </p>
+          <div className="grid gap-6 lg:grid-cols-2">
+            {/* Collection curve */}
+            <div>
+              <h4 className="text-sm font-medium mb-2">Collection % by month</h4>
+              <div className="grid grid-cols-3 gap-2">
+                {Array.from({ length: 12 }, (_, i) => {
+                  const saved = collectionRatesData.find((r) => r.monthOffset === i);
+                  const value = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
+                  return (
+                    <div key={i}>
+                      <Label className="text-xs text-muted-foreground">
+                        {i === 0 ? "Billing month" : i === 1 ? "1 month later" : `${i} months later`}
+                      </Label>
+                      <div className="relative">
+                        <Input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          placeholder="0"
+                          value={value}
+                          onChange={(e) => { setRateDraft((prev) => ({ ...prev, [i]: e.target.value })); setRatesDirty(true); }}
+                          className="pr-7"
+                          data-testid={`input-collection-rate-${i}`}
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">%</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {(() => {
+                const total = Array.from({ length: 12 }, (_, i) => {
+                  const saved = collectionRatesData.find((r) => r.monthOffset === i);
+                  const v = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
+                  const n = parseFloat(v);
+                  return Number.isFinite(n) ? n : 0;
+                }).reduce((s, v) => s + v, 0);
+                return (
+                  <div className={`mt-2 text-sm ${total > 100 ? "text-destructive" : "text-muted-foreground"}`} data-testid="text-collection-rate-total">
+                    Total: {total.toFixed(0)}% {total > 100 ? "— can't exceed 100%" : total < 100 && total > 0 ? `(${(100 - total).toFixed(0)}% assumed uncollected)` : ""}
+                  </div>
+                );
+              })()}
+              <Button
+                size="sm"
+                className="mt-3"
+                disabled={!ratesDirty || saveRatesMutation.isPending}
+                onClick={() => {
+                  const rates = Array.from({ length: 12 }, (_, i) => {
+                    const saved = collectionRatesData.find((r) => r.monthOffset === i);
+                    const v = rateDraft[i] ?? (saved ? String(Number(saved.percent)) : "");
+                    const n = parseFloat(v);
+                    return { monthOffset: i, percent: Number.isFinite(n) ? n : 0 };
+                  });
+                  saveRatesMutation.mutate(rates);
+                }}
+                data-testid="button-save-collection-rates"
+              >
+                {saveRatesMutation.isPending ? "Saving..." : "Save Percentages"}
+              </Button>
+            </div>
+
+            {/* Billings entry + list */}
+            <div>
+              <h4 className="text-sm font-medium mb-2">Expected billings by month</h4>
+              <div className="flex items-end gap-2 mb-3">
+                <div>
+                  <Label className="text-xs text-muted-foreground">Month</Label>
+                  <Input
+                    type="month"
+                    value={billingMonthInput}
+                    onChange={(e) => setBillingMonthInput(e.target.value)}
+                    data-testid="input-billing-month"
+                  />
+                </div>
+                <div className="flex-1">
+                  <Label className="text-xs text-muted-foreground">Expected billings ($)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={billingAmountInput}
+                    onChange={(e) => setBillingAmountInput(e.target.value)}
+                    data-testid="input-billing-amount"
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  disabled={!billingMonthInput || billingAmountInput === "" || saveBillingMutation.isPending}
+                  onClick={() => saveBillingMutation.mutate({ month: billingMonthInput, amount: billingAmountInput })}
+                  data-testid="button-add-billing"
+                >
+                  <Plus className="w-4 h-4 mr-1" /> Save
+                </Button>
+              </div>
+              {expectedBillingsData.length > 0 ? (
+                <div className="border rounded-lg overflow-hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Month</TableHead>
+                        <TableHead className="text-right">Billings</TableHead>
+                        <TableHead className="w-10"></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {expectedBillingsData.map((b) => (
+                        <TableRow key={b.id} data-testid={`row-billing-${b.id}`}>
+                          <TableCell>{format(new Date(`${b.month}-01T00:00:00`), "MMM yyyy")}</TableCell>
+                          <TableCell className="text-right">${Number(b.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                          <TableCell>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7"
+                              onClick={() => deleteBillingMutation.mutate(b.id)}
+                              data-testid={`button-delete-billing-${b.id}`}
+                            >
+                              <Trash2 className="w-4 h-4 text-destructive" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">No expected billings entered yet.</p>
+              )}
+              {billingCollectionsByMonth.size > 0 && (
+                <div className="mt-4">
+                  <h4 className="text-sm font-medium mb-2">Computed AR collections</h4>
+                  <div className="border rounded-lg overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Collection month</TableHead>
+                          <TableHead className="text-right">Expected inflow</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {Array.from(billingCollectionsByMonth.entries())
+                          .sort((a, b) => a[0].localeCompare(b[0]))
+                          .map(([month, amt]) => (
+                            <TableRow key={month} data-testid={`row-collection-${month}`}>
+                              <TableCell>{format(new Date(`${month}-01T00:00:00`), "MMM yyyy")}</TableCell>
+                              <TableCell className="text-right">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                            </TableRow>
+                          ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              )}
+              {expectedBillingsData.length > 0 && collectionRatesData.length === 0 && (
+                <p className="mt-3 text-sm text-amber-600 dark:text-amber-500">
+                  Set and save collection percentages on the left so these billings can flow into the forecast.
+                </p>
+              )}
+            </div>
+          </div>
+        </Card>
 
         {/* Long-term forecast from Excel */}
         <Card className="p-6">
