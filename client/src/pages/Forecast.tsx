@@ -27,6 +27,17 @@ const MONTH_NAMES: Record<string, number> = {
   sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
 };
 
+// Parse a stored date (e.g. "2026-06-21T00:00:00.000Z") as a plain LOCAL
+// calendar date at midnight. Timestamps come back as midnight UTC, which in
+// timezones behind UTC is the previous evening — shifting a Sunday item onto
+// Saturday and making weekly/monthly buckets disagree at month boundaries.
+function parseLocalDate(value: string | Date): Date {
+  const s = value instanceof Date ? value.toISOString() : String(value);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return new Date(s);
+}
+
 // Sunday-based week start as "YYYY-MM-DD" — matches how the weekly cash-flow
 // view buckets events (getDay()-based Sunday start), so typed weekly amounts
 // land in the same period as the invoice/manual events.
@@ -1279,7 +1290,7 @@ export default function Forecast() {
         (cid ? customerHistoryByCompanyId.get(cid) : undefined) ??
         customerHistoryMap.get(normalizeVendorKey(ar.customerName)) ??
         30;
-      const projectedCollectionDate = addDays(new Date(ar.invoiceDate), avgDaysToPay);
+      const projectedCollectionDate = addDays(parseLocalDate(ar.invoiceDate), avgDaysToPay);
       return { ...ar, projectedCollectionDate, avgDaysToPay };
     });
   }, [arAgingData, customerHistoryByCompanyId, customerHistoryMap]);
@@ -1300,7 +1311,7 @@ export default function Forecast() {
       if (ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) return;
       if (isExcludedArPub(ar.pubs)) return;
       if (uncollectableSet.has(normalizeVendorKey(ar.customerName))) return;
-      const collDate = new Date(ar.projectedCollectionDate);
+      const collDate = new Date(ar.projectedCollectionDate.getTime());
       if (collDate < today) collDate.setTime(today.getTime());
       events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, manualIn: 0, arId: ar.id });
     });
@@ -1323,7 +1334,7 @@ export default function Forecast() {
         // the bill's category and id (for drilldown).
         let planned = 0;
         plan.forEach(inst => {
-          const payDate = new Date(inst.payDate);
+          const payDate = parseLocalDate(inst.payDate);
           if (payDate < today) payDate.setTime(today.getTime());
           const amt = Number(inst.amount);
           planned += amt;
@@ -1333,20 +1344,20 @@ export default function Forecast() {
         // date so the full balance is never dropped from the forecast.
         const remainder = Math.round((Number(ap.amount) - planned) * 100) / 100;
         if (remainder > 0.005) {
-          const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
+          const payDate = ap.overridePayDate ? parseLocalDate(ap.overridePayDate) : parseLocalDate(ap.dueDate);
           if (payDate < today) payDate.setTime(today.getTime());
           events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName });
         }
         return;
       }
-      const payDate = ap.overridePayDate ? new Date(ap.overridePayDate) : new Date(ap.dueDate);
+      const payDate = ap.overridePayDate ? parseLocalDate(ap.overridePayDate) : parseLocalDate(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
       events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName });
     });
 
     manualOutflowsData.forEach(outflow => {
       const amount = Number(outflow.amount);
-      const start = new Date(outflow.startDate);
+      const start = parseLocalDate(outflow.startDate);
       const isInflow = outflow.direction === "inflow";
       // Group label: prefer the user-set category, else fall back to the item name.
       const label = (outflow.category && outflow.category.trim()) || outflow.name;
@@ -1359,7 +1370,7 @@ export default function Forecast() {
         if (d < today) d.setTime(today.getTime());
         events.push(mkEvent(d));
       } else if (["weekly", "biweekly", "bimonthly", "monthly"].includes(outflow.frequency)) {
-        const end = outflow.endDate ? new Date(outflow.endDate) : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
+        const end = outflow.endDate ? parseLocalDate(outflow.endDate) : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
         // Step from the ORIGINAL start date so the cadence (day of week /
         // day of month) is preserved; past occurrences are simply skipped
         // instead of re-anchoring the schedule to today (which would shift
@@ -1393,7 +1404,7 @@ export default function Forecast() {
     creditCardPaymentsData.forEach(p => {
       const amount = Number(p.amount);
       if (!(amount > 0)) return;
-      const payDate = new Date(p.payDate);
+      const payDate = parseLocalDate(p.payDate);
       if (payDate < today) payDate.setTime(today.getTime());
       events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: "Credit Card Payments" });
     });
@@ -1449,7 +1460,7 @@ export default function Forecast() {
     // Bucket scheduled paydowns by pay-date month (past dates fold into current).
     const paymentsByMonth = new Map<string, number>();
     (paymentsByCard.get(timelineCard.id) || []).forEach(p => {
-      const payDate = startOfMonth(new Date(p.payDate));
+      const payDate = startOfMonth(parseLocalDate(p.payDate));
       let key = monthKey(payDate);
       if (key < currentKey) key = currentKey;
       paymentsByMonth.set(key, (paymentsByMonth.get(key) || 0) + Number(p.amount));
