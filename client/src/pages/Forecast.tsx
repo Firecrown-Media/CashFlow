@@ -13,12 +13,12 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2, Landmark } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2, Landmark, ShieldAlert } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
+import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApMustPayBill, MustPayLabel, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
 import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
@@ -281,6 +281,7 @@ export default function Forecast() {
   const [outflowDirection, setOutflowDirection] = useState<"inflow" | "outflow">("outflow");
   const [outflowCategory, setOutflowCategory] = useState("");
   const [outflowFrequency, setOutflowFrequency] = useState("once");
+  const [outflowMustPay, setOutflowMustPay] = useState(false);
   const [outflowStartDate, setOutflowStartDate] = useState("");
   const [outflowEndDate, setOutflowEndDate] = useState("");
   // Typed by-period forecast grid
@@ -378,6 +379,75 @@ export default function Forecast() {
     const key = `${normalizeVendorKey(vendorName)}||${invoiceNumber.trim()}`;
     if (paidSet.has(key)) unmarkPaidMutation.mutate({ vendorName, invoiceNumber });
     else markPaidMutation.mutate({ vendorName, invoiceNumber });
+  };
+
+  const { data: mustPayBills = [] } = useQuery<ApMustPayBill[]>({
+    queryKey: ["/api/ap-must-pay"],
+  });
+
+  // Normalized set of bills flagged as "must pay" (vendor + invoice number).
+  // Must-pay outflows drive the second, must-pay-only ending balance.
+  const mustPaySet = useMemo(
+    () => new Set(mustPayBills.map((p) => `${normalizeVendorKey(p.vendorName)}||${p.invoiceNumber.trim()}`)),
+    [mustPayBills],
+  );
+
+  const markMustPayMutation = useMutation({
+    mutationFn: async ({ vendorName, invoiceNumber }: { vendorName: string; invoiceNumber: string }) => {
+      await apiRequest("POST", "/api/ap-must-pay", { vendorName, invoiceNumber });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-must-pay"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to flag bill as must-pay", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const unmarkMustPayMutation = useMutation({
+    mutationFn: async ({ vendorName, invoiceNumber }: { vendorName: string; invoiceNumber: string }) => {
+      await apiRequest("DELETE", "/api/ap-must-pay", { vendorName, invoiceNumber });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-must-pay"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to unflag bill", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const toggleMustPay = (vendorName: string, invoiceNumber: string) => {
+    const key = `${normalizeVendorKey(vendorName)}||${invoiceNumber.trim()}`;
+    if (mustPaySet.has(key)) unmarkMustPayMutation.mutate({ vendorName, invoiceNumber });
+    else markMustPayMutation.mutate({ vendorName, invoiceNumber });
+  };
+
+  const { data: mustPayLabelsData = [] } = useQuery<MustPayLabel[]>({
+    queryKey: ["/api/must-pay-labels"],
+  });
+
+  // Normalized set of typed-forecast outflow labels flagged as must-pay
+  // (e.g. Payroll rows imported from Excel).
+  const mustPayLabelSet = useMemo(
+    () => new Set(mustPayLabelsData.map((l) => normalizeVendorKey(l.label))),
+    [mustPayLabelsData],
+  );
+
+  const toggleMustPayLabelMutation = useMutation({
+    mutationFn: async ({ label, flagged }: { label: string; flagged: boolean }) => {
+      if (flagged) await apiRequest("DELETE", "/api/must-pay-labels", { label });
+      else await apiRequest("POST", "/api/must-pay-labels", { label });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/must-pay-labels"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update must-pay flag", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const toggleMustPayLabel = (label: string) => {
+    toggleMustPayLabelMutation.mutate({ label, flagged: mustPayLabelSet.has(normalizeVendorKey(label)) });
   };
 
   const { data: manualOutflowsData = [] } = useQuery<ManualOutflow[]>({
@@ -933,6 +1003,7 @@ export default function Forecast() {
     setOutflowDirection("outflow");
     setOutflowCategory("");
     setOutflowFrequency("once");
+    setOutflowMustPay(false);
     setOutflowStartDate("");
     setOutflowEndDate("");
   };
@@ -949,13 +1020,14 @@ export default function Forecast() {
     setOutflowDirection(item.direction === "inflow" ? "inflow" : "outflow");
     setOutflowCategory(item.category || "");
     setOutflowFrequency(item.frequency);
+    setOutflowMustPay(!!item.mustPay);
     setOutflowStartDate(format(new Date(item.startDate), "yyyy-MM-dd"));
     setOutflowEndDate(item.endDate ? format(new Date(item.endDate), "yyyy-MM-dd") : "");
     setShowAddOutflow(true);
   };
 
   const addOutflowMutation = useMutation({
-    mutationFn: async (data: { name: string; amount: string; direction: string; category: string | null; frequency: string; startDate: string; endDate?: string }) => {
+    mutationFn: async (data: { name: string; amount: string; direction: string; category: string | null; frequency: string; mustPay: boolean; startDate: string; endDate?: string }) => {
       const res = await apiRequest("POST", "/api/manual-outflows", data);
       return res.json();
     },
@@ -970,7 +1042,7 @@ export default function Forecast() {
   });
 
   const updateOutflowMutation = useMutation({
-    mutationFn: async ({ id, ...data }: { id: number; name: string; amount: string; direction: string; category: string | null; frequency: string; startDate: string; endDate?: string | null }) => {
+    mutationFn: async ({ id, ...data }: { id: number; name: string; amount: string; direction: string; category: string | null; frequency: string; mustPay: boolean; startDate: string; endDate?: string | null }) => {
       const res = await apiRequest("PATCH", `/api/manual-outflows/${id}`, data);
       return res.json();
     },
@@ -991,6 +1063,7 @@ export default function Forecast() {
       direction: outflowDirection,
       category: outflowCategory.trim() || null,
       frequency: outflowFrequency,
+      mustPay: outflowDirection === "outflow" ? outflowMustPay : false,
       startDate: outflowStartDate,
       endDate: outflowEndDate || null,
     };
@@ -1322,7 +1395,7 @@ export default function Forecast() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; manualIn: number; apCategory?: string; manualCategory?: string; manualInCategory?: string; apId?: number; arId?: number; apVendor?: string }> = [];
+    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; manualIn: number; apCategory?: string; manualCategory?: string; manualInCategory?: string; apId?: number; arId?: number; apVendor?: string; mustPay?: boolean }> = [];
 
     arWithProjectedDates.forEach(ar => {
       // In-collections invoices, written-off invoices, credit balances
@@ -1349,6 +1422,9 @@ export default function Forecast() {
       // cash forecast outflows entirely.
       if (paidSet.has(paidKey)) return;
       const planKey = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
+      // Bills flagged as "must pay" feed the must-pay-only ending balance.
+      // Installments and the remainder inherit the bill's flag.
+      const isMustPay = mustPaySet.has(paidKey);
       const plan = installmentsByInvoice.get(planKey);
       if (plan && plan.length > 0) {
         // Bill has a payment plan: emit one outflow per installment, keeping
@@ -1359,7 +1435,7 @@ export default function Forecast() {
           if (payDate < today) payDate.setTime(today.getTime());
           const amt = Number(inst.amount);
           planned += amt;
-          events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName });
+          events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
         });
         // Any unscheduled remainder still falls due at the bill's normal pay
         // date so the full balance is never dropped from the forecast.
@@ -1367,13 +1443,13 @@ export default function Forecast() {
         if (remainder > 0.005) {
           const payDate = ap.overridePayDate ? parseLocalDate(ap.overridePayDate) : parseLocalDate(ap.dueDate);
           if (payDate < today) payDate.setTime(today.getTime());
-          events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName });
+          events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
         }
         return;
       }
       const payDate = ap.overridePayDate ? parseLocalDate(ap.overridePayDate) : parseLocalDate(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName });
+      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
     });
 
     manualOutflowsData.forEach(outflow => {
@@ -1384,7 +1460,7 @@ export default function Forecast() {
       const label = (outflow.category && outflow.category.trim()) || outflow.name;
       const mkEvent = (date: Date) => isInflow
         ? { date, arIn: 0, apOut: 0, manualOut: 0, manualIn: amount, manualInCategory: label }
-        : { date, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: label };
+        : { date, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: label, mustPay: outflow.mustPay };
 
       if (outflow.frequency === "once") {
         const d = new Date(start);
@@ -1431,7 +1507,7 @@ export default function Forecast() {
     });
 
     return events;
-  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet, creditCardPaymentsData, creditCardsData]);
+  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet, mustPaySet, creditCardPaymentsData, creditCardsData]);
 
   // Per-card credit usage: bills charged to each card consume its available
   // credit, but scheduled paydowns pay the card off and restore the limit.
@@ -1568,7 +1644,7 @@ export default function Forecast() {
     if (scopedEvents.length === 0 && excelWeeks.size === 0 && billingMonths.size === 0) return [];
 
     const emptyPeriod = (periodStart: Date) => ({
-      periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, manualIn: 0,
+      periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, manualIn: 0, mustPayOut: 0,
       apByCategory: {} as Record<string, number>, manualByCategory: {} as Record<string, number>,
       manualInByCategory: {} as Record<string, number>,
       apIdsByCategory: {} as Record<string, number[]>, arIds: [] as number[],
@@ -1602,6 +1678,9 @@ export default function Forecast() {
       period.apOut += event.apOut;
       period.manualOut += event.manualOut;
       period.manualIn += event.manualIn;
+      // Must-pay outflows (flagged AP bills + must-pay manual items) feed the
+      // stricter "pay only what we must" ending balance.
+      if (event.mustPay) period.mustPayOut += event.apOut + event.manualOut;
       if (event.apOut > 0 && event.apCategory) {
         period.apByCategory[event.apCategory] = (period.apByCategory[event.apCategory] || 0) + event.apOut;
         if (event.apId != null) {
@@ -1637,7 +1716,12 @@ export default function Forecast() {
         for (const row of rows) {
           const amt = Number(row.amount);
           if (amt >= 0) period.excelInByCategory[row.label] = (period.excelInByCategory[row.label] || 0) + amt;
-          else period.excelOutByCategory[row.label] = (period.excelOutByCategory[row.label] || 0) + Math.abs(amt);
+          else {
+            period.excelOutByCategory[row.label] = (period.excelOutByCategory[row.label] || 0) + Math.abs(amt);
+            // Typed-forecast outflow labels flagged as must-pay (e.g. Payroll)
+            // also count toward the must-pay-only ending balance.
+            if (mustPayLabelSet.has(normalizeVendorKey(row.label))) period.mustPayOut += Math.abs(amt);
+          }
         }
       }
     }
@@ -1676,6 +1760,9 @@ export default function Forecast() {
       .sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
 
     let runningBalance = currentBalance;
+    // Second cascading balance: what the bank looks like if ONLY must-pay
+    // outflows are funded (all inflows still arrive as projected).
+    let runningMustPay = currentBalance;
     return sortedPeriods.map(([, period]) => {
       const round = (v: number) => parseFloat(v.toFixed(2));
       const excelIn = Object.values(period.excelInByCategory).reduce((s, v) => s + v, 0);
@@ -1687,6 +1774,8 @@ export default function Forecast() {
       const net = totalIn - totalOut;
       const beginningBalance = runningBalance;
       runningBalance += net;
+      const mustPayOut = period.mustPayOut;
+      runningMustPay += totalIn - mustPayOut;
       const apByCategory: Record<string, number> = {};
       for (const [cat, amt] of Object.entries(period.apByCategory)) {
         apByCategory[cat] = round(amt);
@@ -1731,6 +1820,9 @@ export default function Forecast() {
         excelOutByCategory,
         net: round(net),
         endingBalance: round(runningBalance),
+        mustPayOut: round(mustPayOut),
+        otherOut: round(totalOut - mustPayOut),
+        endingMustPayBalance: round(runningMustPay),
       };
     });
   };
@@ -1738,21 +1830,21 @@ export default function Forecast() {
   // Full, unfiltered forecast — powers the summary metrics and projection chart.
   const forecastData = useMemo(
     () => computeForecast(""),
-    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth],
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, mustPayLabelSet],
   );
 
   // Chart-only series: when the 12-week toggle is on, the projection graph
   // shows the next 12 weeks (always weekly, regardless of the table view).
   const chartData = useMemo(
     () => (chart12Weeks ? computeForecast("", "weekly").slice(0, 12) : forecastData),
-    [chart12Weeks, bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, forecastData],
+    [chart12Weeks, bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, forecastData, mustPayLabelSet],
   );
 
   // Forecast scoped to the selected vendor (if any) — powers only the breakdown
   // table. Falls back to the full forecast when no vendor is selected.
   const breakdownData = useMemo(
     () => (breakdownVendor ? computeForecast(normalizeVendorKey(breakdownVendor)) : forecastData),
-    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, breakdownVendor, forecastData],
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, breakdownVendor, forecastData, mustPayLabelSet],
   );
 
   const breakdownVendorOptions = useMemo(() => {
@@ -2174,6 +2266,31 @@ export default function Forecast() {
                     <TableCell className={`${totalCellCls} text-destructive`} data-testid="total-outflows">{fmt(sum(p => p.totalOut))}</TableCell>
                   </TableRow>
 
+                  {/* Must-pay vs other split of the outflows */}
+                  <TableRow data-testid="row-must-pay-outflows">
+                    <TableCell className="sticky left-0 bg-background z-10 pl-6 text-sm font-medium text-destructive">
+                      <span className="inline-flex items-center gap-1">
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        Must-Pay Outflows
+                      </span>
+                    </TableCell>
+                    {breakdownData.map((p, i) => (
+                      <TableCell key={i} className="text-right font-mono text-destructive text-sm" data-testid={`cell-must-pay-out-${i}`}>
+                        {p.mustPayOut > 0 ? fmt(p.mustPayOut) : "-"}
+                      </TableCell>
+                    ))}
+                    <TableCell className={`${totalCellCls} text-destructive text-sm`} data-testid="total-must-pay-outflows">{fmt(sum(p => p.mustPayOut))}</TableCell>
+                  </TableRow>
+                  <TableRow data-testid="row-other-outflows">
+                    <TableCell className="sticky left-0 bg-background z-10 pl-6 text-sm text-muted-foreground">Other Outflows (pay if cash allows)</TableCell>
+                    {breakdownData.map((p, i) => (
+                      <TableCell key={i} className="text-right font-mono text-muted-foreground text-sm" data-testid={`cell-other-out-${i}`}>
+                        {p.otherOut > 0 ? fmt(p.otherOut) : "-"}
+                      </TableCell>
+                    ))}
+                    <TableCell className={`${totalCellCls} text-muted-foreground text-sm`} data-testid="total-other-outflows">{fmt(sum(p => p.otherOut))}</TableCell>
+                  </TableRow>
+
                   {!collapsedSections.has("outflows") && (
                     <>
                       <TableRow className="bg-muted/10" data-testid="row-ap-total">
@@ -2244,13 +2361,30 @@ export default function Forecast() {
 
                   {!breakdownVendor && (
                   <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-ending-balance">
-                    <TableCell className="sticky left-0 bg-muted/30 z-10">Ending Balance</TableCell>
+                    <TableCell className="sticky left-0 bg-muted/30 z-10">Ending Balance (all paid)</TableCell>
                     {breakdownData.map((p, i) => (
                       <TableCell key={i} className={`text-right font-mono font-bold ${p.endingBalance >= 0 ? "text-foreground" : "text-destructive"}`}>
                         {fmt(p.endingBalance)}
                       </TableCell>
                     ))}
                     <TableCell className={`${totalCellCls} font-bold ${breakdownData[breakdownData.length - 1].endingBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid="total-ending-balance">{fmt(breakdownData[breakdownData.length - 1].endingBalance)}</TableCell>
+                  </TableRow>
+                  )}
+
+                  {!breakdownVendor && (
+                  <TableRow className="bg-muted/30 font-semibold" data-testid="row-ending-balance-must-pay">
+                    <TableCell className="sticky left-0 bg-muted/30 z-10">
+                      <span className="inline-flex items-center gap-1">
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        Ending Balance (must-pay only)
+                      </span>
+                    </TableCell>
+                    {breakdownData.map((p, i) => (
+                      <TableCell key={i} className={`text-right font-mono font-bold ${p.endingMustPayBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid={`cell-ending-must-pay-${i}`}>
+                        {fmt(p.endingMustPayBalance)}
+                      </TableCell>
+                    ))}
+                    <TableCell className={`${totalCellCls} font-bold ${breakdownData[breakdownData.length - 1].endingMustPayBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid="total-ending-balance-must-pay">{fmt(breakdownData[breakdownData.length - 1].endingMustPayBalance)}</TableCell>
                   </TableRow>
                   )}
                 </TableBody>
@@ -2684,7 +2818,24 @@ export default function Forecast() {
                       <TableBody>
                         {sortedApBills.map(ap => (
                           <TableRow key={ap.id} data-testid={`drilldown-ap-${ap.id}`}>
-                            <TableCell className="font-medium">{ap.vendorName}</TableCell>
+                            <TableCell className="font-medium">
+                              <div className="flex items-center gap-1.5">
+                                <span>{ap.vendorName}</span>
+                                {mustPaySet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`) && (
+                                  <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-600 dark:border-amber-400 dark:text-amber-400" data-testid={`badge-drilldown-must-pay-${ap.id}`}>Must Pay</Badge>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className={`h-5 w-5 ${mustPaySet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`) ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`}
+                                  title="Toggle must-pay flag"
+                                  onClick={() => toggleMustPay(ap.vendorName, ap.invoiceNumber)}
+                                  data-testid={`button-drilldown-must-pay-${ap.id}`}
+                                >
+                                  <ShieldAlert className="w-3 h-3" />
+                                </Button>
+                              </div>
+                            </TableCell>
                             <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
                             {drilldownCategory === "__all__" && <TableCell className="text-sm">{ap.category || "—"}</TableCell>}
                             <TableCell className="font-mono text-muted-foreground">{format(new Date(ap.dueDate), "MM/dd/yyyy")}</TableCell>
@@ -2756,7 +2907,24 @@ export default function Forecast() {
                         ))}
                         {apForecastRows.map(([label, amt]) => (
                           <TableRow key={`forecast-out-${label}`} data-testid={`drilldown-ap-forecast-${label}`} className="bg-muted/20">
-                            <TableCell className="font-medium">{label}</TableCell>
+                            <TableCell className="font-medium">
+                              <div className="flex items-center gap-1.5">
+                                <span>{label}</span>
+                                {mustPayLabelSet.has(normalizeVendorKey(label)) && (
+                                  <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-600 dark:border-amber-400 dark:text-amber-400" data-testid={`badge-must-pay-label-${label}`}>Must Pay</Badge>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className={`h-5 w-5 ${mustPayLabelSet.has(normalizeVendorKey(label)) ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`}
+                                  title="Toggle must-pay flag for this forecast label"
+                                  onClick={() => toggleMustPayLabel(label)}
+                                  data-testid={`button-must-pay-label-${label}`}
+                                >
+                                  <ShieldAlert className="w-3 h-3" />
+                                </Button>
+                              </div>
+                            </TableCell>
                             <TableCell>
                               <Badge variant="outline" className="text-[10px] font-normal">Forecast</Badge>
                             </TableCell>
@@ -3484,6 +3652,28 @@ export default function Forecast() {
                         <Button
                           size="sm"
                           variant="outline"
+                          onClick={() => {
+                            const selected = apAgingData.filter(ap => selectedApIds.has(ap.id));
+                            const allFlagged = selected.length > 0 && selected.every(ap => mustPaySet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`));
+                            selected.forEach(ap => {
+                              const flagged = mustPaySet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
+                              if (allFlagged && flagged) unmarkMustPayMutation.mutate({ vendorName: ap.vendorName, invoiceNumber: ap.invoiceNumber });
+                              else if (!allFlagged && !flagged) markMustPayMutation.mutate({ vendorName: ap.vendorName, invoiceNumber: ap.invoiceNumber });
+                            });
+                          }}
+                          disabled={markMustPayMutation.isPending || unmarkMustPayMutation.isPending}
+                          data-testid="button-bulk-must-pay"
+                        >
+                          <ShieldAlert className="w-4 h-4 mr-1" />
+                          {(() => {
+                            const selected = apAgingData.filter(ap => selectedApIds.has(ap.id));
+                            const allFlagged = selected.length > 0 && selected.every(ap => mustPaySet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`));
+                            return allFlagged ? "Clear Must-Pay" : "Mark Must-Pay";
+                          })()}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
                           onClick={() => setShowBulkCardPicker(true)}
                           disabled={creditCardsData.length === 0}
                           data-testid="button-set-credit-card"
@@ -3549,6 +3739,7 @@ export default function Forecast() {
                 <TableBody>
                   {sortedApData.map((ap) => {
                     const isPaid = paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
+                    const isMustPay = mustPaySet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
                     return (
                     <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`} className={`${selectedApIds.has(ap.id) ? "bg-accent/50" : ""} ${isPaid ? "opacity-60" : ""}`}>
                       <TableCell>
@@ -3567,6 +3758,9 @@ export default function Forecast() {
                           <span>{ap.vendorName}</span>
                           {isPaid && (
                             <Badge variant="outline" className="text-[10px] border-green-600 text-green-600 dark:border-green-400 dark:text-green-400" data-testid={`badge-paid-${ap.id}`}>Paid</Badge>
+                          )}
+                          {isMustPay && (
+                            <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-600 dark:border-amber-400 dark:text-amber-400" data-testid={`badge-must-pay-${ap.id}`}>Must Pay</Badge>
                           )}
                         </div>
                       </TableCell>
@@ -3716,6 +3910,16 @@ export default function Forecast() {
                               data-testid={`button-toggle-paid-${ap.id}`}
                             >
                               {isPaid ? <Undo2 className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className={`h-6 w-6 ${isMustPay ? "text-amber-600 dark:text-amber-400" : ""}`}
+                              title={isMustPay ? "Remove must-pay flag" : "Flag as must-pay (counts toward the must-pay ending balance)"}
+                              onClick={() => toggleMustPay(ap.vendorName, ap.invoiceNumber)}
+                              data-testid={`button-toggle-must-pay-${ap.id}`}
+                            >
+                              <ShieldAlert className="w-3 h-3" />
                             </Button>
                             {!isMotionMuseumCategory(ap.category) && (
                               <Button
@@ -4058,6 +4262,20 @@ export default function Forecast() {
                   data-testid="input-outflow-amount"
                 />
               </div>
+              {outflowDirection === "outflow" && (
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="outflow-must-pay"
+                    checked={outflowMustPay}
+                    onCheckedChange={(checked) => setOutflowMustPay(checked === true)}
+                    data-testid="checkbox-outflow-must-pay"
+                  />
+                  <Label htmlFor="outflow-must-pay" className="flex items-center gap-1 cursor-pointer">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                    Must pay (counts toward the must-pay ending balance)
+                  </Label>
+                </div>
+              )}
               <div>
                 <Label>Frequency</Label>
                 <Select value={outflowFrequency} onValueChange={setOutflowFrequency}>

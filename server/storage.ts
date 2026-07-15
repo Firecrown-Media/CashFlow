@@ -11,6 +11,10 @@ import {
   arAging,
   arUncollectableCustomers,
   apPaidBills,
+  apMustPayBills,
+  mustPayLabels,
+  type ApMustPayBill,
+  type MustPayLabel,
   bankBalance,
   monthlyCashBalances,
   arCustomerHistory,
@@ -252,6 +256,16 @@ export interface IStorage {
   getApPaidBills(): Promise<ApPaidBill[]>;
   addApPaidBill(vendorName: string, invoiceNumber: string): Promise<ApPaidBill>;
   removeApPaidBill(vendorName: string, invoiceNumber: string): Promise<boolean>;
+
+  // AP Must-Pay Bills
+  getApMustPayBills(): Promise<ApMustPayBill[]>;
+  addApMustPayBill(vendorName: string, invoiceNumber: string): Promise<ApMustPayBill>;
+  removeApMustPayBill(vendorName: string, invoiceNumber: string): Promise<boolean>;
+
+  // Must-Pay typed-forecast labels
+  getMustPayLabels(): Promise<MustPayLabel[]>;
+  addMustPayLabel(label: string): Promise<MustPayLabel>;
+  removeMustPayLabel(label: string): Promise<boolean>;
 
   // AR Customer History
   getArCustomerHistory(): Promise<ArCustomerHistory[]>;
@@ -1171,6 +1185,54 @@ export class DatabaseStorage implements IStorage {
     const match = existing.find((r) => normalizeVendorName(r.vendorName) === vnorm && r.invoiceNumber.trim() === invoice);
     if (!match) return false;
     await db.delete(apPaidBills).where(eq(apPaidBills.id, match.id));
+    return true;
+  }
+
+  async getApMustPayBills(): Promise<ApMustPayBill[]> {
+    return await db.select().from(apMustPayBills).orderBy(apMustPayBills.vendorName);
+  }
+
+  async addApMustPayBill(vendorName: string, invoiceNumber: string): Promise<ApMustPayBill> {
+    const vendor = vendorName.trim();
+    const invoice = invoiceNumber.trim();
+    const vnorm = normalizeVendorName(vendor);
+    const existing = await db.select().from(apMustPayBills);
+    const match = existing.find((r) => normalizeVendorName(r.vendorName) === vnorm && r.invoiceNumber.trim() === invoice);
+    if (match) return match;
+    const [inserted] = await db.insert(apMustPayBills).values({ vendorName: vendor, invoiceNumber: invoice }).returning();
+    return inserted;
+  }
+
+  async removeApMustPayBill(vendorName: string, invoiceNumber: string): Promise<boolean> {
+    const vnorm = normalizeVendorName(vendorName);
+    const invoice = invoiceNumber.trim();
+    const existing = await db.select().from(apMustPayBills);
+    const match = existing.find((r) => normalizeVendorName(r.vendorName) === vnorm && r.invoiceNumber.trim() === invoice);
+    if (!match) return false;
+    await db.delete(apMustPayBills).where(eq(apMustPayBills.id, match.id));
+    return true;
+  }
+
+  async getMustPayLabels(): Promise<MustPayLabel[]> {
+    return await db.select().from(mustPayLabels).orderBy(mustPayLabels.label);
+  }
+
+  async addMustPayLabel(label: string): Promise<MustPayLabel> {
+    const clean = label.trim();
+    const norm = normalizeVendorName(clean);
+    const existing = await db.select().from(mustPayLabels);
+    const match = existing.find((r) => normalizeVendorName(r.label) === norm);
+    if (match) return match;
+    const [inserted] = await db.insert(mustPayLabels).values({ label: clean }).returning();
+    return inserted;
+  }
+
+  async removeMustPayLabel(label: string): Promise<boolean> {
+    const norm = normalizeVendorName(label);
+    const existing = await db.select().from(mustPayLabels);
+    const match = existing.find((r) => normalizeVendorName(r.label) === norm);
+    if (!match) return false;
+    await db.delete(mustPayLabels).where(eq(mustPayLabels.id, match.id));
     return true;
   }
 

@@ -296,6 +296,27 @@ export const apPaidBills = pgTable("ap_paid_bills", {
   vendorInvoiceUnique: uniqueIndex("ap_paid_bills_vendor_invoice_uniq").on(table.vendorName, table.invoiceNumber),
 }));
 
+// AP bills flagged as "must pay" — outflows that absolutely have to be funded.
+// Keyed by vendor + invoice number (matched case/whitespace-insensitively, same
+// identity strategy as ap_paid_bills) so the flag survives Ramp syncs and CSV
+// re-imports. Powers the two-tier ending balance in the cash forecast.
+export const apMustPayBills = pgTable("ap_must_pay_bills", {
+  id: serial("id").primaryKey(),
+  vendorName: text("vendor_name").notNull(),
+  invoiceNumber: text("invoice_number").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => ({
+  vendorInvoiceUnique: uniqueIndex("ap_must_pay_bills_vendor_invoice_uniq").on(table.vendorName, table.invoiceNumber),
+}));
+
+// Typed-forecast outflow labels flagged as "must pay" (e.g. Payroll). Matched
+// case/whitespace-insensitively against monthly_forecasts labels.
+export const mustPayLabels = pgTable("must_pay_labels", {
+  id: serial("id").primaryKey(),
+  label: text("label").notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Credit Cards: each card has a total credit limit and a current balance
 // already used. Available credit = creditLimit - currentBalance - (sum of AP
 // bills charged to this card). Bills charged to a card are removed from the
@@ -423,6 +444,8 @@ export const manualOutflows = pgTable("manual_outflows", {
   direction: text("direction").notNull().default("outflow"), // inflow | outflow
   category: text("category"),
   frequency: text("frequency").notNull().default("once"),
+  // Must-pay flag: outflows that absolutely have to be funded (e.g. payroll).
+  mustPay: boolean("must_pay").notNull().default(false),
   startDate: timestamp("start_date").notNull(),
   endDate: timestamp("end_date"),
   createdAt: timestamp("created_at").defaultNow(),
@@ -527,6 +550,10 @@ export type ArUncollectableCustomer = typeof arUncollectableCustomers.$inferSele
 export const insertApPaidBillSchema = createInsertSchema(apPaidBills).omit({ id: true, createdAt: true });
 export type ApPaidBill = typeof apPaidBills.$inferSelect;
 export type InsertApPaidBill = z.infer<typeof insertApPaidBillSchema>;
+export const insertApMustPayBillSchema = createInsertSchema(apMustPayBills).omit({ id: true, createdAt: true });
+export type ApMustPayBill = typeof apMustPayBills.$inferSelect;
+export type InsertApMustPayBill = z.infer<typeof insertApMustPayBillSchema>;
+export type MustPayLabel = typeof mustPayLabels.$inferSelect;
 export type InsertArUncollectableCustomer = z.infer<typeof insertArUncollectableCustomerSchema>;
 export type BankBalance = typeof bankBalance.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;

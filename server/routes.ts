@@ -1913,6 +1913,85 @@ export async function registerRoutes(
     }
   });
 
+  // AP Must-Pay routes: flag bills that absolutely have to be funded. Keyed by
+  // vendor + invoice number so flags survive Ramp syncs / CSV re-imports.
+  app.get("/api/ap-must-pay", async (_req, res) => {
+    try {
+      const rows = await storage.getApMustPayBills();
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch must-pay bills" });
+    }
+  });
+
+  app.post("/api/ap-must-pay", async (req, res) => {
+    try {
+      const { vendorName, invoiceNumber } = req.body ?? {};
+      if (!vendorName || !String(vendorName).trim()) {
+        return res.status(400).json({ message: "vendorName is required" });
+      }
+      if (invoiceNumber == null || !String(invoiceNumber).trim()) {
+        return res.status(400).json({ message: "invoiceNumber is required" });
+      }
+      const row = await storage.addApMustPayBill(String(vendorName), String(invoiceNumber));
+      res.json(row);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to flag bill" });
+    }
+  });
+
+  app.delete("/api/ap-must-pay", async (req, res) => {
+    try {
+      const { vendorName, invoiceNumber } = req.body ?? {};
+      if (!vendorName || !String(vendorName).trim()) {
+        return res.status(400).json({ message: "vendorName is required" });
+      }
+      if (invoiceNumber == null || !String(invoiceNumber).trim()) {
+        return res.status(400).json({ message: "invoiceNumber is required" });
+      }
+      const removed = await storage.removeApMustPayBill(String(vendorName), String(invoiceNumber));
+      res.json({ removed });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to unflag bill" });
+    }
+  });
+
+  // Must-pay typed-forecast labels (e.g. Payroll rows imported from Excel).
+  app.get("/api/must-pay-labels", async (_req, res) => {
+    try {
+      const rows = await storage.getMustPayLabels();
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch must-pay labels" });
+    }
+  });
+
+  app.post("/api/must-pay-labels", async (req, res) => {
+    try {
+      const { label } = req.body ?? {};
+      if (!label || !String(label).trim()) {
+        return res.status(400).json({ message: "label is required" });
+      }
+      const row = await storage.addMustPayLabel(String(label));
+      res.json(row);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to flag label" });
+    }
+  });
+
+  app.delete("/api/must-pay-labels", async (req, res) => {
+    try {
+      const { label } = req.body ?? {};
+      if (!label || !String(label).trim()) {
+        return res.status(400).json({ message: "label is required" });
+      }
+      const removed = await storage.removeMustPayLabel(String(label));
+      res.json({ removed });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to unflag label" });
+    }
+  });
+
   // AR Customer History routes
   app.get("/api/ar-customer-history", async (req, res) => {
     const history = await storage.getArCustomerHistory();
@@ -2008,7 +2087,7 @@ export async function registerRoutes(
 
   app.post("/api/manual-outflows", async (req, res) => {
     try {
-      const { name, amount, frequency, startDate, endDate, direction, category } = req.body;
+      const { name, amount, frequency, startDate, endDate, direction, category, mustPay } = req.body;
       if (!name || !amount || !startDate) {
         return res.status(400).json({ message: "Name, amount, and start date are required" });
       }
@@ -2024,6 +2103,7 @@ export async function registerRoutes(
         direction: dir,
         category: category && String(category).trim() ? String(category).trim() : null,
         frequency: freq,
+        mustPay: dir === "outflow" && mustPay === true,
         startDate: new Date(startDate),
         endDate: endDate ? new Date(endDate) : null,
       });
@@ -2036,8 +2116,9 @@ export async function registerRoutes(
   app.patch("/api/manual-outflows/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
-      const { name, amount, frequency, startDate, endDate, direction, category } = req.body;
+      const { name, amount, frequency, startDate, endDate, direction, category, mustPay } = req.body;
       const updates: Record<string, any> = {};
+      if (mustPay !== undefined) updates.mustPay = mustPay === true;
       if (name !== undefined) updates.name = String(name).trim();
       if (amount !== undefined) updates.amount = String(Math.abs(parseFloat(String(amount).replace(/[,$]/g, ""))));
       if (direction !== undefined) updates.direction = direction === "inflow" ? "inflow" : "outflow";
