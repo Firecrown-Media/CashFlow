@@ -1360,6 +1360,11 @@ export class DatabaseStorage implements IStorage {
         const mo = await tx.update(manualOutflows).set({ category: intoName }).where(sql`lower(${manualOutflows.category}) = lower(${from})`).returning({ id: manualOutflows.id });
         manualUpdated += mo.length;
 
+        // Manual items with NO category show their name as the label on
+        // reports, so merging that name assigns the kept category to them.
+        const moByName = await tx.update(manualOutflows).set({ category: intoName }).where(sql`(${manualOutflows.category} IS NULL OR trim(${manualOutflows.category}) = '') AND lower(trim(${manualOutflows.name})) = lower(${from})`).returning({ id: manualOutflows.id });
+        manualUpdated += moByName.length;
+
         // Monthly forecast labels (handle (month,label) unique collisions by summing).
         const fromRows = await tx.select().from(monthlyForecasts).where(sql`lower(${monthlyForecasts.label}) = lower(${from})`);
         for (const fr of fromRows) {
@@ -1392,6 +1397,8 @@ export class DatabaseStorage implements IStorage {
         SELECT category AS label FROM vendor_categories WHERE category IS NOT NULL AND trim(category) <> ''
         UNION
         SELECT category AS label FROM manual_outflows WHERE category IS NOT NULL AND trim(category) <> ''
+        UNION
+        SELECT trim(name) AS label FROM manual_outflows WHERE (category IS NULL OR trim(category) = '') AND trim(name) <> ''
         UNION
         SELECT label AS label FROM monthly_forecasts WHERE label IS NOT NULL AND trim(label) <> ''
       ) t
