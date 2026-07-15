@@ -2034,6 +2034,10 @@ export default function Forecast() {
                 const allManualInCats = Array.from(
                   new Set(breakdownData.flatMap(p => Object.keys(p.manualInByCategory)))
                 ).sort();
+                // Row totals across all periods currently shown.
+                const sum = (fn: (p: typeof breakdownData[number]) => number) =>
+                  breakdownData.reduce((acc, p) => acc + fn(p), 0);
+                const totalCellCls = "text-right font-mono border-l-2 bg-muted/20 font-semibold";
                 return (
               <div className="relative max-h-[70vh] overflow-auto border rounded-lg">
               <table className="w-full caption-bottom text-sm">
@@ -2045,6 +2049,7 @@ export default function Forecast() {
                         <div>{p.periodLabel}</div>
                       </TableHead>
                     ))}
+                    <TableHead className="text-right min-w-[130px] sticky top-0 bg-background z-20 border-l-2 font-semibold" data-testid="header-total-column">Total</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -2056,6 +2061,7 @@ export default function Forecast() {
                         {fmt(p.beginningBalance)}
                       </TableCell>
                     ))}
+                    <TableCell className={`${totalCellCls} ${breakdownData[0].beginningBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid="total-beginning-balance">{fmt(breakdownData[0].beginningBalance)}</TableCell>
                   </TableRow>
                   )}
 
@@ -2072,6 +2078,7 @@ export default function Forecast() {
                         {p.totalIn > 0 ? fmt(p.totalIn) : "-"}
                       </TableCell>
                     ))}
+                    <TableCell className={`${totalCellCls} text-foreground`} data-testid="total-inflows">{fmt(sum(p => p.totalIn))}</TableCell>
                   </TableRow>
 
                   {!collapsedSections.has("inflows") && (
@@ -2093,6 +2100,7 @@ export default function Forecast() {
                           </TableCell>
                           );
                         })}
+                        <TableCell className={`${totalCellCls} text-foreground`} data-testid="total-ar-collections">{fmt(sum(p => p.arIn + p.excelIn))}</TableCell>
                       </TableRow>
                       )}
 
@@ -2110,6 +2118,7 @@ export default function Forecast() {
                                 {p.manualIn > 0 ? fmt(p.manualIn) : "-"}
                               </TableCell>
                             ))}
+                            <TableCell className={`${totalCellCls} text-foreground`} data-testid="total-recurring-inflows">{fmt(sum(p => p.manualIn))}</TableCell>
                           </TableRow>
                           {!collapsedSections.has("manualIn") && allManualInCats.map(cat => (
                             <TableRow key={`manual-in-${cat}`} data-testid={`row-manual-in-cat-${cat}`}>
@@ -2119,6 +2128,7 @@ export default function Forecast() {
                                   {p.manualInByCategory[cat] ? fmt(p.manualInByCategory[cat]) : "-"}
                                 </TableCell>
                               ))}
+                              <TableCell className={`${totalCellCls} text-foreground text-sm`} data-testid={`total-manual-in-${cat}`}>{fmt(sum(p => p.manualInByCategory[cat] || 0))}</TableCell>
                             </TableRow>
                           ))}
                         </>
@@ -2140,6 +2150,7 @@ export default function Forecast() {
                         {p.totalOut > 0 ? fmt(p.totalOut) : "-"}
                       </TableCell>
                     ))}
+                    <TableCell className={`${totalCellCls} text-destructive`} data-testid="total-outflows">{fmt(sum(p => p.totalOut))}</TableCell>
                   </TableRow>
 
                   {!collapsedSections.has("outflows") && (
@@ -2170,6 +2181,7 @@ export default function Forecast() {
                           </TableCell>
                           );
                         })}
+                        <TableCell className={`${totalCellCls} text-destructive`} data-testid="total-ap-outflows">{fmt(sum(p => p.apOut + p.excelOut + p.manualOut))}</TableCell>
                       </TableRow>
 
                       {!collapsedSections.has("ap") && allApCats.map(cat => (
@@ -2190,6 +2202,7 @@ export default function Forecast() {
                             </TableCell>
                             );
                           })}
+                          <TableCell className={`${totalCellCls} text-destructive text-sm`} data-testid={`total-ap-cat-${cat}`}>{fmt(sum(p => (p.apByCategory[cat] || 0) + (p.excelOutByCategory[cat] || 0) + (p.manualByCategory[cat] || 0)))}</TableCell>
                         </TableRow>
                       ))}
 
@@ -2204,6 +2217,7 @@ export default function Forecast() {
                         {fmt(p.net)}
                       </TableCell>
                     ))}
+                    <TableCell className={`${totalCellCls} font-bold ${sum(p => p.net) >= 0 ? "text-green-600 dark:text-green-400" : "text-destructive"}`} data-testid="total-cash-burn">{fmt(sum(p => p.net))}</TableCell>
                   </TableRow>
                   )}
 
@@ -2215,6 +2229,7 @@ export default function Forecast() {
                         {fmt(p.endingBalance)}
                       </TableCell>
                     ))}
+                    <TableCell className={`${totalCellCls} font-bold ${breakdownData[breakdownData.length - 1].endingBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid="total-ending-balance">{fmt(breakdownData[breakdownData.length - 1].endingBalance)}</TableCell>
                   </TableRow>
                   )}
                 </TableBody>
