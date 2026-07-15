@@ -2156,6 +2156,26 @@ export async function registerRoutes(
     res.json({ message: "Monthly forecasts cleared" });
   });
 
+  // Delete a single forecast line by its label — either everywhere, or only
+  // for weeks within an optional [from, to] date range (YYYY-MM-DD week keys).
+  app.delete("/api/monthly-forecasts/by-label", async (req, res) => {
+    try {
+      const { label, from, to } = req.body || {};
+      if (!label || typeof label !== "string" || !label.trim()) {
+        return res.status(400).json({ message: "label is required" });
+      }
+      const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+      if ((from && !dateRe.test(from)) || (to && !dateRe.test(to))) {
+        return res.status(400).json({ message: "from/to must be YYYY-MM-DD" });
+      }
+      const deleted = await storage.deleteMonthlyForecastsByLabel(label.trim(), from, to);
+      res.json({ deleted });
+    } catch (error) {
+      console.error("Delete forecast by label error:", error);
+      res.status(500).json({ message: "Failed to delete forecast rows" });
+    }
+  });
+
   // Expected Billings (feeds projected AR collections in the cash forecast)
   app.get("/api/expected-billings", async (_req, res) => {
     const items = await storage.getExpectedBillings();

@@ -77,7 +77,7 @@ import {
   type PnlEntry,
   type PnlRowMapping,
 } from "@shared/schema";
-import { eq, and, isNull, inArray, sql } from "drizzle-orm";
+import { eq, and, isNull, inArray, sql, gte, lte } from "drizzle-orm";
 import bcrypt from "bcrypt";
 
 export function normalizeVendorName(name: string): string {
@@ -269,6 +269,7 @@ export interface IStorage {
   replaceMonthlyForecastScope(months: string[], labels: string[], forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
   mergeMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
   deleteAllMonthlyForecasts(): Promise<void>;
+  deleteMonthlyForecastsByLabel(label: string, from?: string, to?: string): Promise<number>;
 
   // Expected Billings + collection curve
   getExpectedBillings(): Promise<ExpectedBilling[]>;
@@ -1266,6 +1267,14 @@ export class DatabaseStorage implements IStorage {
 
   async deleteAllMonthlyForecasts(): Promise<void> {
     await db.delete(monthlyForecasts);
+  }
+
+  async deleteMonthlyForecastsByLabel(label: string, from?: string, to?: string): Promise<number> {
+    const conds = [eq(monthlyForecasts.label, label)];
+    if (from) conds.push(gte(monthlyForecasts.month, from));
+    if (to) conds.push(lte(monthlyForecasts.month, to));
+    const deleted = await db.delete(monthlyForecasts).where(and(...conds)).returning({ id: monthlyForecasts.id });
+    return deleted.length;
   }
 
   async getExpectedBillings(): Promise<ExpectedBilling[]> {

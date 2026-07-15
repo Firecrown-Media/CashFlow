@@ -213,6 +213,7 @@ export default function Forecast() {
   const [drilldownEditId, setDrilldownEditId] = useState<number | null>(null);
   const [drilldownDateInput, setDrilldownDateInput] = useState("");
   const [drilldownSortKey, setDrilldownSortKey] = useState<string | null>(null);
+  const [deleteForecastTarget, setDeleteForecastTarget] = useState<{ label: string; from: string; to: string; periodLabel: string } | null>(null);
   const [drilldownSortDir, setDrilldownSortDir] = useState<"asc" | "desc">("asc");
   const toggleDrilldownSort = (key: string) => {
     if (drilldownSortKey === key) {
@@ -469,6 +470,24 @@ export default function Forecast() {
     },
     onError: (error: any) => {
       toast({ title: "Failed to clear forecast", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteForecastLabelMutation = useMutation({
+    mutationFn: async (args: { label: string; from?: string; to?: string }) => {
+      const res = await apiRequest("DELETE", "/api/monthly-forecasts/by-label", args);
+      return res.json();
+    },
+    onSuccess: (data: { deleted: number }, args) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
+      setDeleteForecastTarget(null);
+      toast({
+        title: "Forecast line deleted",
+        description: `Removed ${data.deleted} "${args.label}" forecast ${data.deleted === 1 ? "entry" : "entries"}${args.from ? " from this period" : " from all periods"}.`,
+      });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to delete forecast line", description: error.message, variant: "destructive" });
     },
   });
 
@@ -1600,6 +1619,7 @@ export default function Forecast() {
         excelOutByCategory[cat] = round(amt);
       }
       return {
+        periodStart: period.periodStart,
         periodLabel: isMonthly
           ? format(period.periodStart, "MMM yyyy")
           : format(period.periodStart, "MMM dd"),
@@ -2394,6 +2414,23 @@ export default function Forecast() {
             {drilldownPeriodIndex !== null && breakdownData[drilldownPeriodIndex] && (() => {
               const period = breakdownData[drilldownPeriodIndex];
               const periodLabel = period.periodLabel;
+              // Week-key range covered by this period, used to delete a typed
+              // forecast line for just this period (weeks are Sunday-keyed).
+              const periodRange = viewMode === "monthly"
+                ? { from: format(startOfMonth(period.periodStart), "yyyy-MM-01"), to: format(startOfMonth(period.periodStart), "yyyy-MM-31") }
+                : { from: format(period.periodStart, "yyyy-MM-dd"), to: format(period.periodStart, "yyyy-MM-dd") };
+              const canDeleteForecastLabel = (label: string) => label !== "Expected AR Collections";
+              const renderForecastDeleteButton = (label: string) => canDeleteForecastLabel(label) ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                  onClick={() => setDeleteForecastTarget({ label, from: periodRange.from, to: periodRange.to, periodLabel })}
+                  data-testid={`button-delete-forecast-${label}`}
+                >
+                  <Trash2 className="w-3 h-3" />
+                </Button>
+              ) : null;
 
               if (drilldownType === "ar") {
                 const arBills = arAgingData.filter(ar => period.arIds.includes(ar.id));
@@ -2446,7 +2483,12 @@ export default function Forecast() {
                                 <Badge variant="outline" className="text-[10px] font-normal">Forecast</Badge>
                               </TableCell>
                               <TableCell className="font-mono text-muted-foreground">—</TableCell>
-                              <TableCell className="text-right font-mono">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                              <TableCell className="text-right font-mono">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <span>${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  {renderForecastDeleteButton(label)}
+                                </div>
+                              </TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
@@ -2601,7 +2643,12 @@ export default function Forecast() {
                             <TableCell className="font-mono text-muted-foreground">—</TableCell>
                             <TableCell className="text-right font-mono text-destructive">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
                             <TableCell className="text-right font-mono text-destructive">${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
-                            <TableCell className="font-mono text-muted-foreground">—</TableCell>
+                            <TableCell className="font-mono text-muted-foreground">
+                              <div className="flex items-center gap-1.5">
+                                <span>—</span>
+                                {renderForecastDeleteButton(label)}
+                              </div>
+                            </TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -2623,6 +2670,43 @@ export default function Forecast() {
                 </>
               );
             })()}
+          </DialogContent>
+        </Dialog>
+
+        {/* Delete-forecast-line confirmation */}
+        <Dialog open={deleteForecastTarget !== null} onOpenChange={(open) => { if (!open) setDeleteForecastTarget(null); }}>
+          <DialogContent className="max-w-md" data-testid="dialog-delete-forecast">
+            {deleteForecastTarget && (
+              <>
+                <DialogHeader>
+                  <DialogTitle>Delete "{deleteForecastTarget.label}" forecast?</DialogTitle>
+                </DialogHeader>
+                <p className="text-sm text-muted-foreground">
+                  You can remove this forecast line just from {deleteForecastTarget.periodLabel}, or remove it from the entire forecast (all periods). This can't be undone.
+                </p>
+                <div className="flex flex-col gap-2 mt-2">
+                  <Button
+                    variant="destructive"
+                    disabled={deleteForecastLabelMutation.isPending}
+                    onClick={() => deleteForecastLabelMutation.mutate({ label: deleteForecastTarget.label, from: deleteForecastTarget.from, to: deleteForecastTarget.to })}
+                    data-testid="button-delete-forecast-period"
+                  >
+                    Delete for {deleteForecastTarget.periodLabel} only
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    disabled={deleteForecastLabelMutation.isPending}
+                    onClick={() => deleteForecastLabelMutation.mutate({ label: deleteForecastTarget.label })}
+                    data-testid="button-delete-forecast-all"
+                  >
+                    Delete from all periods
+                  </Button>
+                  <Button variant="outline" onClick={() => setDeleteForecastTarget(null)} data-testid="button-delete-forecast-cancel">
+                    Cancel
+                  </Button>
+                </div>
+              </>
+            )}
           </DialogContent>
         </Dialog>
 
