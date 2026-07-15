@@ -1347,7 +1347,6 @@ export default function Forecast() {
     manualOutflowsData.forEach(outflow => {
       const amount = Number(outflow.amount);
       const start = new Date(outflow.startDate);
-      if (start < today) start.setTime(today.getTime());
       const isInflow = outflow.direction === "inflow";
       // Group label: prefer the user-set category, else fall back to the item name.
       const label = (outflow.category && outflow.category.trim()) || outflow.name;
@@ -1356,13 +1355,20 @@ export default function Forecast() {
         : { date, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: label };
 
       if (outflow.frequency === "once") {
-        events.push(mkEvent(start));
+        const d = new Date(start);
+        if (d < today) d.setTime(today.getTime());
+        events.push(mkEvent(d));
       } else if (["weekly", "biweekly", "bimonthly", "monthly"].includes(outflow.frequency)) {
         const end = outflow.endDate ? new Date(outflow.endDate) : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
+        // Step from the ORIGINAL start date so the cadence (day of week /
+        // day of month) is preserved; past occurrences are simply skipped
+        // instead of re-anchoring the schedule to today (which would shift
+        // e.g. a Sunday weekly item onto today's weekday and change how many
+        // occurrences fall in a given month).
         let current = new Date(start);
         let safetyCounter = 0;
-        while (current <= end && safetyCounter < 200) {
-          events.push(mkEvent(new Date(current)));
+        while (current <= end && safetyCounter < 1000) {
+          if (current >= today) events.push(mkEvent(new Date(current)));
           if (outflow.frequency === "weekly") {
             current.setDate(current.getDate() + 7);
           } else if (outflow.frequency === "biweekly") {
