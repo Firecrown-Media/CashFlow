@@ -1331,14 +1331,14 @@ export default function Forecast() {
     // charged to the card are already excluded above, so this is not a double
     // count.) The same paydown also restores the card's available credit in the
     // card summary/timeline.
-    const cardNameById = new Map(creditCardsData.map(c => [c.id, c.name]));
+    // All card paydowns roll up into a single "Credit Card Payments" category
+    // in the forecast breakdown, regardless of which card they belong to.
     creditCardPaymentsData.forEach(p => {
       const amount = Number(p.amount);
       if (!(amount > 0)) return;
       const payDate = new Date(p.payDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      const label = `${cardNameById.get(p.creditCardId) || "Credit Card"} Payment`;
-      events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: label });
+      events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: "Credit Card Payments" });
     });
 
     return events;
