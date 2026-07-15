@@ -13,13 +13,13 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2 } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2, Landmark } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
 import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
-import { isExcludedArPub, isMotionMuseumCategory } from "@shared/schema";
+import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -1170,6 +1170,25 @@ export default function Forecast() {
     },
     onError: (error: any) => {
       toast({ title: "Failed to update categories", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const moveToMuseumMutation = useMutation({
+    mutationFn: async ({ ids }: { ids: number[] }) => {
+      const res = await apiRequest("PATCH", "/api/ap-aging/bulk-category", { ids, category: MOTION_MUSEUM_CATEGORY });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      setSelectedApIds(new Set());
+      const propagated = data?.propagatedCount ?? 0;
+      toast({
+        title: "Moved to Motion Museum",
+        description: `${data?.count ?? 0} bill${(data?.count ?? 0) === 1 ? "" : "s"} moved (${propagated} total after vendor propagation). Find them on the Motion Museum page.`,
+      });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to move to Motion Museum", description: error.message, variant: "destructive" });
     },
   });
 
@@ -3359,6 +3378,16 @@ export default function Forecast() {
                         <Button
                           size="sm"
                           variant="outline"
+                          onClick={() => moveToMuseumMutation.mutate({ ids: Array.from(selectedApIds) })}
+                          disabled={moveToMuseumMutation.isPending}
+                          data-testid="button-bulk-move-museum"
+                        >
+                          <Landmark className="w-4 h-4 mr-1" />
+                          Move to Motion Museum
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
                           onClick={() => setShowBulkCardPicker(true)}
                           disabled={creditCardsData.length === 0}
                           data-testid="button-set-credit-card"
@@ -3592,6 +3621,19 @@ export default function Forecast() {
                             >
                               {isPaid ? <Undo2 className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
                             </Button>
+                            {!isMotionMuseumCategory(ap.category) && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                title="Move to Motion Museum (removes from main AP and forecast)"
+                                onClick={() => moveToMuseumMutation.mutate({ ids: [ap.id] })}
+                                disabled={moveToMuseumMutation.isPending}
+                                data-testid={`button-move-museum-${ap.id}`}
+                              >
+                                <Landmark className="w-3 h-3" />
+                              </Button>
+                            )}
                           </div>
                           );
                         })()}
