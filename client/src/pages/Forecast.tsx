@@ -198,6 +198,7 @@ export default function Forecast() {
   const [showBulkCategoryPicker, setShowBulkCategoryPicker] = useState(false);
   const [bulkCardInput, setBulkCardInput] = useState("");
   const [showBulkCardPicker, setShowBulkCardPicker] = useState(false);
+  const [museumMoveConfirm, setMuseumMoveConfirm] = useState<{ ids: number[]; extraCount: number; vendors: string[] } | null>(null);
   const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const toggleSection = (key: string) =>
@@ -1174,23 +1175,51 @@ export default function Forecast() {
   });
 
   const moveToMuseumMutation = useMutation({
-    mutationFn: async ({ ids }: { ids: number[] }) => {
-      const res = await apiRequest("PATCH", "/api/ap-aging/bulk-category", { ids, category: MOTION_MUSEUM_CATEGORY });
+    mutationFn: async ({ ids, skipVendorPropagation }: { ids: number[]; skipVendorPropagation?: boolean }) => {
+      const res = await apiRequest("PATCH", "/api/ap-aging/bulk-category", {
+        ids,
+        category: MOTION_MUSEUM_CATEGORY,
+        skipVendorPropagation: skipVendorPropagation ?? false,
+      });
       return res.json();
     },
-    onSuccess: (data: any) => {
+    onSuccess: (data: any, vars) => {
       queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
       setSelectedApIds(new Set());
+      setMuseumMoveConfirm(null);
       const propagated = data?.propagatedCount ?? 0;
       toast({
         title: "Moved to Motion Museum",
-        description: `${data?.count ?? 0} bill${(data?.count ?? 0) === 1 ? "" : "s"} moved (${propagated} total after vendor propagation). Find them on the Motion Museum page.`,
+        description: vars.skipVendorPropagation
+          ? `${data?.count ?? 0} bill${(data?.count ?? 0) === 1 ? "" : "s"} moved (other bills from the same vendor were left alone). Find them on the Motion Museum page.`
+          : `${data?.count ?? 0} bill${(data?.count ?? 0) === 1 ? "" : "s"} moved (${propagated} total after vendor propagation). Find them on the Motion Museum page.`,
       });
     },
     onError: (error: any) => {
       toast({ title: "Failed to move to Motion Museum", description: error.message, variant: "destructive" });
     },
   });
+
+  // Before moving bills to Motion Museum, check whether vendor propagation
+  // would drag along other open bills from the same vendor(s). If so, ask the
+  // user to confirm; otherwise move immediately.
+  const requestMoveToMuseum = (ids: number[]) => {
+    const selectedBills = apAgingData.filter((ap) => ids.includes(ap.id));
+    const selectedVendorKeys = new Set(selectedBills.map((ap) => normalizeVendorKey(ap.vendorName)));
+    const idSet = new Set(ids);
+    const draggedAlong = apAgingData.filter(
+      (ap) =>
+        !idSet.has(ap.id) &&
+        selectedVendorKeys.has(normalizeVendorKey(ap.vendorName)) &&
+        !isMotionMuseumCategory(ap.category),
+    );
+    if (draggedAlong.length === 0) {
+      moveToMuseumMutation.mutate({ ids });
+      return;
+    }
+    const vendors = Array.from(new Set(draggedAlong.map((ap) => ap.vendorName.trim())));
+    setMuseumMoveConfirm({ ids, extraCount: draggedAlong.length, vendors });
+  };
 
   const bulkAssignCardMutation = useMutation({
     mutationFn: async ({ ids, creditCardId }: { ids: number[]; creditCardId: number | null }) => {
@@ -3378,7 +3407,7 @@ export default function Forecast() {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => moveToMuseumMutation.mutate({ ids: Array.from(selectedApIds) })}
+                          onClick={() => requestMoveToMuseum(Array.from(selectedApIds))}
                           disabled={moveToMuseumMutation.isPending}
                           data-testid="button-bulk-move-museum"
                         >
@@ -3627,7 +3656,7 @@ export default function Forecast() {
                                 size="icon"
                                 className="h-6 w-6"
                                 title="Move to Motion Museum (removes from main AP and forecast)"
-                                onClick={() => moveToMuseumMutation.mutate({ ids: [ap.id] })}
+                                onClick={() => requestMoveToMuseum([ap.id])}
                                 disabled={moveToMuseumMutation.isPending}
                                 data-testid={`button-move-museum-${ap.id}`}
                               >
@@ -3682,6 +3711,53 @@ export default function Forecast() {
             </div>
           )}
         </Card>
+
+        {/* Confirm dialog: Motion Museum move that would drag other vendor bills */}
+        <Dialog open={museumMoveConfirm !== null} onOpenChange={(open) => { if (!open) setMuseumMoveConfirm(null); }}>
+          <DialogContent data-testid="dialog-museum-move-confirm">
+            <DialogHeader>
+              <DialogTitle>Move other bills from the same vendor?</DialogTitle>
+            </DialogHeader>
+            {museumMoveConfirm && (
+              <div className="space-y-4">
+                <p className="text-sm text-muted-foreground" data-testid="text-museum-move-warning">
+                  Because vendor categories are remembered, moving the selected bill{museumMoveConfirm.ids.length === 1 ? "" : "s"} to Motion Museum
+                  will also move <span className="font-semibold text-foreground">{museumMoveConfirm.extraCount} other open bill{museumMoveConfirm.extraCount === 1 ? "" : "s"}</span> from{" "}
+                  {museumMoveConfirm.vendors.length === 1 ? (
+                    <span className="font-semibold text-foreground">{museumMoveConfirm.vendors[0]}</span>
+                  ) : (
+                    <>the same vendors ({museumMoveConfirm.vendors.slice(0, 5).join(", ")}{museumMoveConfirm.vendors.length > 5 ? `, +${museumMoveConfirm.vendors.length - 5} more` : ""})</>
+                  )}.
+                </p>
+                <div className="flex flex-col sm:flex-row justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => setMuseumMoveConfirm(null)}
+                    disabled={moveToMuseumMutation.isPending}
+                    data-testid="button-museum-move-cancel"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => moveToMuseumMutation.mutate({ ids: museumMoveConfirm.ids, skipVendorPropagation: true })}
+                    disabled={moveToMuseumMutation.isPending}
+                    data-testid="button-museum-move-only-selected"
+                  >
+                    Move only selected ({museumMoveConfirm.ids.length})
+                  </Button>
+                  <Button
+                    onClick={() => moveToMuseumMutation.mutate({ ids: museumMoveConfirm.ids })}
+                    disabled={moveToMuseumMutation.isPending}
+                    data-testid="button-museum-move-all"
+                  >
+                    Move all ({museumMoveConfirm.ids.length + museumMoveConfirm.extraCount})
+                  </Button>
+                </div>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
 
         {/* Manual Forecast Items Section */}
         <Card className="p-6">

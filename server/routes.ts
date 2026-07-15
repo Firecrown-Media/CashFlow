@@ -1158,7 +1158,7 @@ export async function registerRoutes(
 
   app.patch("/api/ap-aging/bulk-category", async (req, res) => {
     try {
-      const { ids, category } = req.body;
+      const { ids, category, skipVendorPropagation } = req.body;
       if (!Array.isArray(ids) || ids.length === 0) {
         return res.status(400).json({ message: "ids array is required" });
       }
@@ -1169,16 +1169,22 @@ export async function registerRoutes(
 
       // Update vendor memory and propagate to other open bills for every
       // distinct vendor in the selection, so behavior matches the per-row
-      // category update.
-      const uniqueVendors = Array.from(new Set(updated.map(u => u.vendorName)));
+      // category update. When skipVendorPropagation is set, only the selected
+      // bills are changed and vendor memory is left untouched, so the
+      // vendor's other open bills keep their current category.
       let propagatedCount = 0;
-      for (const vendor of uniqueVendors) {
-        propagatedCount += await storage.setApAgingCategoryByVendor(vendor, newCategory);
-        if (newCategory) {
-          await storage.upsertVendorCategory(vendor, newCategory);
-        } else {
-          await storage.deleteVendorCategory(vendor);
+      if (!skipVendorPropagation) {
+        const uniqueVendors = Array.from(new Set(updated.map(u => u.vendorName)));
+        for (const vendor of uniqueVendors) {
+          propagatedCount += await storage.setApAgingCategoryByVendor(vendor, newCategory);
+          if (newCategory) {
+            await storage.upsertVendorCategory(vendor, newCategory);
+          } else {
+            await storage.deleteVendorCategory(vendor);
+          }
         }
+      } else {
+        propagatedCount = updated.length;
       }
 
       res.json({ message: `Updated ${updated.length} entries`, count: updated.length, propagatedCount });
