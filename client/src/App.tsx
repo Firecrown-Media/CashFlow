@@ -22,6 +22,10 @@ import MotionMuseum from "@/pages/MotionMuseum";
 import Login from "@/pages/Login";
 import Users from "@/pages/Users";
 
+function MustPayForecast() {
+  return <Forecast mustPayView />;
+}
+
 function AccessDenied() {
   return (
     <div className="min-h-screen bg-background">
@@ -79,6 +83,7 @@ function ProtectedRouter() {
       <Route path="/"><Guarded page="dashboard" component={Dashboard} /></Route>
       <Route path="/analytics"><Guarded page="analytics" component={Analytics} /></Route>
       <Route path="/forecast"><Guarded page="forecast" component={Forecast} /></Route>
+      <Route path="/must-pay-forecast"><Guarded page="forecast" component={MustPayForecast} /></Route>
       <Route path="/ar-aging"><Guarded page="ar-aging" component={ArAging} /></Route>
       <Route path="/ap-aging"><Guarded page="ap-aging" component={ApAging} /></Route>
       <Route path="/ap-priority"><Guarded page="ap-priority" component={ApPriority} /></Route>

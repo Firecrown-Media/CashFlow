@@ -179,7 +179,7 @@ function CategorySelect({
   );
 }
 
-export default function Forecast() {
+export default function Forecast({ mustPayView = false }: { mustPayView?: boolean } = {}) {
   const { toast } = useToast();
   const [editingBalance, setEditingBalance] = useState(false);
   const [balanceInput, setBalanceInput] = useState("");
@@ -194,7 +194,7 @@ export default function Forecast() {
   const [splitStartDate, setSplitStartDate] = useState("");
   const [viewMode, setViewMode] = useState<"weekly" | "monthly">("weekly");
   const [chart12Weeks, setChart12Weeks] = useState(false);
-  const [showBeyond2026, setShowBeyond2026] = useState(false);
+  const [showBeyond2026, setShowBeyond2026] = useState(mustPayView);
   const [billingMonthInput, setBillingMonthInput] = useState("");
   const [billingAmountInput, setBillingAmountInput] = useState("");
   const [rateDraft, setRateDraft] = useState<Record<number, string>>({});
@@ -1877,6 +1877,13 @@ export default function Forecast() {
     [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, breakdownVendor, forecastData, mustPayLabelSet, mustPayCategorySet],
   );
 
+  // Three-week must-pay view for management: always weekly, first 3 periods.
+  // Ending balance here counts ONLY must-pay outflows against inflows.
+  const mustPayWeeks = useMemo(
+    () => computeForecast("", "weekly").slice(0, 3),
+    [bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, mustPayLabelSet, mustPayCategorySet],
+  );
+
   const breakdownVendorOptions = useMemo(() => {
     const seen = new Map<string, string>();
     apAgingData.forEach(ap => {
@@ -1921,6 +1928,84 @@ export default function Forecast() {
       e.target.value = "";
     }
   };
+
+  if (mustPayView) {
+    const fmtMp = (n: number) => `$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}${n < 0 ? "" : ""}`;
+    const fmtSigned = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+    return (
+      <div className="min-h-screen bg-background">
+        <header className="border-b bg-card px-6 py-4">
+          <div className="flex items-center gap-4">
+            <Link href="/">
+              <Button variant="ghost" size="icon" data-testid="button-back">
+                <ArrowLeft className="w-4 h-4" />
+              </Button>
+            </Link>
+            <div>
+              <h1 className="text-2xl font-bold text-foreground">3-Week Must-Pay Forecast</h1>
+              <p className="text-sm text-muted-foreground">Cash position covering only committed (must-pay) outflows for the next three weeks</p>
+            </div>
+          </div>
+        </header>
+
+        <main className="p-6 space-y-6">
+          <Card className="p-6">
+            {mustPayWeeks.length === 0 ? (
+              <p className="text-sm text-muted-foreground" data-testid="text-no-must-pay-data">No forecast data yet. Import AP/AR data on the Cash Forecast page.</p>
+            ) : (
+              <Table data-testid="table-must-pay-forecast">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="min-w-[220px]"></TableHead>
+                    {mustPayWeeks.map((p, i) => (
+                      <TableHead key={i} className="text-right" data-testid={`head-mp-week-${i}`}>Week of {p.periodLabel}</TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow data-testid="row-mp-beginning">
+                    <TableCell className="font-semibold">Beginning Balance</TableCell>
+                    {mustPayWeeks.map((p, i) => {
+                      const begin = i === 0 ? p.beginningBalance : mustPayWeeks[i - 1].endingMustPayBalance;
+                      return (
+                        <TableCell key={i} className={`text-right font-mono ${begin < 0 ? "text-destructive" : ""}`} data-testid={`cell-mp-begin-${i}`}>{fmtSigned(begin)}</TableCell>
+                      );
+                    })}
+                  </TableRow>
+                  <TableRow data-testid="row-mp-inflows">
+                    <TableCell className="font-semibold text-green-600 dark:text-green-400">Total Inflows</TableCell>
+                    {mustPayWeeks.map((p, i) => (
+                      <TableCell key={i} className="text-right font-mono text-green-600 dark:text-green-400" data-testid={`cell-mp-in-${i}`}>{p.totalIn > 0 ? fmtMp(p.totalIn) : "-"}</TableCell>
+                    ))}
+                  </TableRow>
+                  <TableRow data-testid="row-mp-outflows">
+                    <TableCell className="font-semibold text-destructive">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                        Must-Pay Outflows
+                      </span>
+                    </TableCell>
+                    {mustPayWeeks.map((p, i) => (
+                      <TableCell key={i} className="text-right font-mono text-destructive" data-testid={`cell-mp-out-${i}`}>{p.mustPayOut > 0 ? fmtMp(p.mustPayOut) : "-"}</TableCell>
+                    ))}
+                  </TableRow>
+                  <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-mp-ending">
+                    <TableCell className="font-bold">Ending Balance</TableCell>
+                    {mustPayWeeks.map((p, i) => (
+                      <TableCell key={i} className={`text-right font-mono font-bold ${p.endingMustPayBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid={`cell-mp-end-${i}`}>{fmtSigned(p.endingMustPayBalance)}</TableCell>
+                    ))}
+                  </TableRow>
+                </TableBody>
+              </Table>
+            )}
+            <p className="text-xs text-muted-foreground mt-4" data-testid="text-mp-note">
+              This view includes only outflows flagged as must-pay (individual bills, items, and whole categories such as Payroll). Remaining bills are tracked on the full Cash Forecast and are paid as cash allows.
+            </p>
+          </Card>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -2409,7 +2494,7 @@ export default function Forecast() {
 
                   {!breakdownVendor && (
                   <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-ending-balance">
-                    <TableCell className="sticky left-0 bg-muted/30 z-10">Ending Balance (all paid)</TableCell>
+                    <TableCell className="sticky left-0 bg-muted/30 z-10">Ending Balance</TableCell>
                     {breakdownData.map((p, i) => (
                       <TableCell key={i} className={`text-right font-mono font-bold ${p.endingBalance >= 0 ? "text-foreground" : "text-destructive"}`}>
                         {fmt(p.endingBalance)}
@@ -2419,22 +2504,6 @@ export default function Forecast() {
                   </TableRow>
                   )}
 
-                  {!breakdownVendor && (
-                  <TableRow className="bg-muted/30 font-semibold" data-testid="row-ending-balance-must-pay">
-                    <TableCell className="sticky left-0 bg-muted/30 z-10">
-                      <span className="inline-flex items-center gap-1">
-                        <ShieldAlert className="w-3.5 h-3.5" />
-                        Ending Balance (must-pay only)
-                      </span>
-                    </TableCell>
-                    {breakdownData.map((p, i) => (
-                      <TableCell key={i} className={`text-right font-mono font-bold ${p.endingMustPayBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid={`cell-ending-must-pay-${i}`}>
-                        {fmt(p.endingMustPayBalance)}
-                      </TableCell>
-                    ))}
-                    <TableCell className={`${totalCellCls} font-bold ${breakdownData[breakdownData.length - 1].endingMustPayBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid="total-ending-balance-must-pay">{fmt(breakdownData[breakdownData.length - 1].endingMustPayBalance)}</TableCell>
-                  </TableRow>
-                  )}
                 </TableBody>
               </table>
               </div>

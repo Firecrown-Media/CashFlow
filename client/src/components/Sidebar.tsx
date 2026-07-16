@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, Building2, TrendingUp, Users, LogOut, Flag, Receipt, ReceiptText, Landmark } from "lucide-react";
+import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, Building2, TrendingUp, Users, LogOut, Flag, Receipt, ReceiptText, Landmark, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -12,6 +12,7 @@ export function Sidebar() {
     { href: "/", label: "Dashboard", icon: LayoutDashboard, page: "dashboard" },
     { href: "/analytics", label: "Analytics", icon: BarChart3, page: "analytics" },
     { href: "/forecast", label: "Cash Forecast", icon: TrendingUp, page: "forecast" },
+    { href: "/must-pay-forecast", label: "Must-Pay Forecast", icon: ShieldAlert, page: "forecast" },
     { href: "/ar-aging", label: "AR Aging", icon: Receipt, page: "ar-aging" },
     { href: "/ap-aging", label: "AP Aging", icon: ReceiptText, page: "ap-aging" },
     { href: "/ap-priority", label: "AP Priority", icon: Flag, page: "ap-priority" },
