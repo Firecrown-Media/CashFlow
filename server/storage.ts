@@ -19,6 +19,7 @@ import {
   type MustPayCategory,
   bankBalance,
   mustPaySettings,
+  mustPayWeekInflows,
   monthlyCashBalances,
   arCustomerHistory,
   manualOutflows,
@@ -50,6 +51,7 @@ import {
   type ApPaidBill,
   type BankBalance,
   type MustPaySettings,
+  type MustPayWeekInflow,
   type InsertBankBalance,
   creditCards,
   type CreditCard,
@@ -199,6 +201,9 @@ export interface IStorage {
   // Must-Pay Forecast settings
   getMustPaySettings(): Promise<MustPaySettings | undefined>;
   upsertMustPayWeeklyInflow(weeklyInflow: string): Promise<MustPaySettings>;
+  getMustPayWeekInflows(): Promise<MustPayWeekInflow[]>;
+  upsertMustPayWeekInflow(weekStart: string, amount: string): Promise<MustPayWeekInflow>;
+  deleteMustPayWeekInflow(weekStart: string): Promise<boolean>;
 
   // Credit Cards
   getCreditCards(): Promise<CreditCard[]>;
@@ -691,6 +696,24 @@ export class DatabaseStorage implements IStorage {
     }
     const [created] = await db.insert(mustPaySettings).values({ weeklyInflow }).returning();
     return created;
+  }
+
+  async getMustPayWeekInflows(): Promise<MustPayWeekInflow[]> {
+    return db.select().from(mustPayWeekInflows);
+  }
+
+  async upsertMustPayWeekInflow(weekStart: string, amount: string): Promise<MustPayWeekInflow> {
+    const [row] = await db
+      .insert(mustPayWeekInflows)
+      .values({ weekStart, amount })
+      .onConflictDoUpdate({ target: mustPayWeekInflows.weekStart, set: { amount } })
+      .returning();
+    return row;
+  }
+
+  async deleteMustPayWeekInflow(weekStart: string): Promise<boolean> {
+    const result = await db.delete(mustPayWeekInflows).where(eq(mustPayWeekInflows.weekStart, weekStart)).returning();
+    return result.length > 0;
   }
 
   async upsertBankBalance(amount: string): Promise<BankBalance> {

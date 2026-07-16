@@ -351,6 +351,13 @@ export const mustPaySettings = pgTable("must_pay_settings", {
   weeklyInflow: numeric("weekly_inflow").notNull().default("875000"),
 });
 
+// Per-week inflow overrides for the Must-Pay Forecast (weekStart = YYYY-MM-DD)
+export const mustPayWeekInflows = pgTable("must_pay_week_inflows", {
+  id: serial("id").primaryKey(),
+  weekStart: text("week_start").notNull().unique(),
+  amount: numeric("amount").notNull(),
+});
+
 // Month-end cash balances (one row per month)
 export const monthlyCashBalances = pgTable("monthly_cash_balances", {
   id: serial("id").primaryKey(),
@@ -575,6 +582,7 @@ export type MustPayCategory = typeof mustPayCategories.$inferSelect;
 export type InsertArUncollectableCustomer = z.infer<typeof insertArUncollectableCustomerSchema>;
 export type BankBalance = typeof bankBalance.$inferSelect;
 export type MustPaySettings = typeof mustPaySettings.$inferSelect;
+export type MustPayWeekInflow = typeof mustPayWeekInflows.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
 export type VendorCategory = typeof vendorCategories.$inferSelect;
 export type MonthlyCashBalance = typeof monthlyCashBalances.$inferSelect;

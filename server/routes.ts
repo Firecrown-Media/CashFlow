@@ -790,6 +790,31 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/must-pay-week-inflows", async (req, res) => {
+    res.json(await storage.getMustPayWeekInflows());
+  });
+
+  app.put("/api/must-pay-week-inflows", async (req, res) => {
+    try {
+      const { weekStart, amount } = req.body;
+      if (!weekStart || !/^\d{4}-\d{2}-\d{2}$/.test(String(weekStart)) || isNaN(new Date(String(weekStart)).getTime())) {
+        return res.status(400).json({ message: "weekStart must be a valid YYYY-MM-DD date" });
+      }
+      if (amount === undefined || amount === null || String(amount).trim() === "") {
+        // Blank amount clears the override for that week (falls back to default)
+        await storage.deleteMustPayWeekInflow(String(weekStart));
+        return res.json({ cleared: true });
+      }
+      const num = Number(amount);
+      if (!isFinite(num) || num < 0) {
+        return res.status(400).json({ message: "amount must be a non-negative number" });
+      }
+      res.json(await storage.upsertMustPayWeekInflow(String(weekStart), String(num)));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update week inflow" });
+    }
+  });
+
   app.get("/api/bank-balance", async (req, res) => {
     const balance = await storage.getBankBalance();
     res.json(balance || { id: 0, amount: "0", updatedAt: new Date() });
