@@ -215,6 +215,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const [editingMpWeek, setEditingMpWeek] = useState<string | null>(null);
   const [mpWeekInput, setMpWeekInput] = useState("");
   const [mpDrillIndex, setMpDrillIndex] = useState<number | null>(null);
+  const [mpDrillSortByName, setMpDrillSortByName] = useState<"asc" | "desc" | null>(null);
   const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   // Collapsible section cards below the Forecast Breakdown table
@@ -2184,11 +2185,15 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             </p>
           </Card>
         </main>
-        <Dialog open={mpDrillIndex !== null} onOpenChange={(open) => { if (!open) setMpDrillIndex(null); }}>
+        <Dialog open={mpDrillIndex !== null} onOpenChange={(open) => { if (!open) { setMpDrillIndex(null); setMpDrillSortByName(null); } }}>
           <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto" data-testid="dialog-mp-drilldown">
             {mpDrillIndex !== null && mustPayWeeks[mpDrillIndex] && (() => {
               const wk = mustPayWeeks[mpDrillIndex];
-              const items = [...(wk.mustPayItems || [])].sort((a, b) => b.amount - a.amount);
+              const items = [...(wk.mustPayItems || [])].sort((a, b) =>
+                mpDrillSortByName
+                  ? (mpDrillSortByName === "asc" ? 1 : -1) * a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+                  : b.amount - a.amount
+              );
               const kindLabel = { ap: "AP Bill", manual: "Manual/Card", forecast: "Forecast" } as const;
               return (
                 <>
@@ -2201,7 +2206,18 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead>Name</TableHead>
+                          <TableHead>
+                            <button
+                              type="button"
+                              className={`inline-flex items-center gap-1 hover:text-foreground ${mpDrillSortByName ? "text-foreground font-medium" : ""}`}
+                              onClick={() => setMpDrillSortByName((d) => (d === "asc" ? "desc" : "asc"))}
+                              title="Sort by name"
+                              data-testid="sort-mp-drill-name"
+                            >
+                              Name
+                              {mpDrillSortByName === null ? <ArrowUpDown className="w-3.5 h-3.5" /> : mpDrillSortByName === "asc" ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+                            </button>
+                          </TableHead>
                           <TableHead>Category</TableHead>
                           <TableHead>Type</TableHead>
                           <TableHead>Pay Date</TableHead>
