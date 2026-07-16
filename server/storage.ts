@@ -13,8 +13,10 @@ import {
   apPaidBills,
   apMustPayBills,
   mustPayLabels,
+  mustPayCategories,
   type ApMustPayBill,
   type MustPayLabel,
+  type MustPayCategory,
   bankBalance,
   monthlyCashBalances,
   arCustomerHistory,
@@ -266,6 +268,9 @@ export interface IStorage {
   getMustPayLabels(): Promise<MustPayLabel[]>;
   addMustPayLabel(label: string): Promise<MustPayLabel>;
   removeMustPayLabel(label: string): Promise<boolean>;
+  getMustPayCategories(): Promise<MustPayCategory[]>;
+  addMustPayCategory(categoryName: string): Promise<MustPayCategory>;
+  removeMustPayCategory(categoryName: string): Promise<boolean>;
 
   // AR Customer History
   getArCustomerHistory(): Promise<ArCustomerHistory[]>;
@@ -1233,6 +1238,29 @@ export class DatabaseStorage implements IStorage {
     const match = existing.find((r) => normalizeVendorName(r.label) === norm);
     if (!match) return false;
     await db.delete(mustPayLabels).where(eq(mustPayLabels.id, match.id));
+    return true;
+  }
+
+  async getMustPayCategories(): Promise<MustPayCategory[]> {
+    return await db.select().from(mustPayCategories).orderBy(mustPayCategories.categoryName);
+  }
+
+  async addMustPayCategory(categoryName: string): Promise<MustPayCategory> {
+    const clean = categoryName.trim();
+    const norm = normalizeVendorName(clean);
+    const existing = await db.select().from(mustPayCategories);
+    const match = existing.find((r) => normalizeVendorName(r.categoryName) === norm);
+    if (match) return match;
+    const [inserted] = await db.insert(mustPayCategories).values({ categoryName: clean }).returning();
+    return inserted;
+  }
+
+  async removeMustPayCategory(categoryName: string): Promise<boolean> {
+    const norm = normalizeVendorName(categoryName);
+    const existing = await db.select().from(mustPayCategories);
+    const match = existing.find((r) => normalizeVendorName(r.categoryName) === norm);
+    if (!match) return false;
+    await db.delete(mustPayCategories).where(eq(mustPayCategories.id, match.id));
     return true;
   }
 

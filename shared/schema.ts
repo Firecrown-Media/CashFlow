@@ -317,6 +317,15 @@ export const mustPayLabels = pgTable("must_pay_labels", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// Whole categories flagged as "must pay" (e.g. Payroll): every outflow in a
+// flagged category (AP bills, manual items, typed forecast rows) counts as
+// must-pay. Matched case/whitespace-insensitively.
+export const mustPayCategories = pgTable("must_pay_categories", {
+  id: serial("id").primaryKey(),
+  categoryName: text("category_name").notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Credit Cards: each card has a total credit limit and a current balance
 // already used. Available credit = creditLimit - currentBalance - (sum of AP
 // bills charged to this card). Bills charged to a card are removed from the
@@ -556,6 +565,7 @@ export const insertApMustPayBillSchema = createInsertSchema(apMustPayBills).omit
 export type ApMustPayBill = typeof apMustPayBills.$inferSelect;
 export type InsertApMustPayBill = z.infer<typeof insertApMustPayBillSchema>;
 export type MustPayLabel = typeof mustPayLabels.$inferSelect;
+export type MustPayCategory = typeof mustPayCategories.$inferSelect;
 export type InsertArUncollectableCustomer = z.infer<typeof insertArUncollectableCustomerSchema>;
 export type BankBalance = typeof bankBalance.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;

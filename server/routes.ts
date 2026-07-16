@@ -1992,6 +1992,41 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/must-pay-categories", async (_req, res) => {
+    try {
+      const rows = await storage.getMustPayCategories();
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch must-pay categories" });
+    }
+  });
+
+  app.post("/api/must-pay-categories", async (req, res) => {
+    try {
+      const { categoryName } = req.body ?? {};
+      if (!categoryName || !String(categoryName).trim()) {
+        return res.status(400).json({ message: "categoryName is required" });
+      }
+      const row = await storage.addMustPayCategory(String(categoryName));
+      res.json(row);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to flag category" });
+    }
+  });
+
+  app.delete("/api/must-pay-categories", async (req, res) => {
+    try {
+      const { categoryName } = req.body ?? {};
+      if (!categoryName || !String(categoryName).trim()) {
+        return res.status(400).json({ message: "categoryName is required" });
+      }
+      const removed = await storage.removeMustPayCategory(String(categoryName));
+      res.json({ removed });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to unflag category" });
+    }
+  });
+
   // AR Customer History routes
   app.get("/api/ar-customer-history", async (req, res) => {
     const history = await storage.getArCustomerHistory();
