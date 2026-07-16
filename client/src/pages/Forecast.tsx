@@ -214,6 +214,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const [mpInflowInput, setMpInflowInput] = useState("");
   const [editingMpWeek, setEditingMpWeek] = useState<string | null>(null);
   const [mpWeekInput, setMpWeekInput] = useState("");
+  const [mpDrillIndex, setMpDrillIndex] = useState<number | null>(null);
   const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   // Collapsible section cards below the Forecast Breakdown table
@@ -1724,6 +1725,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       apIdsByCategory: {} as Record<string, number[]>, arIds: [] as number[],
       apAmountsById: {} as Record<number, number>,
       excelInByCategory: {} as Record<string, number>, excelOutByCategory: {} as Record<string, number>,
+      mustPayItems: [] as Array<{ name: string; category: string; amount: number; date: Date | null; kind: "ap" | "manual" | "forecast" }>,
     });
 
     const periodMap = new Map<string, ReturnType<typeof emptyPeriod>>();
@@ -1754,7 +1756,15 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       period.manualIn += event.manualIn;
       // Must-pay outflows (flagged AP bills + must-pay manual items) feed the
       // stricter "pay only what we must" ending balance.
-      if (event.mustPay) period.mustPayOut += event.apOut + event.manualOut;
+      if (event.mustPay) {
+        period.mustPayOut += event.apOut + event.manualOut;
+        if (event.apOut > 0) {
+          period.mustPayItems.push({ name: event.apVendor || "AP Bill", category: event.apCategory || "Uncategorized", amount: event.apOut, date: event.date, kind: "ap" });
+        }
+        if (event.manualOut > 0) {
+          period.mustPayItems.push({ name: event.manualCategory || "Manual Item", category: event.manualCategory || "Uncategorized", amount: event.manualOut, date: event.date, kind: "manual" });
+        }
+      }
       if (event.apOut > 0 && event.apCategory) {
         period.apByCategory[event.apCategory] = (period.apByCategory[event.apCategory] || 0) + event.apOut;
         if (event.apId != null) {
@@ -1794,7 +1804,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             period.excelOutByCategory[row.label] = (period.excelOutByCategory[row.label] || 0) + Math.abs(amt);
             // Typed-forecast outflow labels flagged as must-pay (e.g. Payroll)
             // also count toward the must-pay-only ending balance.
-            if (mustPayLabelSet.has(normalizeVendorKey(row.label)) || mustPayCategorySet.has(normalizeVendorKey(row.label))) period.mustPayOut += Math.abs(amt);
+            if (mustPayLabelSet.has(normalizeVendorKey(row.label)) || mustPayCategorySet.has(normalizeVendorKey(row.label))) {
+              period.mustPayOut += Math.abs(amt);
+              period.mustPayItems.push({ name: row.label, category: row.label, amount: Math.abs(amt), date: null, kind: "forecast" });
+            }
           }
         }
       }
@@ -1895,6 +1908,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
         net: round(net),
         endingBalance: round(runningBalance),
         mustPayOut: round(mustPayOut),
+        mustPayItems: period.mustPayItems,
         otherOut: round(totalOut - mustPayOut),
         endingMustPayBalance: round(runningMustPay),
       };
@@ -2141,7 +2155,19 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                       </span>
                     </TableCell>
                     {mpRows.map((r, i) => (
-                      <TableCell key={i} className="text-right font-mono text-destructive" data-testid={`cell-mp-out-${i}`}>{r.out > 0 ? fmtMp(r.out) : "-"}</TableCell>
+                      <TableCell key={i} className="text-right font-mono text-destructive" data-testid={`cell-mp-out-${i}`}>
+                        {r.out > 0 ? (
+                          <button
+                            type="button"
+                            className="hover:underline underline-offset-2 cursor-pointer"
+                            title="Click to see the must-pay items in this week"
+                            onClick={() => setMpDrillIndex(i)}
+                            data-testid={`button-mp-drill-${i}`}
+                          >
+                            {fmtMp(r.out)}
+                          </button>
+                        ) : "-"}
+                      </TableCell>
                     ))}
                   </TableRow>
                   <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-mp-ending">
@@ -2154,10 +2180,58 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               </Table>
             )}
             <p className="text-xs text-muted-foreground mt-4" data-testid="text-mp-note">
-              Inflows use a conservative weekly assumption (default {fmtMp(mpWeeklyInflow)}, editable) instead of projected AR collections. Click any week's inflow amount to set a custom value for that week; bold amounts are custom (use the undo arrow to reset). Outflows include only items flagged as must-pay (individual bills, items, and whole categories such as Payroll). Remaining bills are tracked on the full Cash Forecast and are paid as cash allows.
+              Inflows use a conservative weekly assumption (default {fmtMp(mpWeeklyInflow)}, editable) instead of projected AR collections. Click any week's inflow amount to set a custom value for that week; bold amounts are custom (use the undo arrow to reset). Outflows include only items flagged as must-pay (individual bills, items, and whole categories such as Payroll) — click an outflow amount to see the items behind it. Remaining bills are tracked on the full Cash Forecast and are paid as cash allows.
             </p>
           </Card>
         </main>
+        <Dialog open={mpDrillIndex !== null} onOpenChange={(open) => { if (!open) setMpDrillIndex(null); }}>
+          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto" data-testid="dialog-mp-drilldown">
+            {mpDrillIndex !== null && mustPayWeeks[mpDrillIndex] && (() => {
+              const wk = mustPayWeeks[mpDrillIndex];
+              const items = [...(wk.mustPayItems || [])].sort((a, b) => b.amount - a.amount);
+              const kindLabel = { ap: "AP Bill", manual: "Manual/Card", forecast: "Forecast" } as const;
+              return (
+                <>
+                  <DialogHeader>
+                    <DialogTitle data-testid="text-mp-drilldown-title">Must-Pay Outflows — Week of {format(wk.periodStart, "MMM dd")}</DialogTitle>
+                  </DialogHeader>
+                  {items.length === 0 ? (
+                    <p className="text-sm text-muted-foreground py-4">No must-pay items in this week.</p>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Name</TableHead>
+                          <TableHead>Category</TableHead>
+                          <TableHead>Type</TableHead>
+                          <TableHead>Pay Date</TableHead>
+                          <TableHead className="text-right">Amount</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {items.map((item, idx) => (
+                          <TableRow key={idx} data-testid={`row-mp-drill-item-${idx}`}>
+                            <TableCell className="text-sm font-medium">{item.name}</TableCell>
+                            <TableCell className="text-sm">{item.category}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="text-[10px]">{kindLabel[item.kind]}</Badge>
+                            </TableCell>
+                            <TableCell className="text-sm">{item.date ? format(item.date, "MMM dd, yyyy") : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{fmtMp(item.amount)}</TableCell>
+                          </TableRow>
+                        ))}
+                        <TableRow className="border-t-2 font-semibold bg-muted/30">
+                          <TableCell colSpan={4}>Total Must-Pay</TableCell>
+                          <TableCell className="text-right font-mono" data-testid="text-mp-drill-total">{fmtMp(items.reduce((s, it) => s + it.amount, 0))}</TableCell>
+                        </TableRow>
+                      </TableBody>
+                    </Table>
+                  )}
+                </>
+              );
+            })()}
+          </DialogContent>
+        </Dialog>
       </div>
     );
   }
