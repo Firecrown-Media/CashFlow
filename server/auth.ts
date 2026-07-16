@@ -195,8 +195,11 @@ export async function getPagesForRole(role: string): Promise<string[]> {
 // are always allowed so dropdowns on permitted pages never break.
 const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/transactions", pages: ["dashboard", "analytics"] },
+  { prefix: "/bank-balance", method: "GET", pages: ["dashboard", "forecast", "must-pay-forecast"] },
   { prefix: "/bank-balance", pages: ["dashboard", "forecast"] },
+  { prefix: "/credit-cards", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/credit-cards", pages: ["forecast"] },
+  { prefix: "/credit-card-payments", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/credit-card-payments", pages: ["forecast"] },
   { prefix: "/categories", pages: ["categories"] },
   { prefix: "/rules", pages: ["rules"] },
@@ -205,17 +208,22 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   // AP Aging is a read-only page: the dedicated reader role (ap-aging) may GET the
   // list, but importing/editing AP data stays restricted to the Cash Forecast page.
   // More specific entries must come first since the first matching entry wins.
-  { prefix: "/ap-aging", method: "GET", pages: ["forecast", "ap-priority", "ap-aging", "motion-museum"] },
+  { prefix: "/ap-aging", method: "GET", pages: ["forecast", "ap-priority", "ap-aging", "motion-museum", "must-pay-forecast"] },
   { prefix: "/ap-aging", pages: ["forecast", "ap-priority"] },
-  { prefix: "/ap-installments", method: "GET", pages: ["forecast", "motion-museum"] },
+  { prefix: "/ap-installments", method: "GET", pages: ["forecast", "motion-museum", "must-pay-forecast"] },
   { prefix: "/ap-installments", pages: ["forecast"] },
-  { prefix: "/ap-paid", method: "GET", pages: ["forecast", "motion-museum"] },
+  { prefix: "/ap-paid", method: "GET", pages: ["forecast", "motion-museum", "must-pay-forecast"] },
   { prefix: "/ap-paid", pages: ["forecast"] },
+  { prefix: "/ap-must-pay", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/ap-must-pay", pages: ["forecast"] },
+  { prefix: "/must-pay-labels", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/must-pay-labels", pages: ["forecast"] },
+  { prefix: "/must-pay-categories", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/must-pay-categories", pages: ["forecast"] },
-  { prefix: "/must-pay-settings", pages: ["forecast"] },
-  { prefix: "/must-pay-week-inflows", pages: ["forecast"] },
+  // The Must-Pay Forecast page edits its own default/per-week inflow amounts,
+  // so a must-pay-forecast role may read AND write these two.
+  { prefix: "/must-pay-settings", pages: ["forecast", "must-pay-forecast"] },
+  { prefix: "/must-pay-week-inflows", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/ap-vendor-priorities", pages: ["ap-priority"] },
   // AR Aging is a read-only page: the dedicated reader role (ar-aging) may GET the
   // list, but importing/clearing AR data stays restricted to the Cash Forecast page.
@@ -227,7 +235,9 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   // readers may use it as well as Cash Forecast users.
   { prefix: "/ar-uncollectable", pages: ["forecast", "ar-aging"] },
   { prefix: "/ar-customer-history", pages: ["forecast"] },
+  { prefix: "/manual-outflows", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/manual-outflows", pages: ["forecast"] },
+  { prefix: "/monthly-forecasts", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/monthly-forecasts", pages: ["forecast"] },
   { prefix: "/expected-billings", pages: ["forecast"] },
   { prefix: "/collection-rates", pages: ["forecast"] },

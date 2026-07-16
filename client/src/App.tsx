@@ -43,9 +43,10 @@ function AccessDenied() {
   );
 }
 
-function Guarded({ page, component: Component }: { page: string; component: React.ComponentType }) {
+function Guarded({ page, component: Component }: { page: string | string[]; component: React.ComponentType }) {
   const { canAccess } = useAuth();
-  if (!canAccess(page)) return <AccessDenied />;
+  const pages = Array.isArray(page) ? page : [page];
+  if (!pages.some((p) => canAccess(p))) return <AccessDenied />;
   return <Component />;
 }
 
@@ -83,7 +84,7 @@ function ProtectedRouter() {
       <Route path="/"><Guarded page="dashboard" component={Dashboard} /></Route>
       <Route path="/analytics"><Guarded page="analytics" component={Analytics} /></Route>
       <Route path="/forecast"><Guarded page="forecast" component={Forecast} /></Route>
-      <Route path="/must-pay-forecast"><Guarded page="forecast" component={MustPayForecast} /></Route>
+      <Route path="/must-pay-forecast"><Guarded page={["forecast", "must-pay-forecast"]} component={MustPayForecast} /></Route>
       <Route path="/ar-aging"><Guarded page="ar-aging" component={ArAging} /></Route>
       <Route path="/ap-aging"><Guarded page="ap-aging" component={ApAging} /></Route>
       <Route path="/ap-priority"><Guarded page="ap-priority" component={ApPriority} /></Route>

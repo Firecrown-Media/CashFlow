@@ -12,7 +12,7 @@ export function Sidebar() {
     { href: "/", label: "Dashboard", icon: LayoutDashboard, page: "dashboard" },
     { href: "/analytics", label: "Analytics", icon: BarChart3, page: "analytics" },
     { href: "/forecast", label: "Cash Forecast", icon: TrendingUp, page: "forecast" },
-    { href: "/must-pay-forecast", label: "Must-Pay Forecast", icon: ShieldAlert, page: "forecast" },
+    { href: "/must-pay-forecast", label: "Must-Pay Forecast", icon: ShieldAlert, page: "must-pay-forecast", altPage: "forecast" },
     { href: "/ar-aging", label: "AR Aging", icon: Receipt, page: "ar-aging" },
     { href: "/ap-aging", label: "AP Aging", icon: ReceiptText, page: "ap-aging" },
     { href: "/ap-priority", label: "AP Priority", icon: Flag, page: "ap-priority" },
@@ -22,7 +22,7 @@ export function Sidebar() {
     { href: "/subsidiaries", label: "Subsidiaries", icon: Building2, page: "subsidiaries" },
     { href: "/users", label: "Users & Roles", icon: Users, page: "users" },
   ];
-  const links = allLinks.filter((l) => canAccess(l.page));
+  const links = allLinks.filter((l: any) => canAccess(l.page) || (l.altPage && canAccess(l.altPage)));
 
   async function logout() {
     await apiRequest("POST", "/api/auth/logout");

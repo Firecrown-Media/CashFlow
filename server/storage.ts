@@ -603,13 +603,16 @@ export class DatabaseStorage implements IStorage {
     if (!limited) {
       const limitedPages = APP_PAGE_KEYS.filter((p) => p !== "users");
       await db.insert(roles).values({ name: "limited", pages: limitedPages, isSystem: true });
-    } else if (!limited.pages.includes("motion-museum")) {
-      // Backfill: "motion-museum" was added to APP_PAGES after this role was
-      // seeded, and the default for "limited" is every page except "users".
-      await db
-        .update(roles)
-        .set({ pages: [...limited.pages, "motion-museum"] })
-        .where(eq(roles.name, "limited"));
+    } else {
+      // Backfill: pages added to APP_PAGES after this role was seeded, since
+      // the default for "limited" is every page except "users".
+      const missing = APP_PAGE_KEYS.filter((p) => p !== "users" && !limited.pages.includes(p));
+      if (missing.length > 0) {
+        await db
+          .update(roles)
+          .set({ pages: [...limited.pages, ...missing] })
+          .where(eq(roles.name, "limited"));
+      }
     }
   }
 
