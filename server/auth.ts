@@ -214,6 +214,7 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/ap-must-pay", pages: ["forecast"] },
   { prefix: "/must-pay-labels", pages: ["forecast"] },
   { prefix: "/must-pay-categories", pages: ["forecast"] },
+  { prefix: "/must-pay-settings", pages: ["forecast"] },
   { prefix: "/ap-vendor-priorities", pages: ["ap-priority"] },
   // AR Aging is a read-only page: the dedicated reader role (ar-aging) may GET the
   // list, but importing/clearing AR data stays restricted to the Cash Forecast page.

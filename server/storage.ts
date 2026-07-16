@@ -18,6 +18,7 @@ import {
   type MustPayLabel,
   type MustPayCategory,
   bankBalance,
+  mustPaySettings,
   monthlyCashBalances,
   arCustomerHistory,
   manualOutflows,
@@ -48,6 +49,7 @@ import {
   type ArUncollectableCustomer,
   type ApPaidBill,
   type BankBalance,
+  type MustPaySettings,
   type InsertBankBalance,
   creditCards,
   type CreditCard,
@@ -193,6 +195,10 @@ export interface IStorage {
   // Bank Balance
   getBankBalance(): Promise<BankBalance | undefined>;
   upsertBankBalance(amount: string): Promise<BankBalance>;
+
+  // Must-Pay Forecast settings
+  getMustPaySettings(): Promise<MustPaySettings | undefined>;
+  upsertMustPayWeeklyInflow(weeklyInflow: string): Promise<MustPaySettings>;
 
   // Credit Cards
   getCreditCards(): Promise<CreditCard[]>;
@@ -666,6 +672,25 @@ export class DatabaseStorage implements IStorage {
   async getBankBalance(): Promise<BankBalance | undefined> {
     const [balance] = await db.select().from(bankBalance).limit(1);
     return balance;
+  }
+
+  async getMustPaySettings(): Promise<MustPaySettings | undefined> {
+    const [row] = await db.select().from(mustPaySettings).limit(1);
+    return row;
+  }
+
+  async upsertMustPayWeeklyInflow(weeklyInflow: string): Promise<MustPaySettings> {
+    const existing = await this.getMustPaySettings();
+    if (existing) {
+      const [updated] = await db
+        .update(mustPaySettings)
+        .set({ weeklyInflow })
+        .where(eq(mustPaySettings.id, existing.id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db.insert(mustPaySettings).values({ weeklyInflow }).returning();
+    return created;
   }
 
   async upsertBankBalance(amount: string): Promise<BankBalance> {

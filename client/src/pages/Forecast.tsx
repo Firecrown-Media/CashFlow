@@ -13,7 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2, Landmark, ShieldAlert } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2, Landmark, ShieldAlert, Pencil } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
@@ -210,6 +210,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const [bulkCardInput, setBulkCardInput] = useState("");
   const [showBulkCardPicker, setShowBulkCardPicker] = useState(false);
   const [museumMoveConfirm, setMuseumMoveConfirm] = useState<{ ids: number[]; extraCount: number; vendors: string[] } | null>(null);
+  const [editingMpInflow, setEditingMpInflow] = useState(false);
+  const [mpInflowInput, setMpInflowInput] = useState("");
   const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   // Collapsible section cards below the Forecast Breakdown table
@@ -311,6 +313,11 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   const { data: bankBalanceData } = useQuery<BankBalance>({
     queryKey: ["/api/bank-balance"],
+  });
+
+  const { data: mustPaySettingsData } = useQuery<{ id: number; weeklyInflow: string }>({
+    queryKey: ["/api/must-pay-settings"],
+    enabled: mustPayView,
   });
 
   const { data: creditCardsData = [] } = useQuery<CreditCard[]>({
@@ -691,6 +698,21 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     },
     onError: (error: any) => {
       toast({ title: "Failed to update balance", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const updateMpInflowMutation = useMutation({
+    mutationFn: async (weeklyInflow: string) => {
+      const res = await apiRequest("PUT", "/api/must-pay-settings", { weeklyInflow });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/must-pay-settings"] });
+      setEditingMpInflow(false);
+      toast({ title: "Weekly inflow assumption updated" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update", description: error.message, variant: "destructive" });
     },
   });
 
@@ -1932,6 +1954,16 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   if (mustPayView) {
     const fmtMp = (n: number) => `$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}${n < 0 ? "" : ""}`;
     const fmtSigned = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+    const mpWeeklyInflow = Number(mustPaySettingsData?.weeklyInflow ?? "875000") || 0;
+    // Cascade using the flat conservative inflow instead of projected AR collections
+    const mpRows: Array<{ begin: number; inflow: number; out: number; end: number }> = [];
+    let mpRunning = mustPayWeeks.length > 0 ? mustPayWeeks[0].beginningBalance : 0;
+    for (const p of mustPayWeeks) {
+      const begin = mpRunning;
+      const end = begin + mpWeeklyInflow - p.mustPayOut;
+      mpRows.push({ begin, inflow: mpWeeklyInflow, out: p.mustPayOut, end });
+      mpRunning = end;
+    }
     return (
       <div className="min-h-screen bg-background">
         <header className="border-b bg-card px-6 py-4">
@@ -1965,17 +1997,57 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                 <TableBody>
                   <TableRow data-testid="row-mp-beginning">
                     <TableCell className="font-semibold">Beginning Balance</TableCell>
-                    {mustPayWeeks.map((p, i) => {
-                      const begin = i === 0 ? p.beginningBalance : mustPayWeeks[i - 1].endingMustPayBalance;
-                      return (
-                        <TableCell key={i} className={`text-right font-mono ${begin < 0 ? "text-destructive" : ""}`} data-testid={`cell-mp-begin-${i}`}>{fmtSigned(begin)}</TableCell>
-                      );
-                    })}
+                    {mpRows.map((r, i) => (
+                      <TableCell key={i} className={`text-right font-mono ${r.begin < 0 ? "text-destructive" : ""}`} data-testid={`cell-mp-begin-${i}`}>{fmtSigned(r.begin)}</TableCell>
+                    ))}
                   </TableRow>
                   <TableRow data-testid="row-mp-inflows">
-                    <TableCell className="font-semibold text-green-600 dark:text-green-400">Total Inflows</TableCell>
-                    {mustPayWeeks.map((p, i) => (
-                      <TableCell key={i} className="text-right font-mono text-green-600 dark:text-green-400" data-testid={`cell-mp-in-${i}`}>{p.totalIn > 0 ? fmtMp(p.totalIn) : "-"}</TableCell>
+                    <TableCell className="font-semibold text-green-600 dark:text-green-400">
+                      <span className="inline-flex items-center gap-1.5">
+                        Weekly Inflows (conservative)
+                        {!editingMpInflow && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-5 w-5"
+                            onClick={() => {
+                              setEditingMpInflow(true);
+                              setMpInflowInput(String(mpWeeklyInflow));
+                            }}
+                            data-testid="button-edit-mp-inflow"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </Button>
+                        )}
+                      </span>
+                      {editingMpInflow && (
+                        <div className="flex items-center gap-2 mt-1.5">
+                          <Input
+                            type="number"
+                            min="0"
+                            step="1000"
+                            value={mpInflowInput}
+                            onChange={(e) => setMpInflowInput(e.target.value)}
+                            className="h-8 w-36 font-mono"
+                            data-testid="input-mp-inflow"
+                          />
+                          <Button
+                            size="sm"
+                            className="h-8"
+                            disabled={updateMpInflowMutation.isPending}
+                            onClick={() => updateMpInflowMutation.mutate(mpInflowInput)}
+                            data-testid="button-save-mp-inflow"
+                          >
+                            Save
+                          </Button>
+                          <Button size="sm" variant="ghost" className="h-8" onClick={() => setEditingMpInflow(false)} data-testid="button-cancel-mp-inflow">
+                            Cancel
+                          </Button>
+                        </div>
+                      )}
+                    </TableCell>
+                    {mpRows.map((r, i) => (
+                      <TableCell key={i} className="text-right font-mono text-green-600 dark:text-green-400" data-testid={`cell-mp-in-${i}`}>{r.inflow > 0 ? fmtMp(r.inflow) : "-"}</TableCell>
                     ))}
                   </TableRow>
                   <TableRow data-testid="row-mp-outflows">
@@ -1985,21 +2057,21 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                         Must-Pay Outflows
                       </span>
                     </TableCell>
-                    {mustPayWeeks.map((p, i) => (
-                      <TableCell key={i} className="text-right font-mono text-destructive" data-testid={`cell-mp-out-${i}`}>{p.mustPayOut > 0 ? fmtMp(p.mustPayOut) : "-"}</TableCell>
+                    {mpRows.map((r, i) => (
+                      <TableCell key={i} className="text-right font-mono text-destructive" data-testid={`cell-mp-out-${i}`}>{r.out > 0 ? fmtMp(r.out) : "-"}</TableCell>
                     ))}
                   </TableRow>
                   <TableRow className="border-t-2 bg-muted/30 font-semibold" data-testid="row-mp-ending">
                     <TableCell className="font-bold">Ending Balance</TableCell>
-                    {mustPayWeeks.map((p, i) => (
-                      <TableCell key={i} className={`text-right font-mono font-bold ${p.endingMustPayBalance >= 0 ? "text-foreground" : "text-destructive"}`} data-testid={`cell-mp-end-${i}`}>{fmtSigned(p.endingMustPayBalance)}</TableCell>
+                    {mpRows.map((r, i) => (
+                      <TableCell key={i} className={`text-right font-mono font-bold ${r.end >= 0 ? "text-foreground" : "text-destructive"}`} data-testid={`cell-mp-end-${i}`}>{fmtSigned(r.end)}</TableCell>
                     ))}
                   </TableRow>
                 </TableBody>
               </Table>
             )}
             <p className="text-xs text-muted-foreground mt-4" data-testid="text-mp-note">
-              This view includes only outflows flagged as must-pay (individual bills, items, and whole categories such as Payroll). Remaining bills are tracked on the full Cash Forecast and are paid as cash allows.
+              Inflows use a conservative flat weekly assumption of {fmtMp(mpWeeklyInflow)} (editable above) instead of projected AR collections. Outflows include only items flagged as must-pay (individual bills, items, and whole categories such as Payroll). Remaining bills are tracked on the full Cash Forecast and are paid as cash allows.
             </p>
           </Card>
         </main>

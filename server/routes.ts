@@ -771,6 +771,25 @@ export async function registerRoutes(
   });
 
   // Bank Balance routes
+  app.get("/api/must-pay-settings", async (req, res) => {
+    const settings = await storage.getMustPaySettings();
+    res.json(settings || { id: 0, weeklyInflow: "875000" });
+  });
+
+  app.put("/api/must-pay-settings", async (req, res) => {
+    try {
+      const { weeklyInflow } = req.body;
+      const num = Number(weeklyInflow);
+      if (weeklyInflow === undefined || weeklyInflow === null || String(weeklyInflow).trim() === "" || !isFinite(num) || num < 0) {
+        return res.status(400).json({ message: "weeklyInflow must be a non-negative number" });
+      }
+      const settings = await storage.upsertMustPayWeeklyInflow(String(num));
+      res.json(settings);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update must-pay settings" });
+    }
+  });
+
   app.get("/api/bank-balance", async (req, res) => {
     const balance = await storage.getBankBalance();
     res.json(balance || { id: 0, amount: "0", updatedAt: new Date() });
