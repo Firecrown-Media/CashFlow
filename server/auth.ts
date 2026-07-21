@@ -214,6 +214,8 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/ap-installments", pages: ["forecast"] },
   { prefix: "/ap-paid", method: "GET", pages: ["forecast", "motion-museum", "must-pay-forecast"] },
   { prefix: "/ap-paid", pages: ["forecast"] },
+  { prefix: "/ap-partial", method: "GET", pages: ["forecast", "ap-aging", "motion-museum", "must-pay-forecast"] },
+  { prefix: "/ap-partial", pages: ["forecast"] },
   { prefix: "/ap-must-pay", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/ap-must-pay", pages: ["forecast"] },
   { prefix: "/must-pay-labels", method: "GET", pages: ["forecast", "must-pay-forecast"] },

@@ -15,7 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { Receipt, Building2, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, CreditCard } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
-import { type ApAging as ApAgingRow, type ApPaidBill, isMotionMuseumCategory } from "@shared/schema";
+import { type ApAging as ApAgingRow, type ApPaidBill, type ApPartialPayment, isMotionMuseumCategory } from "@shared/schema";
 
 const normVendorKey = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -84,6 +84,19 @@ export default function ApAging() {
   );
   const isPaid = (ap: ApAgingRow) => paidSet.has(`${normVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
 
+  // Partial payments (applied on the Cash Forecast page) reduce what's still
+  // owed on a bill; this page shows the remaining balance.
+  const { data: partialPayments = [] } = useQuery<ApPartialPayment[]>({
+    queryKey: ["/api/ap-partial"],
+  });
+  const partialMap = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of partialPayments) m.set(`${normVendorKey(p.vendorName)}||${p.invoiceNumber.trim()}`, Number(p.amountPaid) || 0);
+    return m;
+  }, [partialPayments]);
+  const partialPaidOn = (ap: ApAgingRow) => partialMap.get(`${normVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`) || 0;
+  const remainingAmt = (ap: ApAgingRow) => Math.max(0, Math.round(((Number(ap.amount) || 0) - partialPaidOn(ap)) * 100) / 100);
+
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("total");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
@@ -113,7 +126,7 @@ export default function ApAging() {
     for (const ap of apData) {
       if (isPaid(ap)) continue;
       billCount += 1;
-      const amt = Number(ap.amount) || 0;
+      const amt = (Number(ap.amount) || 0) <= 0 ? (Number(ap.amount) || 0) : remainingAmt(ap);
       const dpd = daysPastDue(ap.dueDate);
       const b = bucketFor(dpd);
       buckets[b] += amt;
@@ -126,7 +139,7 @@ export default function ApAging() {
       vendors.add(ap.vendorName.trim().toLowerCase());
     }
     return { buckets, total, pastDue, onCard, onCardCount, billCount, vendorCount: vendors.size };
-  }, [apData, paidSet]);
+  }, [apData, paidSet, partialMap]);
 
   // Vendor aging matrix: one row per vendor with a column per bucket.
   // Each bucket also keeps the underlying bills so cells can show them on hover.
@@ -135,7 +148,7 @@ export default function ApAging() {
     for (const ap of apData) {
       if (isPaid(ap)) continue;
       const key = ap.vendorName.trim().toLowerCase();
-      const amt = Number(ap.amount) || 0;
+      const amt = (Number(ap.amount) || 0) <= 0 ? (Number(ap.amount) || 0) : remainingAmt(ap);
       const b = bucketFor(daysPastDue(ap.dueDate));
       let row = map.get(key);
       if (!row) {
@@ -165,7 +178,7 @@ export default function ApAging() {
       else cmp = a.buckets[sortKey] - b.buckets[sortKey];
       return sortDir === "asc" ? cmp : -cmp;
     });
-  }, [apData, search, sortKey, sortDir, paidSet]);
+  }, [apData, search, sortKey, sortDir, paidSet, partialMap]);
 
   const detailRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -410,7 +423,9 @@ export default function ApAging() {
                                                 <td className="py-1 pr-2 max-w-[10rem] truncate">{bill.invoiceNumber || "—"}</td>
                                                 <td className="py-1 pr-2 whitespace-nowrap">{fmtDate(bill.dueDate)}</td>
                                                 <td className="py-1 text-right tabular-nums whitespace-nowrap">
-                                                  {fmt(Number(bill.amount) || 0)}
+                                                  {(Number(bill.amount) || 0) <= 0
+                                                    ? fmt(Number(bill.amount) || 0)
+                                                    : fmt(remainingAmt(bill))}
                                                 </td>
                                               </tr>
                                             ))}
@@ -486,8 +501,10 @@ export default function ApAging() {
                     </TableHeader>
                     <TableBody>
                       {detailRows.map((ap) => {
-                        const amt = Number(ap.amount) || 0;
-                        const isCredit = amt <= 0;
+                        const grossAmt = Number(ap.amount) || 0;
+                        const isCredit = grossAmt <= 0;
+                        const partial = isCredit ? 0 : partialPaidOn(ap);
+                        const amt = isCredit ? grossAmt : remainingAmt(ap);
                         const dpd = daysPastDue(ap.dueDate);
                         const b = BUCKETS.find((x) => x.key === bucketFor(dpd))!;
                         const onCard = ap.creditCardId != null;
@@ -499,6 +516,7 @@ export default function ApAging() {
                                 {ap.vendorName}
                                 {paid && <Badge variant="outline" className="text-[10px] border-green-600 text-green-600 dark:border-green-400 dark:text-green-400">Paid</Badge>}
                                 {onCard && <Badge variant="secondary" className="text-[10px]">On Card</Badge>}
+                                {!paid && partial > 0 && <Badge variant="outline" className="text-[10px] border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400">Partly Paid</Badge>}
                                 {isCredit && <Badge variant="outline" className="text-[10px]">Credit</Badge>}
                               </span>
                             </TableCell>
@@ -513,7 +531,16 @@ export default function ApAging() {
                                 {b.label}
                               </span>
                             </TableCell>
-                            <TableCell className="text-right tabular-nums font-medium">{fmt(amt)}</TableCell>
+                            <TableCell className="text-right tabular-nums font-medium">
+                              {!paid && partial > 0 ? (
+                                <span className="flex flex-col items-end">
+                                  <span className="text-xs text-muted-foreground line-through">{fmt(grossAmt)}</span>
+                                  <span>{fmt(amt)}</span>
+                                </span>
+                              ) : (
+                                fmt(grossAmt)
+                              )}
+                            </TableCell>
                           </TableRow>
                         );
                       })}

@@ -13,12 +13,12 @@ import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { format, addDays, startOfMonth } from "date-fns";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
-import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2, Landmark, ShieldAlert, Pencil } from "lucide-react";
+import { Upload, Trash2, TrendingUp, DollarSign, ArrowLeft, Edit2, Check, X, FileSpreadsheet, CalendarDays, BarChart3, Plus, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, ChevronDown, ChevronRight, CalendarClock, CreditCard as CreditCardIcon, CheckCircle2, Undo2, Landmark, ShieldAlert, Pencil, HandCoins } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
+import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
 import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
@@ -397,6 +397,58 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     if (paidSet.has(key)) unmarkPaidMutation.mutate({ vendorName, invoiceNumber });
     else markPaidMutation.mutate({ vendorName, invoiceNumber });
   };
+
+  // Cumulative partial payments per bill (vendor + invoice, normalized).
+  // Remaining balance = bill amount - paid so far; that's what the forecast
+  // and AP totals use.
+  const { data: partialPayments = [] } = useQuery<ApPartialPayment[]>({
+    queryKey: ["/api/ap-partial"],
+  });
+  const partialMap = useMemo(() => {
+    const m = new Map<string, number>();
+    partialPayments.forEach((p) =>
+      m.set(`${normalizeVendorKey(p.vendorName)}||${p.invoiceNumber.trim()}`, Number(p.amountPaid) || 0),
+    );
+    return m;
+  }, [partialPayments]);
+  const partialPaidFor = (vendorName: string, invoiceNumber: string) =>
+    partialMap.get(`${normalizeVendorKey(vendorName)}||${invoiceNumber.trim()}`) || 0;
+  const remainingFor = (ap: { vendorName: string; invoiceNumber: string; amount: string | number }) =>
+    Math.max(0, Math.round((Number(ap.amount) - partialPaidFor(ap.vendorName, ap.invoiceNumber)) * 100) / 100);
+
+  // Partial-payment dialog state
+  const [partialDialogBill, setPartialDialogBill] = useState<ApAging | null>(null);
+  const [partialAmountInput, setPartialAmountInput] = useState("");
+
+  const applyPartialMutation = useMutation({
+    mutationFn: async ({ vendorName, invoiceNumber, amount }: { vendorName: string; invoiceNumber: string; amount: number }) => {
+      await apiRequest("POST", "/api/ap-partial", { vendorName, invoiceNumber, amount });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-partial"] });
+      setPartialDialogBill(null);
+      setPartialAmountInput("");
+      toast({ title: "Partial payment applied" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to apply partial payment", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const clearPartialMutation = useMutation({
+    mutationFn: async ({ vendorName, invoiceNumber }: { vendorName: string; invoiceNumber: string }) => {
+      await apiRequest("DELETE", "/api/ap-partial", { vendorName, invoiceNumber });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-partial"] });
+      setPartialDialogBill(null);
+      setPartialAmountInput("");
+      toast({ title: "Partial payments cleared" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to clear partial payments", description: error.message, variant: "destructive" });
+    },
+  });
 
   const { data: mustPayBills = [] } = useQuery<ApMustPayBill[]>({
     queryKey: ["/api/ap-must-pay"],
@@ -1497,6 +1549,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       // Bills manually marked as paid are settled, so they are removed from the
       // cash forecast outflows entirely.
       if (paidSet.has(paidKey)) return;
+      // Partial payments reduce what's still owed; only the remaining balance
+      // flows into the forecast. Fully covered bills drop out entirely.
+      const billRemaining = Math.max(0, Math.round((Number(ap.amount) - (partialMap.get(paidKey) || 0)) * 100) / 100);
+      if (billRemaining <= 0.005) return;
       const planKey = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
       // Bills flagged as "must pay" feed the must-pay-only ending balance.
       // Installments and the remainder inherit the bill's flag.
@@ -1504,18 +1560,26 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       const plan = installmentsByInvoice.get(planKey);
       if (plan && plan.length > 0) {
         // Bill has a payment plan: emit one outflow per installment, keeping
-        // the bill's category and id (for drilldown).
+        // the bill's category and id (for drilldown). The total emitted across
+        // installments is capped at the remaining balance, so partial payments
+        // consume the earliest installments first.
         let planned = 0;
-        plan.forEach(inst => {
-          const payDate = parseLocalDate(inst.payDate);
-          if (payDate < today) payDate.setTime(today.getTime());
-          const amt = Number(inst.amount);
-          planned += amt;
-          events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
-        });
+        let budget = billRemaining;
+        [...plan]
+          .sort((a, b) => new Date(a.payDate).getTime() - new Date(b.payDate).getTime())
+          .forEach(inst => {
+            if (budget <= 0.005) return;
+            const payDate = parseLocalDate(inst.payDate);
+            if (payDate < today) payDate.setTime(today.getTime());
+            const amt = Math.min(Number(inst.amount), budget);
+            budget = Math.round((budget - amt) * 100) / 100;
+            planned += amt;
+            events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
+          });
         // Any unscheduled remainder still falls due at the bill's normal pay
         // date so the full balance is never dropped from the forecast.
-        const remainder = Math.round((Number(ap.amount) - planned) * 100) / 100;
+        // (Remaining balance already nets out partial payments.)
+        const remainder = Math.round((billRemaining - planned) * 100) / 100;
         if (remainder > 0.005) {
           const payDate = ap.overridePayDate ? parseLocalDate(ap.overridePayDate) : parseLocalDate(ap.dueDate);
           if (payDate < today) payDate.setTime(today.getTime());
@@ -1525,7 +1589,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       }
       const payDate = ap.overridePayDate ? parseLocalDate(ap.overridePayDate) : parseLocalDate(ap.dueDate);
       if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: Number(ap.amount), manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
+      events.push({ date: payDate, arIn: 0, apOut: billRemaining, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
     });
 
     manualOutflowsData.forEach(outflow => {
@@ -1583,7 +1647,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     });
 
     return events;
-  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet, mustPaySet, mustPayCategorySet, creditCardPaymentsData, creditCardsData]);
+  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet, partialMap, mustPaySet, mustPayCategorySet, creditCardPaymentsData, creditCardsData]);
 
   // Per-card credit usage: bills charged to each card consume its available
   // credit, but scheduled paydowns pay the card off and restore the limit.
@@ -1957,12 +2021,13 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     const totalAR = arAgingData.reduce((sum, ar) => sum + Number(ar.amount), 0);
     // Bills marked paid are settled, so they are excluded from the AP total.
     const unpaidAp = apAgingData.filter(ap => !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`));
-    const totalAP = unpaidAp.reduce((sum, ap) => sum + Number(ap.amount), 0);
+    // Partial payments reduce what's still owed on each bill.
+    const totalAP = unpaidAp.reduce((sum, ap) => sum + Math.max(0, Number(ap.amount) - (partialMap.get(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`) || 0)), 0);
     const apBillCount = unpaidAp.length;
     const projectedBalance = forecastData.length > 0 ? forecastData[forecastData.length - 1].endingBalance : currentBalance;
     const lowPoint = forecastData.length > 0 ? Math.min(currentBalance, ...forecastData.map(d => d.endingBalance)) : currentBalance;
     return { currentBalance, totalAR, totalAP, apBillCount, projectedBalance, lowPoint };
-  }, [bankBalanceData, arAgingData, apAgingData, forecastData, paidSet]);
+  }, [bankBalanceData, arAgingData, apAgingData, forecastData, paidSet, partialMap]);
 
   const handleApFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -4127,6 +4192,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   {sortedApData.map((ap) => {
                     const isPaid = paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
                     const isMustPay = mustPaySet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`);
+                    const partialPaid = partialPaidFor(ap.vendorName, ap.invoiceNumber);
+                    const remaining = remainingFor(ap);
                     return (
                     <TableRow key={ap.id} data-testid={`ap-row-${ap.id}`} className={`${selectedApIds.has(ap.id) ? "bg-accent/50" : ""} ${isPaid ? "opacity-60" : ""}`}>
                       <TableCell>
@@ -4148,6 +4215,11 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                           )}
                           {isMustPay && (
                             <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-600 dark:border-amber-400 dark:text-amber-400" data-testid={`badge-must-pay-${ap.id}`}>Must Pay</Badge>
+                          )}
+                          {!isPaid && partialPaid > 0 && (
+                            <Badge variant="outline" className="text-[10px] border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400" data-testid={`badge-partial-${ap.id}`}>
+                              Partly Paid ${partialPaid.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </Badge>
                           )}
                         </div>
                       </TableCell>
@@ -4204,7 +4276,18 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                         {format(new Date(ap.dueDate), "MM/dd/yyyy")}
                       </TableCell>
                       <TableCell className="text-right font-mono text-destructive">
-                        ${Number(ap.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        {!isPaid && partialPaid > 0 ? (
+                          <div className="flex flex-col items-end">
+                            <span className="text-xs text-muted-foreground line-through">
+                              ${Number(ap.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </span>
+                            <span data-testid={`text-remaining-${ap.id}`}>
+                              ${remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                        ) : (
+                          <>${Number(ap.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</>
+                        )}
                       </TableCell>
                       <TableCell>
                         {editingApId === ap.id ? (
@@ -4298,6 +4381,21 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                             >
                               {isPaid ? <Undo2 className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
                             </Button>
+                            {!isPaid && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className={`h-6 w-6 ${partialPaid > 0 ? "text-blue-600 dark:text-blue-400" : ""}`}
+                                title={partialPaid > 0 ? "Partial payment applied — manage" : "Apply a partial payment"}
+                                onClick={() => {
+                                  setPartialDialogBill(ap);
+                                  setPartialAmountInput("");
+                                }}
+                                data-testid={`button-partial-payment-${ap.id}`}
+                              >
+                                <HandCoins className="w-3 h-3" />
+                              </Button>
+                            )}
                             <Button
                               variant="ghost"
                               size="icon"
@@ -4360,7 +4458,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             <div className="mt-3 flex justify-end gap-4 text-sm text-muted-foreground">
               {(apFilterVendor || apFilterCategory) && (
                 <span>Filtered: <span className="font-semibold text-destructive" data-testid="text-ap-filtered-total">
-                  ${filteredApData.filter(ap => !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`)).reduce((sum, ap) => sum + Number(ap.amount), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  ${filteredApData.filter(ap => !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`)).reduce((sum, ap) => sum + remainingFor(ap), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </span></span>
               )}
               <span>Total: <span className="font-semibold text-destructive" data-testid="text-ap-total">
@@ -4369,6 +4467,85 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             </div>
           )}
         </Card>
+
+        {/* Partial payment dialog */}
+        <Dialog open={partialDialogBill !== null} onOpenChange={(open) => { if (!open) { setPartialDialogBill(null); setPartialAmountInput(""); } }}>
+          <DialogContent data-testid="dialog-partial-payment">
+            <DialogHeader>
+              <DialogTitle>Apply a partial payment</DialogTitle>
+            </DialogHeader>
+            {partialDialogBill && (() => {
+              const bill = partialDialogBill;
+              const paidSoFar = partialPaidFor(bill.vendorName, bill.invoiceNumber);
+              const remaining = remainingFor(bill);
+              const entered = Number(partialAmountInput);
+              const enteredValid = Number.isFinite(entered) && entered > 0;
+              const coversFull = enteredValid && entered >= remaining - 0.005;
+              return (
+                <div className="space-y-4">
+                  <div className="text-sm space-y-1">
+                    <p className="font-medium">{bill.vendorName} — Invoice {bill.invoiceNumber}</p>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Bill total</span>
+                      <span className="font-mono">${Number(bill.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Paid so far</span>
+                      <span className="font-mono" data-testid="text-partial-paid-so-far">${paidSoFar.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between font-semibold">
+                      <span>Remaining</span>
+                      <span className="font-mono" data-testid="text-partial-remaining">${remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium" htmlFor="partial-amount">Payment amount</label>
+                    <Input
+                      id="partial-amount"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={partialAmountInput}
+                      onChange={(e) => setPartialAmountInput(e.target.value)}
+                      data-testid="input-partial-amount"
+                    />
+                    {coversFull && (
+                      <p className="text-xs text-amber-600 dark:text-amber-400">
+                        This covers the full remaining balance — use the "Mark as paid" button instead.
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    {paidSoFar > 0 ? (
+                      <Button
+                        variant="ghost"
+                        className="text-destructive"
+                        onClick={() => clearPartialMutation.mutate({ vendorName: bill.vendorName, invoiceNumber: bill.invoiceNumber })}
+                        disabled={clearPartialMutation.isPending}
+                        data-testid="button-clear-partial"
+                      >
+                        Clear partial payments
+                      </Button>
+                    ) : <span />}
+                    <div className="flex gap-2">
+                      <Button variant="outline" onClick={() => { setPartialDialogBill(null); setPartialAmountInput(""); }} data-testid="button-cancel-partial">
+                        Cancel
+                      </Button>
+                      <Button
+                        onClick={() => applyPartialMutation.mutate({ vendorName: bill.vendorName, invoiceNumber: bill.invoiceNumber, amount: entered })}
+                        disabled={!enteredValid || coversFull || applyPartialMutation.isPending}
+                        data-testid="button-apply-partial"
+                      >
+                        {applyPartialMutation.isPending ? "Applying..." : "Apply payment"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </DialogContent>
+        </Dialog>
 
         {/* Confirm dialog: Motion Museum move that would drag other vendor bills */}
         <Dialog open={museumMoveConfirm !== null} onOpenChange={(open) => { if (!open) setMuseumMoveConfirm(null); }}>

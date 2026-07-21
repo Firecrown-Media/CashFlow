@@ -1957,6 +1957,74 @@ export async function registerRoutes(
     }
   });
 
+  // AP Partial Payment routes: apply cumulative partial payments to a bill.
+  // Keyed by vendor + invoice number so amounts survive re-imports/syncs.
+  app.get("/api/ap-partial", async (_req, res) => {
+    try {
+      const rows = await storage.getApPartialPayments();
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch partial payments" });
+    }
+  });
+
+  app.post("/api/ap-partial", async (req, res) => {
+    try {
+      const { vendorName, invoiceNumber, amount } = req.body ?? {};
+      if (!vendorName || !String(vendorName).trim()) {
+        return res.status(400).json({ message: "vendorName is required" });
+      }
+      if (invoiceNumber == null || !String(invoiceNumber).trim()) {
+        return res.status(400).json({ message: "invoiceNumber is required" });
+      }
+      const amt = Number(amount);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        return res.status(400).json({ message: "amount must be a positive number" });
+      }
+      // Validate against the matching open bill so the cumulative paid amount
+      // can never reach or exceed the bill total (use "Mark as paid" for that).
+      const vnorm = normalizeVendorName(String(vendorName));
+      const invoice = String(invoiceNumber).trim();
+      const bills = await storage.getApAging();
+      const bill = bills.find(
+        (b) => normalizeVendorName(b.vendorName) === vnorm && b.invoiceNumber.trim() === invoice,
+      );
+      if (bill) {
+        const existing = await storage.getApPartialPayments();
+        const prior = existing.find(
+          (p) => normalizeVendorName(p.vendorName) === vnorm && p.invoiceNumber.trim() === invoice,
+        );
+        const alreadyPaid = prior ? Number(prior.amountPaid) : 0;
+        const total = Number(bill.amount) || 0;
+        if (alreadyPaid + amt >= total - 0.005) {
+          return res.status(400).json({
+            message: "This payment would cover the full remaining balance — use \"Mark as paid\" instead.",
+          });
+        }
+      }
+      const row = await storage.applyApPartialPayment(String(vendorName), String(invoiceNumber), amt);
+      res.json(row);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to apply partial payment" });
+    }
+  });
+
+  app.delete("/api/ap-partial", async (req, res) => {
+    try {
+      const { vendorName, invoiceNumber } = req.body ?? {};
+      if (!vendorName || !String(vendorName).trim()) {
+        return res.status(400).json({ message: "vendorName is required" });
+      }
+      if (invoiceNumber == null || !String(invoiceNumber).trim()) {
+        return res.status(400).json({ message: "invoiceNumber is required" });
+      }
+      const removed = await storage.removeApPartialPayment(String(vendorName), String(invoiceNumber));
+      res.json({ removed });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to clear partial payments" });
+    }
+  });
+
   // AP Must-Pay routes: flag bills that absolutely have to be funded. Keyed by
   // vendor + invoice number so flags survive Ramp syncs / CSV re-imports.
   app.get("/api/ap-must-pay", async (_req, res) => {

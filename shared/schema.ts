@@ -297,6 +297,21 @@ export const apPaidBills = pgTable("ap_paid_bills", {
   vendorInvoiceUnique: uniqueIndex("ap_paid_bills_vendor_invoice_uniq").on(table.vendorName, table.invoiceNumber),
 }));
 
+// Cumulative partial payments applied to an AP bill. Keyed by vendor + invoice
+// number (matched case/whitespace-insensitively, same identity strategy as
+// ap_paid_bills) so the paid-so-far amount survives Ramp syncs and CSV
+// re-imports. The bill's remaining balance (amount - amountPaid) is what flows
+// into the cash forecast and AP Aging totals.
+export const apPartialPayments = pgTable("ap_partial_payments", {
+  id: serial("id").primaryKey(),
+  vendorName: text("vendor_name").notNull(),
+  invoiceNumber: text("invoice_number").notNull(),
+  amountPaid: numeric("amount_paid", { precision: 12, scale: 2 }).notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => ({
+  vendorInvoiceUnique: uniqueIndex("ap_partial_payments_vendor_invoice_uniq").on(table.vendorName, table.invoiceNumber),
+}));
+
 // AP bills flagged as "must pay" — outflows that absolutely have to be funded.
 // Keyed by vendor + invoice number (matched case/whitespace-insensitively, same
 // identity strategy as ap_paid_bills) so the flag survives Ramp syncs and CSV
@@ -575,6 +590,7 @@ export type ArUncollectableCustomer = typeof arUncollectableCustomers.$inferSele
 export const insertApPaidBillSchema = createInsertSchema(apPaidBills).omit({ id: true, createdAt: true });
 export type ApPaidBill = typeof apPaidBills.$inferSelect;
 export type InsertApPaidBill = z.infer<typeof insertApPaidBillSchema>;
+export type ApPartialPayment = typeof apPartialPayments.$inferSelect;
 export const insertApMustPayBillSchema = createInsertSchema(apMustPayBills).omit({ id: true, createdAt: true });
 export type ApMustPayBill = typeof apMustPayBills.$inferSelect;
 export type InsertApMustPayBill = z.infer<typeof insertApMustPayBillSchema>;

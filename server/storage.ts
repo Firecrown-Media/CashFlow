@@ -11,6 +11,7 @@ import {
   arAging,
   arUncollectableCustomers,
   apPaidBills,
+  apPartialPayments,
   apMustPayBills,
   mustPayLabels,
   mustPayCategories,
@@ -49,6 +50,7 @@ import {
   type InsertArAging,
   type ArUncollectableCustomer,
   type ApPaidBill,
+  type ApPartialPayment,
   type BankBalance,
   type MustPaySettings,
   type MustPayWeekInflow,
@@ -269,6 +271,9 @@ export interface IStorage {
   getApPaidBills(): Promise<ApPaidBill[]>;
   addApPaidBill(vendorName: string, invoiceNumber: string): Promise<ApPaidBill>;
   removeApPaidBill(vendorName: string, invoiceNumber: string): Promise<boolean>;
+  getApPartialPayments(): Promise<ApPartialPayment[]>;
+  applyApPartialPayment(vendorName: string, invoiceNumber: string, amount: number): Promise<ApPartialPayment>;
+  removeApPartialPayment(vendorName: string, invoiceNumber: string): Promise<boolean>;
 
   // AP Must-Pay Bills
   getApMustPayBills(): Promise<ApMustPayBill[]>;
@@ -1241,6 +1246,44 @@ export class DatabaseStorage implements IStorage {
     const match = existing.find((r) => normalizeVendorName(r.vendorName) === vnorm && r.invoiceNumber.trim() === invoice);
     if (!match) return false;
     await db.delete(apPaidBills).where(eq(apPaidBills.id, match.id));
+    return true;
+  }
+
+  async getApPartialPayments(): Promise<ApPartialPayment[]> {
+    return await db.select().from(apPartialPayments).orderBy(apPartialPayments.vendorName);
+  }
+
+  // Adds `amount` to the bill's cumulative paid-so-far total (upsert keyed on
+  // normalized vendor + trimmed invoice so it survives re-imports).
+  async applyApPartialPayment(vendorName: string, invoiceNumber: string, amount: number): Promise<ApPartialPayment> {
+    const vendor = vendorName.trim();
+    const invoice = invoiceNumber.trim();
+    const vnorm = normalizeVendorName(vendor);
+    const existing = await db.select().from(apPartialPayments);
+    const match = existing.find((r) => normalizeVendorName(r.vendorName) === vnorm && r.invoiceNumber.trim() === invoice);
+    if (match) {
+      const newPaid = Math.round((Number(match.amountPaid) + amount) * 100) / 100;
+      const [updated] = await db
+        .update(apPartialPayments)
+        .set({ amountPaid: String(newPaid), updatedAt: new Date() })
+        .where(eq(apPartialPayments.id, match.id))
+        .returning();
+      return updated;
+    }
+    const [inserted] = await db
+      .insert(apPartialPayments)
+      .values({ vendorName: vendor, invoiceNumber: invoice, amountPaid: String(Math.round(amount * 100) / 100) })
+      .returning();
+    return inserted;
+  }
+
+  async removeApPartialPayment(vendorName: string, invoiceNumber: string): Promise<boolean> {
+    const vnorm = normalizeVendorName(vendorName);
+    const invoice = invoiceNumber.trim();
+    const existing = await db.select().from(apPartialPayments);
+    const match = existing.find((r) => normalizeVendorName(r.vendorName) === vnorm && r.invoiceNumber.trim() === invoice);
+    if (!match) return false;
+    await db.delete(apPartialPayments).where(eq(apPartialPayments.id, match.id));
     return true;
   }
 
