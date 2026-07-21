@@ -14,6 +14,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { Receipt, Building2, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, CreditCard } from "lucide-react";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { type ApAging as ApAgingRow, type ApPaidBill, isMotionMuseumCategory } from "@shared/schema";
 
 const normVendorKey = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
@@ -128,8 +129,9 @@ export default function ApAging() {
   }, [apData, paidSet]);
 
   // Vendor aging matrix: one row per vendor with a column per bucket.
+  // Each bucket also keeps the underlying bills so cells can show them on hover.
   const vendorRows = useMemo(() => {
-    const map = new Map<string, { vendorName: string; buckets: Record<BucketKey, number>; total: number; count: number; onCard: boolean }>();
+    const map = new Map<string, { vendorName: string; buckets: Record<BucketKey, number>; bucketBills: Record<BucketKey, ApAgingRow[]>; total: number; count: number; onCard: boolean }>();
     for (const ap of apData) {
       if (isPaid(ap)) continue;
       const key = ap.vendorName.trim().toLowerCase();
@@ -137,10 +139,18 @@ export default function ApAging() {
       const b = bucketFor(daysPastDue(ap.dueDate));
       let row = map.get(key);
       if (!row) {
-        row = { vendorName: ap.vendorName.trim(), buckets: emptyBuckets(), total: 0, count: 0, onCard: false };
+        row = {
+          vendorName: ap.vendorName.trim(),
+          buckets: emptyBuckets(),
+          bucketBills: { current: [], b1_30: [], b31_60: [], b61_90: [], b90_plus: [] },
+          total: 0,
+          count: 0,
+          onCard: false,
+        };
         map.set(key, row);
       }
       row.buckets[b] += amt;
+      row.bucketBills[b].push(ap);
       row.total += amt;
       row.count += 1;
       if (ap.creditCardId != null) row.onCard = true;
@@ -369,7 +379,57 @@ export default function ApAging() {
                           </TableCell>
                           {BUCKETS.map((b) => (
                             <TableCell key={b.key} className="text-right tabular-nums text-muted-foreground">
-                              {row.buckets[b.key] ? fmt(row.buckets[b.key]) : "—"}
+                              {row.buckets[b.key] ? (
+                                <HoverCard openDelay={150} closeDelay={80}>
+                                  <HoverCardTrigger asChild>
+                                    <span
+                                      className="cursor-help underline decoration-dotted decoration-muted-foreground/50 underline-offset-4"
+                                      data-testid={`cell-${row.vendorName}-${b.key}`}
+                                    >
+                                      {fmt(row.buckets[b.key])}
+                                    </span>
+                                  </HoverCardTrigger>
+                                  <HoverCardContent align="end" className="w-96 p-3">
+                                    <div className="text-sm font-semibold mb-2">
+                                      {row.vendorName} — {b.label}
+                                    </div>
+                                    <div className="max-h-64 overflow-y-auto">
+                                      <table className="w-full text-xs">
+                                        <thead>
+                                          <tr className="text-muted-foreground text-left">
+                                            <th className="font-medium pb-1 pr-2">Invoice</th>
+                                            <th className="font-medium pb-1 pr-2">Due</th>
+                                            <th className="font-medium pb-1 text-right">Amount</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {[...row.bucketBills[b.key]]
+                                            .sort((x, y) => new Date(x.dueDate).getTime() - new Date(y.dueDate).getTime())
+                                            .map((bill) => (
+                                              <tr key={bill.id} className="border-t border-border/50">
+                                                <td className="py-1 pr-2 max-w-[10rem] truncate">{bill.invoiceNumber || "—"}</td>
+                                                <td className="py-1 pr-2 whitespace-nowrap">{fmtDate(bill.dueDate)}</td>
+                                                <td className="py-1 text-right tabular-nums whitespace-nowrap">
+                                                  {fmt(Number(bill.amount) || 0)}
+                                                </td>
+                                              </tr>
+                                            ))}
+                                        </tbody>
+                                        <tfoot>
+                                          <tr className="border-t font-semibold">
+                                            <td className="py-1 pr-2" colSpan={2}>
+                                              {row.bucketBills[b.key].length} bill{row.bucketBills[b.key].length === 1 ? "" : "s"}
+                                            </td>
+                                            <td className="py-1 text-right tabular-nums">{fmt(row.buckets[b.key])}</td>
+                                          </tr>
+                                        </tfoot>
+                                      </table>
+                                    </div>
+                                  </HoverCardContent>
+                                </HoverCard>
+                              ) : (
+                                "—"
+                              )}
                             </TableCell>
                           ))}
                           <TableCell className="text-right tabular-nums font-semibold">{fmt(row.total)}</TableCell>
