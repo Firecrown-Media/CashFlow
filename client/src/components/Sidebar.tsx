@@ -1,12 +1,13 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, Building2, TrendingUp, Users, LogOut, Flag, Receipt, ReceiptText, Landmark, ShieldAlert } from "lucide-react";
-import { useAuth } from "@/hooks/use-auth";
+import { LayoutDashboard, Tags, GitBranch, Wallet, BarChart3, Building2, TrendingUp, Users, LogOut, Flag, Receipt, ReceiptText, Landmark, ShieldAlert, Eye, EyeOff } from "lucide-react";
+import { useAuth, setPreviewRole } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
 export function Sidebar() {
   const [location] = useLocation();
-  const { user, canAccess } = useAuth();
+  const { user, canAccess, isAdmin, previewRole, roles } = useAuth();
 
   const allLinks = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard, page: "dashboard" },
@@ -25,6 +26,7 @@ export function Sidebar() {
   const links = allLinks.filter((l: any) => canAccess(l.page) || (l.altPage && canAccess(l.altPage)));
 
   async function logout() {
+    setPreviewRole(null);
     await apiRequest("POST", "/api/auth/logout");
     queryClient.clear();
     window.location.href = "/login";
@@ -66,6 +68,45 @@ export function Sidebar() {
           );
         })}
       </nav>
+
+      {isAdmin && (
+        <div className="border-t border-border px-4 py-3">
+          {previewRole ? (
+            <div className="rounded-lg bg-amber-500/10 border border-amber-500/40 p-2 space-y-2">
+              <p className="text-xs font-medium text-amber-600 dark:text-amber-400 flex items-center gap-1.5" data-testid="text-previewing-role">
+                <Eye className="w-3.5 h-3.5" /> Previewing as "{previewRole}"
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full h-7 text-xs"
+                onClick={() => setPreviewRole(null)}
+                data-testid="button-exit-preview"
+              >
+                <EyeOff className="w-3.5 h-3.5 mr-1.5" /> Back to my view
+              </Button>
+            </div>
+          ) : (
+            <Select value="__own__" onValueChange={(v) => setPreviewRole(v === "__own__" ? null : v)}>
+              <SelectTrigger className="h-8 text-xs" data-testid="select-preview-role">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Eye className="w-3.5 h-3.5" /> <SelectValue placeholder="Preview as role…" />
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__own__">My view (admin)</SelectItem>
+                {roles
+                  .filter((r) => r.name !== "admin")
+                  .map((r) => (
+                    <SelectItem key={r.id} value={r.name} data-testid={`option-preview-${r.name}`}>
+                      Preview as: {r.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
 
       {user && (
         <div className="border-t border-border p-4">
