@@ -108,6 +108,10 @@ export async function registerRoutes(
   setupGoogleAuth(app);
 
   // Allowed users (admin only)
+  app.get("/api/login-events", requireAdmin, async (_req, res) => {
+    res.json(await storage.getLoginEvents());
+  });
+
   app.get("/api/allowed-users", requireAdmin, async (_req, res) => {
     const list = await storage.getAllowedUsers();
     res.json(list);

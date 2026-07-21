@@ -22,6 +22,7 @@ import {
   mustPaySettings,
   mmLocSettings,
   mmLocDraws,
+  loginEvents,
   mustPayWeekInflows,
   monthlyCashBalances,
   arCustomerHistory,
@@ -57,6 +58,7 @@ import {
   type MustPaySettings,
   type MmLocSettings,
   type MmLocDraw,
+  type LoginEvent,
   type MustPayWeekInflow,
   type InsertBankBalance,
   creditCards,
@@ -93,7 +95,7 @@ import {
   type PnlEntry,
   type PnlRowMapping,
 } from "@shared/schema";
-import { eq, and, isNull, inArray, sql, gte, lte } from "drizzle-orm";
+import { eq, and, isNull, inArray, sql, gte, lte, desc } from "drizzle-orm";
 import bcrypt from "bcrypt";
 
 export function normalizeVendorName(name: string): string {
@@ -210,6 +212,8 @@ export interface IStorage {
   getMmLocSettings(): Promise<MmLocSettings | undefined>;
   upsertMmLocCreditLimit(creditLimit: string): Promise<MmLocSettings>;
   getMmLocDraws(): Promise<MmLocDraw[]>;
+  recordLoginEvent(event: { email: string; name?: string | null; ip?: string | null; userAgent?: string | null }): Promise<void>;
+  getLoginEvents(limit?: number): Promise<LoginEvent[]>;
   addMmLocDraw(draw: { date: string; amount: string; type: string; note?: string | null }): Promise<MmLocDraw>;
   deleteMmLocDraw(id: number): Promise<void>;
   getMustPayWeekInflows(): Promise<MustPayWeekInflow[]>;
@@ -745,6 +749,19 @@ export class DatabaseStorage implements IStorage {
 
   async deleteMmLocDraw(id: number): Promise<void> {
     await db.delete(mmLocDraws).where(eq(mmLocDraws.id, id));
+  }
+
+  async recordLoginEvent(event: { email: string; name?: string | null; ip?: string | null; userAgent?: string | null }): Promise<void> {
+    await db.insert(loginEvents).values({
+      email: event.email,
+      name: event.name ?? null,
+      ip: event.ip ?? null,
+      userAgent: event.userAgent ?? null,
+    });
+  }
+
+  async getLoginEvents(limit = 200): Promise<LoginEvent[]> {
+    return db.select().from(loginEvents).orderBy(desc(loginEvents.loggedInAt)).limit(limit);
   }
 
   async getMustPayWeekInflows(): Promise<MustPayWeekInflow[]> {

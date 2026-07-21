@@ -142,6 +142,15 @@ export function setupGoogleAuth(app: Express) {
       failureRedirect: "/login?error=not-allowed",
     } as any)(req, res, (err: any) => {
       if (err) return next(err);
+      // Audit trail: record the successful sign-in (best-effort, never blocks login)
+      const u = req.user as any;
+      if (u?.email) {
+        const name = [u.firstName, u.lastName].filter(Boolean).join(" ") || null;
+        const ip = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.ip || null;
+        storage
+          .recordLoginEvent({ email: u.email, name, ip, userAgent: req.headers["user-agent"] || null })
+          .catch((e) => console.error("Failed to record login event:", e));
+      }
       res.redirect("/");
     });
   });

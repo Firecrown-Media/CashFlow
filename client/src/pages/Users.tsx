@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { AllowedUser, Role } from "@shared/schema";
+import type { AllowedUser, Role, LoginEvent } from "@shared/schema";
 import { APP_PAGES } from "@shared/schema";
 import { Sidebar } from "@/components/Sidebar";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Trash2, UserPlus, Users as UsersIcon, ShieldCheck, Plus, Save } from "lucide-react";
+import { Loader2, Trash2, UserPlus, Users as UsersIcon, ShieldCheck, Plus, Save, History } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 const PAGE_LABELS: Record<string, string> = Object.fromEntries(APP_PAGES.map((p) => [p.key, p.label]));
@@ -183,6 +183,8 @@ export default function Users() {
           </Card>
 
           <RolesManager roles={roles ?? []} />
+
+          <LoginHistory />
         </div>
       </main>
     </div>
@@ -359,5 +361,61 @@ function RoleRow({ role }: { role: Role }) {
         </div>
       )}
     </div>
+  );
+}
+
+function LoginHistory() {
+  const { data: events, isLoading } = useQuery<LoginEvent[]>({
+    queryKey: ["/api/login-events"],
+  });
+
+  const fmtWhen = (d: string | Date) =>
+    new Date(d).toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <History className="w-5 h-5" /> Login History
+        </CardTitle>
+        <CardDescription>Who has signed in and when (most recent first, last 200 sign-ins).</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {isLoading ? (
+          <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin" /></div>
+        ) : !events || events.length === 0 ? (
+          <p className="text-sm text-muted-foreground text-center py-6" data-testid="text-no-logins">
+            No sign-ins recorded yet. Logins are tracked from now on.
+          </p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>When</TableHead>
+                <TableHead>Name</TableHead>
+                <TableHead>Email</TableHead>
+                <TableHead>IP Address</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {events.map((e) => (
+                <TableRow key={e.id} data-testid={`row-login-${e.id}`}>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{fmtWhen(e.loggedInAt)}</TableCell>
+                  <TableCell className="font-medium">{e.name || "—"}</TableCell>
+                  <TableCell>{e.email}</TableCell>
+                  <TableCell className="text-muted-foreground">{e.ip || "—"}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
   );
 }

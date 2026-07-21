@@ -374,6 +374,16 @@ export const mustPayWeekInflows = pgTable("must_pay_week_inflows", {
   amount: numeric("amount").notNull(),
 });
 
+// Login audit trail: one row per successful sign-in.
+export const loginEvents = pgTable("login_events", {
+  id: serial("id").primaryKey(),
+  email: text("email").notNull(),
+  name: text("name"),
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+  loggedInAt: timestamp("logged_in_at").defaultNow().notNull(),
+});
+
 // Motion Museum line of credit: single-row settings (credit limit) plus a
 // ledger of draws and repayments. Drawn = sum(draws) - sum(repayments);
 // available = limit - drawn.
@@ -618,6 +628,7 @@ export type MustPaySettings = typeof mustPaySettings.$inferSelect;
 export type MustPayWeekInflow = typeof mustPayWeekInflows.$inferSelect;
 export type MmLocSettings = typeof mmLocSettings.$inferSelect;
 export type MmLocDraw = typeof mmLocDraws.$inferSelect;
+export type LoginEvent = typeof loginEvents.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
 export type VendorCategory = typeof vendorCategories.$inferSelect;
 export type MonthlyCashBalance = typeof monthlyCashBalances.$inferSelect;
