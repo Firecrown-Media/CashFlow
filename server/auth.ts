@@ -226,6 +226,10 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   // so a must-pay-forecast role may read AND write these two.
   { prefix: "/must-pay-settings", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/must-pay-week-inflows", pages: ["forecast", "must-pay-forecast"] },
+  // Motion Museum line of credit is managed on the Motion Museum page itself,
+  // so that role may read AND write; Cash Forecast users may too.
+  { prefix: "/mm-loc-settings", pages: ["motion-museum", "forecast"] },
+  { prefix: "/mm-loc-draws", pages: ["motion-museum", "forecast"] },
   { prefix: "/ap-vendor-priorities", pages: ["ap-priority"] },
   // AR Aging is a read-only page: the dedicated reader role (ar-aging) may GET the
   // list, but importing/clearing AR data stays restricted to the Cash Forecast page.

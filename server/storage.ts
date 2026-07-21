@@ -20,6 +20,8 @@ import {
   type MustPayCategory,
   bankBalance,
   mustPaySettings,
+  mmLocSettings,
+  mmLocDraws,
   mustPayWeekInflows,
   monthlyCashBalances,
   arCustomerHistory,
@@ -53,6 +55,8 @@ import {
   type ApPartialPayment,
   type BankBalance,
   type MustPaySettings,
+  type MmLocSettings,
+  type MmLocDraw,
   type MustPayWeekInflow,
   type InsertBankBalance,
   creditCards,
@@ -203,6 +207,11 @@ export interface IStorage {
   // Must-Pay Forecast settings
   getMustPaySettings(): Promise<MustPaySettings | undefined>;
   upsertMustPayWeeklyInflow(weeklyInflow: string): Promise<MustPaySettings>;
+  getMmLocSettings(): Promise<MmLocSettings | undefined>;
+  upsertMmLocCreditLimit(creditLimit: string): Promise<MmLocSettings>;
+  getMmLocDraws(): Promise<MmLocDraw[]>;
+  addMmLocDraw(draw: { date: string; amount: string; type: string; note?: string | null }): Promise<MmLocDraw>;
+  deleteMmLocDraw(id: number): Promise<void>;
   getMustPayWeekInflows(): Promise<MustPayWeekInflow[]>;
   upsertMustPayWeekInflow(weekStart: string, amount: string): Promise<MustPayWeekInflow>;
   deleteMustPayWeekInflow(weekStart: string): Promise<boolean>;
@@ -704,6 +713,38 @@ export class DatabaseStorage implements IStorage {
     }
     const [created] = await db.insert(mustPaySettings).values({ weeklyInflow }).returning();
     return created;
+  }
+
+  async getMmLocSettings(): Promise<MmLocSettings | undefined> {
+    const [row] = await db.select().from(mmLocSettings).limit(1);
+    return row;
+  }
+
+  async upsertMmLocCreditLimit(creditLimit: string): Promise<MmLocSettings> {
+    const existing = await this.getMmLocSettings();
+    if (existing) {
+      const [updated] = await db
+        .update(mmLocSettings)
+        .set({ creditLimit })
+        .where(eq(mmLocSettings.id, existing.id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db.insert(mmLocSettings).values({ creditLimit }).returning();
+    return created;
+  }
+
+  async getMmLocDraws(): Promise<MmLocDraw[]> {
+    return db.select().from(mmLocDraws);
+  }
+
+  async addMmLocDraw(draw: { date: string; amount: string; type: string; note?: string | null }): Promise<MmLocDraw> {
+    const [created] = await db.insert(mmLocDraws).values(draw).returning();
+    return created;
+  }
+
+  async deleteMmLocDraw(id: number): Promise<void> {
+    await db.delete(mmLocDraws).where(eq(mmLocDraws.id, id));
   }
 
   async getMustPayWeekInflows(): Promise<MustPayWeekInflow[]> {

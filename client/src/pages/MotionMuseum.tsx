@@ -11,12 +11,18 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useQuery } from "@tanstack/react-query";
-import { Landmark, Building2, Clock, Search, CalendarRange, Receipt } from "lucide-react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { Landmark, Building2, Clock, Search, CalendarRange, Receipt, Banknote, Pencil, Check, X, Trash2, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import { queryClient, apiRequest } from "@/lib/queryClient";
 import {
   type ApAging as ApAgingRow,
   type ApPaidBill,
   type ApInstallment,
+  type MmLocSettings,
+  type MmLocDraw,
   isMotionMuseumCategory,
 } from "@shared/schema";
 
@@ -83,6 +89,76 @@ export default function MotionMuseum() {
   });
 
   const [search, setSearch] = useState("");
+  const { toast } = useToast();
+
+  // Line of credit: credit limit + a ledger of draws/repayments
+  const { data: locSettings } = useQuery<MmLocSettings>({
+    queryKey: ["/api/mm-loc-settings"],
+  });
+  const { data: locDraws = [] } = useQuery<MmLocDraw[]>({
+    queryKey: ["/api/mm-loc-draws"],
+  });
+
+  const [editingLimit, setEditingLimit] = useState(false);
+  const [limitInput, setLimitInput] = useState("");
+  const [locDate, setLocDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [locAmount, setLocAmount] = useState("");
+  const [locType, setLocType] = useState<"draw" | "repayment">("draw");
+  const [locNote, setLocNote] = useState("");
+
+  const creditLimit = Number(locSettings?.creditLimit) || 0;
+  const locLedger = useMemo(
+    () => [...locDraws].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id),
+    [locDraws],
+  );
+  const totalDrawn = useMemo(
+    () => locDraws.reduce((s, d) => s + (d.type === "repayment" ? -1 : 1) * (Number(d.amount) || 0), 0),
+    [locDraws],
+  );
+  const available = creditLimit - totalDrawn;
+  const pctUsed = creditLimit > 0 ? Math.min(100, Math.max(0, (totalDrawn / creditLimit) * 100)) : 0;
+
+  const saveLimitMutation = useMutation({
+    mutationFn: async (creditLimit: number) => {
+      await apiRequest("PUT", "/api/mm-loc-settings", { creditLimit });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/mm-loc-settings"] });
+      setEditingLimit(false);
+      toast({ title: "Credit limit updated" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update credit limit", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const addLocEntryMutation = useMutation({
+    mutationFn: async (entry: { date: string; amount: number; type: string; note?: string }) => {
+      await apiRequest("POST", "/api/mm-loc-draws", entry);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/mm-loc-draws"] });
+      setLocAmount("");
+      setLocNote("");
+      toast({ title: locType === "draw" ? "Draw recorded" : "Repayment recorded" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to add entry", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const deleteLocEntryMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await apiRequest("DELETE", `/api/mm-loc-draws/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/mm-loc-draws"] });
+      toast({ title: "Entry removed" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to remove entry", description: error.message, variant: "destructive" });
+    },
+  });
 
   // Only Motion Museum bills live here.
   const apData = useMemo(
@@ -243,6 +319,183 @@ export default function MotionMuseum() {
             Bills categorized "Motion Museum" are tracked here, separate from the main AP Aging and cash forecast.
           </p>
         </div>
+
+        {/* Line of Credit tracker (always visible, independent of bill data) */}
+        <Card data-testid="card-mm-loc">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Banknote className="w-5 h-5" /> Line of Credit
+            </CardTitle>
+            <CardDescription>
+              Track draws and repayments against the Motion Museum line of credit.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            {/* Summary row */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="rounded-lg border p-4">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-muted-foreground">Credit Limit</p>
+                  {!editingLimit && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6"
+                      onClick={() => { setEditingLimit(true); setLimitInput(creditLimit ? String(creditLimit) : ""); }}
+                      data-testid="button-edit-loc-limit"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </Button>
+                  )}
+                </div>
+                {editingLimit ? (
+                  <div className="flex items-center gap-1 mt-1">
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={limitInput}
+                      onChange={(e) => setLimitInput(e.target.value)}
+                      className="h-8"
+                      data-testid="input-loc-limit"
+                    />
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-8 w-8"
+                      onClick={() => {
+                        const n = Number(limitInput);
+                        if (isFinite(n) && n >= 0) saveLimitMutation.mutate(n);
+                      }}
+                      disabled={saveLimitMutation.isPending}
+                      data-testid="button-save-loc-limit"
+                    >
+                      <Check className="w-4 h-4" />
+                    </Button>
+                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setEditingLimit(false)} data-testid="button-cancel-loc-limit">
+                      <X className="w-4 h-4" />
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="text-2xl font-bold mt-1" data-testid="text-loc-limit">{fmt(creditLimit)}</p>
+                )}
+              </div>
+              <div className="rounded-lg border p-4">
+                <p className="text-sm text-muted-foreground">Drawn</p>
+                <p className="text-2xl font-bold text-destructive mt-1" data-testid="text-loc-drawn">{fmt(totalDrawn)}</p>
+                {creditLimit > 0 && (
+                  <p className="text-xs text-muted-foreground mt-1">{pctUsed.toFixed(0)}% of limit used</p>
+                )}
+              </div>
+              <div className="rounded-lg border p-4">
+                <p className="text-sm text-muted-foreground">Available</p>
+                <p className={`text-2xl font-bold mt-1 ${available < 0 ? "text-destructive" : "text-green-600 dark:text-green-400"}`} data-testid="text-loc-available">{available < 0 ? `−${fmt(Math.abs(available))}` : fmt(available)}</p>
+                {available < 0 && <p className="text-xs text-destructive mt-1">Over the credit limit</p>}
+              </div>
+            </div>
+
+            {/* Usage bar */}
+            {creditLimit > 0 && (
+              <div className="h-2 rounded-full bg-muted overflow-hidden" data-testid="bar-loc-usage">
+                <div
+                  className={`h-full rounded-full ${pctUsed >= 90 ? "bg-destructive" : pctUsed >= 70 ? "bg-amber-500" : "bg-primary"}`}
+                  style={{ width: `${pctUsed}%` }}
+                />
+              </div>
+            )}
+
+            {/* Add draw / repayment */}
+            <div className="flex flex-wrap items-end gap-2">
+              <div>
+                <p className="text-xs text-muted-foreground mb-1">Type</p>
+                <Select value={locType} onValueChange={(v) => setLocType(v as "draw" | "repayment")}>
+                  <SelectTrigger className="h-9 w-[130px]" data-testid="select-loc-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="draw">Draw</SelectItem>
+                    <SelectItem value="repayment">Repayment</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground mb-1">Date</p>
+                <Input type="date" value={locDate} onChange={(e) => setLocDate(e.target.value)} className="h-9 w-[160px]" data-testid="input-loc-date" />
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground mb-1">Amount</p>
+                <Input type="number" min="0" step="0.01" placeholder="0.00" value={locAmount} onChange={(e) => setLocAmount(e.target.value)} className="h-9 w-[140px]" data-testid="input-loc-amount" />
+              </div>
+              <div className="flex-1 min-w-[160px]">
+                <p className="text-xs text-muted-foreground mb-1">Note (optional)</p>
+                <Input placeholder="e.g. exhibit construction" value={locNote} onChange={(e) => setLocNote(e.target.value)} className="h-9" data-testid="input-loc-note" />
+              </div>
+              <Button
+                className="h-9"
+                onClick={() => {
+                  const n = Number(locAmount);
+                  if (!locDate || !isFinite(n) || n <= 0) {
+                    toast({ title: "Enter a date and a positive amount", variant: "destructive" });
+                    return;
+                  }
+                  addLocEntryMutation.mutate({ date: locDate, amount: n, type: locType, note: locNote || undefined });
+                }}
+                disabled={addLocEntryMutation.isPending}
+                data-testid="button-add-loc-entry"
+              >
+                <Plus className="w-4 h-4 mr-1" /> Add
+              </Button>
+            </div>
+
+            {/* Ledger */}
+            {locLedger.length > 0 && (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>Note</TableHead>
+                      <TableHead className="text-right">Amount</TableHead>
+                      <TableHead className="w-10"></TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {locLedger.map((d) => (
+                      <TableRow key={d.id} data-testid={`row-loc-${d.id}`}>
+                        <TableCell className="text-muted-foreground whitespace-nowrap">{fmtDate(d.date)}</TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={`text-[10px] ${d.type === "repayment" ? "border-green-600 text-green-600 dark:border-green-400 dark:text-green-400" : "border-destructive text-destructive"}`}
+                          >
+                            {d.type === "repayment" ? "Repayment" : "Draw"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-muted-foreground">{d.note || "—"}</TableCell>
+                        <TableCell className={`text-right tabular-nums font-medium ${d.type === "repayment" ? "text-green-600 dark:text-green-400" : ""}`}>
+                          {d.type === "repayment" ? "−" : ""}{fmt(Number(d.amount) || 0)}
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground"
+                            onClick={() => deleteLocEntryMutation.mutate(d.id)}
+                            disabled={deleteLocEntryMutation.isPending}
+                            data-testid={`button-delete-loc-${d.id}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         {isLoading ? (
           <p className="text-muted-foreground">Loading…</p>

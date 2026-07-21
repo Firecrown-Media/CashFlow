@@ -790,6 +790,66 @@ export async function registerRoutes(
     }
   });
 
+  // Motion Museum line of credit
+  app.get("/api/mm-loc-settings", async (req, res) => {
+    const settings = await storage.getMmLocSettings();
+    res.json(settings || { id: 0, creditLimit: "0" });
+  });
+
+  app.put("/api/mm-loc-settings", async (req, res) => {
+    try {
+      const { creditLimit } = req.body;
+      const num = Number(creditLimit);
+      if (creditLimit === undefined || creditLimit === null || String(creditLimit).trim() === "" || !isFinite(num) || num < 0) {
+        return res.status(400).json({ message: "creditLimit must be a non-negative number" });
+      }
+      res.json(await storage.upsertMmLocCreditLimit(String(num)));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update credit limit" });
+    }
+  });
+
+  app.get("/api/mm-loc-draws", async (req, res) => {
+    res.json(await storage.getMmLocDraws());
+  });
+
+  app.post("/api/mm-loc-draws", async (req, res) => {
+    try {
+      const { date, amount, type, note } = req.body;
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || isNaN(new Date(String(date)).getTime())) {
+        return res.status(400).json({ message: "date must be a valid YYYY-MM-DD date" });
+      }
+      const num = Number(amount);
+      if (!isFinite(num) || num <= 0) {
+        return res.status(400).json({ message: "amount must be a positive number" });
+      }
+      if (type !== "draw" && type !== "repayment") {
+        return res.status(400).json({ message: 'type must be "draw" or "repayment"' });
+      }
+      const kind = type;
+      const created = await storage.addMmLocDraw({
+        date: String(date),
+        amount: String(num),
+        type: kind,
+        note: note ? String(note).trim() || null : null,
+      });
+      res.json(created);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to add line of credit entry" });
+    }
+  });
+
+  app.delete("/api/mm-loc-draws/:id", async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+      await storage.deleteMmLocDraw(id);
+      res.json({ removed: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to delete line of credit entry" });
+    }
+  });
+
   app.get("/api/must-pay-week-inflows", async (req, res) => {
     res.json(await storage.getMustPayWeekInflows());
   });

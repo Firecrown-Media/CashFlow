@@ -374,6 +374,22 @@ export const mustPayWeekInflows = pgTable("must_pay_week_inflows", {
   amount: numeric("amount").notNull(),
 });
 
+// Motion Museum line of credit: single-row settings (credit limit) plus a
+// ledger of draws and repayments. Drawn = sum(draws) - sum(repayments);
+// available = limit - drawn.
+export const mmLocSettings = pgTable("mm_loc_settings", {
+  id: serial("id").primaryKey(),
+  creditLimit: numeric("credit_limit").notNull().default("0"),
+});
+
+export const mmLocDraws = pgTable("mm_loc_draws", {
+  id: serial("id").primaryKey(),
+  date: text("date").notNull(), // YYYY-MM-DD
+  amount: numeric("amount").notNull(),
+  type: text("type").notNull().default("draw"), // "draw" | "repayment"
+  note: text("note"),
+});
+
 // Month-end cash balances (one row per month)
 export const monthlyCashBalances = pgTable("monthly_cash_balances", {
   id: serial("id").primaryKey(),
@@ -600,6 +616,8 @@ export type InsertArUncollectableCustomer = z.infer<typeof insertArUncollectable
 export type BankBalance = typeof bankBalance.$inferSelect;
 export type MustPaySettings = typeof mustPaySettings.$inferSelect;
 export type MustPayWeekInflow = typeof mustPayWeekInflows.$inferSelect;
+export type MmLocSettings = typeof mmLocSettings.$inferSelect;
+export type MmLocDraw = typeof mmLocDraws.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
 export type VendorCategory = typeof vendorCategories.$inferSelect;
 export type MonthlyCashBalance = typeof monthlyCashBalances.$inferSelect;
