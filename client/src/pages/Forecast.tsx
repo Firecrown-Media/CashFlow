@@ -1773,9 +1773,14 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     const isMonthly = (modeOverride ?? viewMode) === "monthly";
     // When a vendor filter is active, keep just that vendor's AP events and drop
     // AR / manual / Excel rows (which aren't vendor-specific).
-    const scopedEvents = vendorKey
+    const scopedEvents = (vendorKey
       ? forecastEvents.filter(e => e.apVendor && normalizeVendorKey(e.apVendor) === vendorKey)
-      : forecastEvents;
+      : forecastEvents
+    // Apply the 2027+ cutoff to each event's ACTUAL date, not just the period
+    // start. Otherwise a week starting Dec 27, 2026 would sweep in Jan 1-2, 2027
+    // events in the weekly view while the monthly view excludes them, making the
+    // two views disagree on the projected end balance.
+    ).filter(e => showBeyond2026 || e.date.getFullYear() <= 2026);
     // Typed/grid forecast is entered by week. It applies in both the weekly view
     // and the monthly view (where weeks are rolled up into their month) so the two
     // views always match. Suppressed only while filtering by vendor.
@@ -1885,6 +1890,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     for (const [monthKey, amt] of Array.from(billingMonths.entries())) {
       if (!(amt > 0)) continue;
       const [y, mo] = monthKey.split("-").map(Number);
+      // Same 2027+ cutoff by the collection's actual month: in the weekly view
+      // a Jan 2027 collection would otherwise land in the week of Dec 27, 2026
+      // and slip past the period-start filter, while the monthly view hides it.
+      if (!showBeyond2026 && y > 2026) continue;
       const monthStart = new Date(y, mo - 1, 1);
       let periodStart: Date;
       let periodKey: string;
