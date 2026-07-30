@@ -23,6 +23,8 @@ import {
   mmLocSettings,
   mmLocDraws,
   loginEvents,
+  billFirstSeen,
+  apReviewSettings,
   mustPayWeekInflows,
   monthlyCashBalances,
   arCustomerHistory,
@@ -59,6 +61,8 @@ import {
   type MmLocSettings,
   type MmLocDraw,
   type LoginEvent,
+  type BillFirstSeen,
+  type ApReviewSettings,
   type MustPayWeekInflow,
   type InsertBankBalance,
   creditCards,
@@ -212,6 +216,10 @@ export interface IStorage {
   getMmLocSettings(): Promise<MmLocSettings | undefined>;
   upsertMmLocCreditLimit(creditLimit: string): Promise<MmLocSettings>;
   getMmLocDraws(): Promise<MmLocDraw[]>;
+  getBillFirstSeen(): Promise<BillFirstSeen[]>;
+  recordBillsFirstSeen(billKeys: string[]): Promise<void>;
+  getApReviewSettings(): Promise<ApReviewSettings | undefined>;
+  markApBillsReviewed(): Promise<ApReviewSettings>;
   recordLoginEvent(event: { email: string; name?: string | null; ip?: string | null; userAgent?: string | null }): Promise<void>;
   getLoginEvents(limit?: number): Promise<LoginEvent[]>;
   addMmLocDraw(draw: { date: string; amount: string; type: string; note?: string | null }): Promise<MmLocDraw>;
@@ -751,6 +759,34 @@ export class DatabaseStorage implements IStorage {
     await db.delete(mmLocDraws).where(eq(mmLocDraws.id, id));
   }
 
+  async getBillFirstSeen(): Promise<BillFirstSeen[]> {
+    return db.select().from(billFirstSeen);
+  }
+  async recordBillsFirstSeen(billKeys: string[]): Promise<void> {
+    const unique = Array.from(new Set(billKeys.filter(k => k && k.trim())));
+    if (unique.length === 0) return;
+    await db
+      .insert(billFirstSeen)
+      .values(unique.map(billKey => ({ billKey })))
+      .onConflictDoNothing({ target: billFirstSeen.billKey });
+  }
+  async getApReviewSettings(): Promise<ApReviewSettings | undefined> {
+    const [row] = await db.select().from(apReviewSettings).limit(1);
+    return row;
+  }
+  async markApBillsReviewed(): Promise<ApReviewSettings> {
+    const existing = await this.getApReviewSettings();
+    if (existing) {
+      const [row] = await db
+        .update(apReviewSettings)
+        .set({ lastReviewedAt: new Date() })
+        .where(eq(apReviewSettings.id, existing.id))
+        .returning();
+      return row;
+    }
+    const [row] = await db.insert(apReviewSettings).values({ lastReviewedAt: new Date() }).returning();
+    return row;
+  }
   async recordLoginEvent(event: { email: string; name?: string | null; ip?: string | null; userAgent?: string | null }): Promise<void> {
     await db.insert(loginEvents).values({
       email: event.email,

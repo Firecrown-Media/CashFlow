@@ -13,7 +13,7 @@ import { Pool } from "pg";
 import { Resend } from "resend";
 import { fetchRampBills } from "./ramp";
 import { setupGoogleAuth, requireAuth, requireAdmin, requirePageAccess } from "./auth";
-import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema, insertCreditCardSchema, insertCreditCardPaymentSchema } from "@shared/schema";
+import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema, insertCreditCardSchema, insertCreditCardPaymentSchema, billFirstSeenKey } from "@shared/schema";
 
 // Extend express-session types
 declare module "express-session" {
@@ -1045,6 +1045,36 @@ export async function registerRoutes(
     }
   });
 
+  // New-bill review: when each bill was first imported + when the user last
+  // marked bills reviewed. Lazily backfills first-seen for any current bills
+  // that predate the feature (they get first-seen = now).
+  app.get("/api/ap-aging/first-seen", async (_req, res) => {
+    try {
+      const bills = await storage.getApAging();
+      await storage.recordBillsFirstSeen(
+        bills.map(b => billFirstSeenKey(b.vendorName, b.invoiceNumber, b.invoiceDate, b.dueDate))
+      );
+      const [rows, review] = await Promise.all([
+        storage.getBillFirstSeen(),
+        storage.getApReviewSettings(),
+      ]);
+      res.json({ firstSeen: rows, lastReviewedAt: review?.lastReviewedAt ?? null });
+    } catch (err) {
+      console.error("First-seen fetch error:", err);
+      res.status(500).json({ message: "Failed to load bill review data" });
+    }
+  });
+
+  app.post("/api/ap-aging/mark-reviewed", async (_req, res) => {
+    try {
+      const settings = await storage.markApBillsReviewed();
+      res.json({ lastReviewedAt: settings.lastReviewedAt });
+    } catch (err) {
+      console.error("Mark reviewed error:", err);
+      res.status(500).json({ message: "Failed to mark bills reviewed" });
+    }
+  });
+
   app.post("/api/ap-aging/import", upload.single("file"), async (req, res) => {
     try {
       if (!req.file) {
@@ -1135,6 +1165,8 @@ export async function registerRoutes(
       }
 
       const created = await storage.createApAgingBatch(items);
+      // Remember when each bill was FIRST imported (survives clear/reimport).
+      await storage.recordBillsFirstSeen(created.map(e => billFirstSeenKey(e.vendorName, e.invoiceNumber, e.invoiceDate, e.dueDate)));
 
       let overridesRestored = 0;
       for (const entry of created) {
@@ -1738,6 +1770,8 @@ export async function registerRoutes(
       }));
 
       const created = await storage.createApAgingBatch(items);
+      // Remember when each bill was FIRST imported (survives clear/reimport).
+      await storage.recordBillsFirstSeen(created.map(e => billFirstSeenKey(e.vendorName, e.invoiceNumber, e.invoiceDate, e.dueDate)));
 
       let overridesRestored = 0;
       for (const entry of created) {

@@ -384,6 +384,44 @@ export const loginEvents = pgTable("login_events", {
   loggedInAt: timestamp("logged_in_at").defaultNow().notNull(),
 });
 
+// Stable identity key for first-seen tracking. Normally normalized
+// `vendor||invoice`, but bills with a missing invoice number ("N/A") would all
+// collapse onto one key per vendor — so those fall back to invoice + due dates
+// as discriminators (stable across re-syncs, unlike amount which Ramp nets
+// down as payments apply).
+export function billFirstSeenKey(
+  vendorName: string,
+  invoiceNumber: string,
+  invoiceDate: string | Date,
+  dueDate: string | Date,
+): string {
+  const vendor = (vendorName || "").trim().replace(/\s+/g, " ").toLowerCase();
+  const inv = (invoiceNumber || "").trim();
+  if (inv && inv !== "N/A") return `${vendor}||${inv}`;
+  const day = (d: string | Date) => {
+    const dt = new Date(d);
+    return isNaN(dt.getTime()) ? "?" : dt.toISOString().slice(0, 10);
+  };
+  return `${vendor}||N/A||${day(invoiceDate)}||${day(dueDate)}`;
+}
+
+// First-seen tracking for AP bills. Ramp syncs / CSV imports clear and reload
+// ap_aging, so this separate table remembers when each bill (vendor+invoice
+// key) was FIRST imported. Rows are never cleared by imports.
+export const billFirstSeen = pgTable("bill_first_seen", {
+  id: serial("id").primaryKey(),
+  // Normalized `${vendor}||${invoice}` key, consistent with override restore.
+  billKey: text("bill_key").notNull().unique(),
+  firstSeenAt: timestamp("first_seen_at").defaultNow().notNull(),
+});
+
+// Single-row marker: when the user last clicked "Mark all reviewed" on the
+// new-bills review list.
+export const apReviewSettings = pgTable("ap_review_settings", {
+  id: serial("id").primaryKey(),
+  lastReviewedAt: timestamp("last_reviewed_at"),
+});
+
 // Motion Museum line of credit: single-row settings (credit limit) plus a
 // ledger of draws and repayments. Drawn = sum(draws) - sum(repayments);
 // available = limit - drawn.
@@ -629,6 +667,8 @@ export type MustPayWeekInflow = typeof mustPayWeekInflows.$inferSelect;
 export type MmLocSettings = typeof mmLocSettings.$inferSelect;
 export type MmLocDraw = typeof mmLocDraws.$inferSelect;
 export type LoginEvent = typeof loginEvents.$inferSelect;
+export type BillFirstSeen = typeof billFirstSeen.$inferSelect;
+export type ApReviewSettings = typeof apReviewSettings.$inferSelect;
 export type InsertBankBalance = z.infer<typeof insertBankBalanceSchema>;
 export type VendorCategory = typeof vendorCategories.$inferSelect;
 export type MonthlyCashBalance = typeof monthlyCashBalances.$inferSelect;

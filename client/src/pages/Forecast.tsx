@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
 import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
-import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY } from "@shared/schema";
+import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY, billFirstSeenKey } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -219,7 +219,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   // Collapsible section cards below the Forecast Breakdown table
-  const SECTION_CARDS = ["billings", "excel", "cards", "ap-aging", "manual", "typed", "ar-aging", "history"] as const;
+  const SECTION_CARDS = ["billings", "excel", "cards", "new-bills", "ap-aging", "manual", "typed", "plug-recon", "ar-aging", "history"] as const;
   const [collapsedCards, setCollapsedCards] = useState<Set<string>>(new Set());
   const allCardsCollapsed = collapsedCards.size >= SECTION_CARDS.length;
   const toggleCard = (id: string) => setCollapsedCards((prev) => {
@@ -415,6 +415,73 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     partialMap.get(`${normalizeVendorKey(vendorName)}||${invoiceNumber.trim()}`) || 0;
   const remainingFor = (ap: { vendorName: string; invoiceNumber: string; amount: string | number }) =>
     Math.max(0, Math.round((Number(ap.amount) - partialPaidFor(ap.vendorName, ap.invoiceNumber)) * 100) / 100);
+
+  // New-bill review: when each bill was first imported + last "mark reviewed".
+  const { data: billReviewData } = useQuery<{
+    firstSeen: Array<{ id: number; billKey: string; firstSeenAt: string }>;
+    lastReviewedAt: string | null;
+  }>({
+    queryKey: ["/api/ap-aging/first-seen"],
+  });
+  const firstSeenMap = useMemo(() => {
+    const m = new Map<string, Date>();
+    (billReviewData?.firstSeen ?? []).forEach((r) => m.set(r.billKey, new Date(r.firstSeenAt)));
+    return m;
+  }, [billReviewData]);
+  // Bills that appeared since the user last marked bills reviewed. If they've
+  // never marked reviewed, everything counts as new until the first click.
+  const newBills = useMemo(() => {
+    const lastReviewed = billReviewData?.lastReviewedAt ? new Date(billReviewData.lastReviewedAt) : null;
+    return apAgingData
+      .filter((ap) => !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`))
+      .map((ap) => ({ ap, firstSeen: firstSeenMap.get(billFirstSeenKey(ap.vendorName, ap.invoiceNumber, ap.invoiceDate, ap.dueDate)) ?? null }))
+      .filter(({ firstSeen }) => firstSeen != null && (!lastReviewed || firstSeen > lastReviewed))
+      .sort((a, b) => (b.firstSeen!.getTime() - a.firstSeen!.getTime()) || (Number(b.ap.amount) - Number(a.ap.amount)));
+  }, [apAgingData, paidSet, firstSeenMap, billReviewData]);
+  const markReviewedMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", "/api/ap-aging/mark-reviewed");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging/first-seen"] });
+      toast({ title: "Bills reviewed", description: "New bills will accumulate from now until your next review." });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to mark reviewed", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // Inline plug editing on the Plug vs. Actuals panel.
+  const [plugEdit, setPlugEdit] = useState<{ week: string; label: string; value: string } | null>(null);
+  const savePlugMutation = useMutation({
+    mutationFn: async ({ week, label, amount }: { week: string; label: string; amount: number }) => {
+      await apiRequest("POST", "/api/monthly-forecasts/bulk", {
+        forecasts: [{ month: week, label, amount: String(-Math.abs(amount)) }],
+        mode: "merge",
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
+      setPlugEdit(null);
+      toast({ title: "Plug updated", description: "The forecast projection has been updated." });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update plug", description: error.message, variant: "destructive" });
+    },
+  });
+  const clearPlugMutation = useMutation({
+    mutationFn: async ({ week, label }: { week: string; label: string }) => {
+      await apiRequest("DELETE", "/api/monthly-forecasts/by-label", { label, from: week, to: week });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
+      setPlugEdit(null);
+      toast({ title: "Plug cleared", description: "That week's plug was removed from the forecast." });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to clear plug", description: error.message, variant: "destructive" });
+    },
+  });
 
   // Partial-payment dialog state
   const [partialDialogBill, setPartialDialogBill] = useState<ApAging | null>(null);
@@ -2015,6 +2082,35 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     () => computeForecast("", "weekly").slice(0, 3),
     [bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, mustPayLabelSet, mustPayCategorySet],
   );
+
+  // Plug vs. Actuals reconciliation: for each typed-forecast OUTFLOW line
+  // (a "plug"), find actual AP bill outflows in the same week whose category
+  // matches the plug's label (case-insensitive). Purely informational — the
+  // forecast math stays additive; the user adjusts plugs manually.
+  const plugReconRows = useMemo(() => {
+    const weeklyRows = computeForecast("", "weekly");
+    const apByWeek = new Map<string, Record<string, number>>();
+    for (const row of weeklyRows) {
+      apByWeek.set(format(row.periodStart, "yyyy-MM-dd"), row.apByCategory);
+    }
+    const rows: Array<{ week: string; label: string; plug: number; actual: number }> = [];
+    for (const [week, frs] of Array.from(excelByWeek.entries())) {
+      const cats = apByWeek.get(week) || {};
+      const catLookup = new Map(Object.entries(cats).map(([c, v]) => [c.trim().toLowerCase(), v]));
+      for (const fr of frs) {
+        const amt = Number(fr.amount);
+        if (amt >= 0) continue; // plugs are outflow lines only
+        rows.push({
+          week,
+          label: fr.label,
+          plug: Math.abs(amt),
+          actual: catLookup.get(fr.label.trim().toLowerCase()) || 0,
+        });
+      }
+    }
+    rows.sort((a, b) => a.week.localeCompare(b.week) || a.label.localeCompare(b.label));
+    return rows;
+  }, [bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, mustPayLabelSet, mustPayCategorySet]);
 
   const breakdownVendorOptions = useMemo(() => {
     const seen = new Map<string, string>();
@@ -3881,6 +3977,68 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
         </Dialog>
 
         {/* AP Aging Section */}
+        <Card className={sectionCardCls("new-bills")} data-testid="card-new-bills">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="text-lg font-semibold flex items-center gap-2">
+                <CardChevron id="new-bills" />New Bills Since Last Review
+                {newBills.length > 0 && (
+                  <Badge variant="destructive" data-testid="badge-new-bills-count">{newBills.length}</Badge>
+                )}
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                Bills that appeared in a Ramp sync or CSV import since you last marked bills reviewed. Check them against your typed forecast plugs below so nothing is double counted.
+                {billReviewData?.lastReviewedAt && (
+                  <> Last reviewed {new Date(billReviewData.lastReviewedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.</>
+                )}
+              </p>
+            </div>
+            {newBills.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => markReviewedMutation.mutate()}
+                disabled={markReviewedMutation.isPending}
+                data-testid="button-mark-reviewed"
+              >
+                {markReviewedMutation.isPending ? "Saving..." : "Mark all reviewed"}
+              </Button>
+            )}
+          </div>
+          {newBills.length === 0 ? (
+            <p className="text-sm text-muted-foreground" data-testid="text-no-new-bills">
+              No new bills since your last review.
+            </p>
+          ) : (
+            <div className="overflow-x-auto max-h-96 overflow-y-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Vendor</TableHead>
+                    <TableHead>Invoice #</TableHead>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Due Date</TableHead>
+                    <TableHead>First Seen</TableHead>
+                    <TableHead className="text-right">Amount</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {newBills.map(({ ap, firstSeen }) => (
+                    <TableRow key={ap.id} data-testid={`row-new-bill-${ap.id}`}>
+                      <TableCell className="font-medium">{ap.vendorName}</TableCell>
+                      <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
+                      <TableCell className="text-muted-foreground">{ap.category || "—"}</TableCell>
+                      <TableCell className="text-muted-foreground">{new Date(ap.dueDate).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</TableCell>
+                      <TableCell className="text-muted-foreground">{firstSeen ? firstSeen.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "—"}</TableCell>
+                      <TableCell className="text-right tabular-nums font-medium">${Number(ap.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </Card>
+
         <Card className={sectionCardCls("ap-aging")}>
           <div className="flex items-center justify-between mb-4">
             <div>
@@ -4706,6 +4864,143 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               Edit forecast grid
             </Button>
           </div>
+        </Card>
+
+        <Card className={sectionCardCls("plug-recon")} data-testid="card-plug-recon">
+          <div className="mb-4">
+            <h3 className="text-lg font-semibold"><CardChevron id="plug-recon" />Plug vs. Actuals</h3>
+            <p className="text-sm text-muted-foreground">
+              Each typed forecast outflow (plug) next to actual AP bills in the same week whose category matches its label. Both count in the projection, so if a real bill covers something you plugged, lower or clear the plug here. Monthly subtotals help catch bills that landed a week early or late. Nothing changes automatically.
+            </p>
+          </div>
+          {plugReconRows.length === 0 ? (
+            <p className="text-sm text-muted-foreground" data-testid="text-no-plugs">
+              No typed forecast outflows yet. Use "Edit forecast grid" above to add plug amounts.
+            </p>
+          ) : (
+            <div className="overflow-x-auto max-h-[32rem] overflow-y-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Week</TableHead>
+                    <TableHead>Forecast Line</TableHead>
+                    <TableHead className="text-right">Plug</TableHead>
+                    <TableHead className="text-right">Actual Bills (same category)</TableHead>
+                    <TableHead className="text-right">Variance</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(() => {
+                    const fmtUsd = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                    const byMonth = new Map<string, typeof plugReconRows>();
+                    for (const r of plugReconRows) {
+                      const mk = r.week.slice(0, 7);
+                      if (!byMonth.has(mk)) byMonth.set(mk, []);
+                      byMonth.get(mk)!.push(r);
+                    }
+                    const out: JSX.Element[] = [];
+                    for (const [mk, rows] of Array.from(byMonth.entries())) {
+                      for (const r of rows) {
+                        const isEditing = plugEdit?.week === r.week && plugEdit?.label === r.label;
+                        const variance = r.plug - r.actual;
+                        out.push(
+                          <TableRow key={`${r.week}-${r.label}`} data-testid={`row-plug-${r.week}-${r.label}`}>
+                            <TableCell className="whitespace-nowrap">{format(new Date(`${r.week}T00:00:00`), "MMM d, yyyy")}</TableCell>
+                            <TableCell className="font-medium">{r.label}</TableCell>
+                            <TableCell className="text-right tabular-nums">
+                              {isEditing ? (
+                                <Input
+                                  autoFocus
+                                  value={plugEdit.value}
+                                  onChange={(e) => setPlugEdit({ ...plugEdit, value: e.target.value })}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      const num = parseFloat(plugEdit.value.replace(/[,$]/g, ""));
+                                      if (Number.isFinite(num) && num >= 0) {
+                                        if (num === 0) clearPlugMutation.mutate({ week: r.week, label: r.label });
+                                        else savePlugMutation.mutate({ week: r.week, label: r.label, amount: num });
+                                      }
+                                    }
+                                    if (e.key === "Escape") setPlugEdit(null);
+                                  }}
+                                  className="h-8 w-28 text-right ml-auto"
+                                  data-testid={`input-plug-${r.week}-${r.label}`}
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="underline decoration-dotted underline-offset-4 hover:text-foreground"
+                                  onClick={() => setPlugEdit({ week: r.week, label: r.label, value: String(r.plug) })}
+                                  title="Click to edit this plug"
+                                  data-testid={`button-edit-plug-${r.week}-${r.label}`}
+                                >
+                                  {fmtUsd(r.plug)}
+                                </button>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right tabular-nums text-muted-foreground">{r.actual > 0 ? fmtUsd(r.actual) : "—"}</TableCell>
+                            <TableCell className={`text-right tabular-nums ${r.actual > 0 ? (variance < 0 ? "text-destructive font-medium" : "text-amber-600 dark:text-amber-400 font-medium") : "text-muted-foreground"}`}>
+                              {r.actual > 0 ? fmtUsd(variance) : "—"}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {isEditing ? (
+                                <div className="flex justify-end gap-1">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 px-2"
+                                    disabled={savePlugMutation.isPending || clearPlugMutation.isPending}
+                                    onClick={() => {
+                                      const num = parseFloat(plugEdit.value.replace(/[,$]/g, ""));
+                                      if (Number.isFinite(num) && num >= 0) {
+                                        if (num === 0) clearPlugMutation.mutate({ week: r.week, label: r.label });
+                                        else savePlugMutation.mutate({ week: r.week, label: r.label, amount: num });
+                                      }
+                                    }}
+                                    data-testid={`button-save-plug-${r.week}-${r.label}`}
+                                  >
+                                    Save
+                                  </Button>
+                                  <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setPlugEdit(null)}>
+                                    Cancel
+                                  </Button>
+                                </div>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 px-2 text-muted-foreground"
+                                  disabled={clearPlugMutation.isPending}
+                                  onClick={() => clearPlugMutation.mutate({ week: r.week, label: r.label })}
+                                  title="Remove this week's plug from the forecast"
+                                  data-testid={`button-clear-plug-${r.week}-${r.label}`}
+                                >
+                                  Clear
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      }
+                      const mPlug = rows.reduce((s, r) => s + r.plug, 0);
+                      const mActual = rows.reduce((s, r) => s + r.actual, 0);
+                      out.push(
+                        <TableRow key={`subtotal-${mk}`} className="bg-muted/50 border-b-2" data-testid={`row-plug-subtotal-${mk}`}>
+                          <TableCell colSpan={2} className="font-semibold">{format(new Date(`${mk}-01T00:00:00`), "MMMM yyyy")} subtotal</TableCell>
+                          <TableCell className="text-right tabular-nums font-semibold">{fmtUsd(mPlug)}</TableCell>
+                          <TableCell className="text-right tabular-nums font-semibold">{mActual > 0 ? fmtUsd(mActual) : "—"}</TableCell>
+                          <TableCell className="text-right tabular-nums font-semibold">{mActual > 0 ? fmtUsd(mPlug - mActual) : "—"}</TableCell>
+                          <TableCell />
+                        </TableRow>
+                      );
+                    }
+                    return out;
+                  })()}
+                </TableBody>
+              </Table>
+            </div>
+          )}
         </Card>
 
         {/* Typed Forecast Grid Dialog */}
