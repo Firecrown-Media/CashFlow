@@ -462,6 +462,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   // Inline plug editing on the Plug vs. Actuals panel.
   const [plugEdit, setPlugEdit] = useState<{ week: string; label: string; value: string } | null>(null);
+  // Drill-down into the actual bills behind a Plug vs. Actuals row.
+  const [plugDrill, setPlugDrill] = useState<{ week: string; label: string; apIds: number[] } | null>(null);
   const savePlugMutation = useMutation({
     mutationFn: async ({ week, label, amount }: { week: string; label: string; amount: number }) => {
       await apiRequest("POST", "/api/monthly-forecasts/bulk", {
@@ -2102,18 +2104,26 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     for (const row of weeklyRows) {
       apByWeek.set(format(row.periodStart, "yyyy-MM-dd"), row.apByCategory);
     }
-    const rows: Array<{ week: string; label: string; plug: number; actual: number }> = [];
+    const apIdsByWeek = new Map<string, Record<string, number[]>>();
+    for (const row of weeklyRows) {
+      apIdsByWeek.set(format(row.periodStart, "yyyy-MM-dd"), row.apIdsByCategory);
+    }
+    const rows: Array<{ week: string; label: string; plug: number; actual: number; apIds: number[] }> = [];
     for (const [week, frs] of Array.from(excelByWeek.entries())) {
       const cats = apByWeek.get(week) || {};
       const catLookup = new Map(Object.entries(cats).map(([c, v]) => [c.trim().toLowerCase(), v]));
+      const ids = apIdsByWeek.get(week) || {};
+      const idsLookup = new Map(Object.entries(ids).map(([c, v]) => [c.trim().toLowerCase(), v]));
       for (const fr of frs) {
         const amt = Number(fr.amount);
         if (amt >= 0) continue; // plugs are outflow lines only
+        const key = fr.label.trim().toLowerCase();
         rows.push({
           week,
           label: fr.label,
           plug: Math.abs(amt),
-          actual: catLookup.get(fr.label.trim().toLowerCase()) || 0,
+          actual: catLookup.get(key) || 0,
+          apIds: idsLookup.get(key) || [],
         });
       }
     }
@@ -4959,7 +4969,19 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                                 </button>
                               )}
                             </TableCell>
-                            <TableCell className="text-right tabular-nums text-muted-foreground">{r.actual > 0 ? fmtUsd(r.actual) : "—"}</TableCell>
+                            <TableCell className="text-right tabular-nums text-muted-foreground">
+                              {r.actual > 0 ? (
+                                <button
+                                  type="button"
+                                  className="underline decoration-dotted underline-offset-4 hover:text-foreground"
+                                  onClick={() => setPlugDrill({ week: r.week, label: r.label, apIds: r.apIds })}
+                                  title="See the bills included in this amount"
+                                  data-testid={`button-plug-actual-${r.week}-${r.label}`}
+                                >
+                                  {fmtUsd(r.actual)}
+                                </button>
+                              ) : "—"}
+                            </TableCell>
                             <TableCell className={`text-right tabular-nums ${r.actual > 0 ? (variance < 0 ? "text-destructive font-medium" : "text-amber-600 dark:text-amber-400 font-medium") : "text-muted-foreground"}`}>
                               {r.actual > 0 ? fmtUsd(variance) : "—"}
                             </TableCell>
@@ -5022,6 +5044,57 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             </div>
           )}
         </Card>
+
+        {/* Plug vs. Actuals bill drill-down */}
+        <Dialog open={plugDrill !== null} onOpenChange={(open) => { if (!open) setPlugDrill(null); }}>
+          <DialogContent className="max-w-3xl max-h-[85vh] overflow-hidden flex flex-col" data-testid="dialog-plug-drill">
+            <DialogHeader>
+              <DialogTitle>
+                {plugDrill && <>Bills behind "{plugDrill.label}" — week of {format(new Date(`${plugDrill.week}T00:00:00`), "MMM d, yyyy")}</>}
+              </DialogTitle>
+            </DialogHeader>
+            {plugDrill && (() => {
+              const bills = apAgingData.filter((ap) => plugDrill.apIds.includes(ap.id));
+              const total = bills.reduce((s, ap) => s + remainingFor(ap), 0);
+              const fmtUsd = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+              return bills.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No bills found for this week and category.</p>
+              ) : (
+                <div className="flex-1 overflow-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Vendor</TableHead>
+                        <TableHead>Invoice #</TableHead>
+                        <TableHead>Due Date</TableHead>
+                        <TableHead>Pay Date</TableHead>
+                        <TableHead className="text-right">Amount</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {bills
+                        .slice()
+                        .sort((a, b) => remainingFor(b) - remainingFor(a))
+                        .map((ap) => (
+                          <TableRow key={ap.id} data-testid={`row-plug-drill-${ap.id}`}>
+                            <TableCell className="font-medium">{ap.vendorName}</TableCell>
+                            <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
+                            <TableCell className="text-muted-foreground">{new Date(ap.dueDate).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</TableCell>
+                            <TableCell className="text-muted-foreground">{ap.overridePayDate ? new Date(ap.overridePayDate).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "—"}</TableCell>
+                            <TableCell className="text-right tabular-nums">{fmtUsd(remainingFor(ap))}</TableCell>
+                          </TableRow>
+                        ))}
+                      <TableRow className="bg-muted/50 font-semibold">
+                        <TableCell colSpan={4}>Total ({bills.length} bill{bills.length === 1 ? "" : "s"})</TableCell>
+                        <TableCell className="text-right tabular-nums" data-testid="text-plug-drill-total">{fmtUsd(total)}</TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </div>
+              );
+            })()}
+          </DialogContent>
+        </Dialog>
 
         {/* Typed Forecast Grid Dialog */}
         <Dialog open={showGrid} onOpenChange={(open) => { if (!open) setShowGrid(false); }}>
