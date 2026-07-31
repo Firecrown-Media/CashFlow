@@ -430,14 +430,23 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   }, [billReviewData]);
   // Bills that appeared since the user last marked bills reviewed. If they've
   // never marked reviewed, everything counts as new until the first click.
+  const [newBillsSortVendor, setNewBillsSortVendor] = useState<"asc" | "desc" | null>(null);
   const newBills = useMemo(() => {
     const lastReviewed = billReviewData?.lastReviewedAt ? new Date(billReviewData.lastReviewedAt) : null;
-    return apAgingData
+    const rows = apAgingData
       .filter((ap) => !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`))
       .map((ap) => ({ ap, firstSeen: firstSeenMap.get(billFirstSeenKey(ap.vendorName, ap.invoiceNumber, ap.invoiceDate, ap.dueDate)) ?? null }))
-      .filter(({ firstSeen }) => firstSeen != null && (!lastReviewed || firstSeen > lastReviewed))
-      .sort((a, b) => (b.firstSeen!.getTime() - a.firstSeen!.getTime()) || (Number(b.ap.amount) - Number(a.ap.amount)));
-  }, [apAgingData, paidSet, firstSeenMap, billReviewData]);
+      .filter(({ firstSeen }) => firstSeen != null && (!lastReviewed || firstSeen > lastReviewed));
+    if (newBillsSortVendor) {
+      rows.sort((a, b) => {
+        const cmp = a.ap.vendorName.localeCompare(b.ap.vendorName, undefined, { sensitivity: "base" });
+        return (newBillsSortVendor === "asc" ? cmp : -cmp) || (b.firstSeen!.getTime() - a.firstSeen!.getTime());
+      });
+    } else {
+      rows.sort((a, b) => (b.firstSeen!.getTime() - a.firstSeen!.getTime()) || (Number(b.ap.amount) - Number(a.ap.amount)));
+    }
+    return rows;
+  }, [apAgingData, paidSet, firstSeenMap, billReviewData, newBillsSortVendor]);
   const markReviewedMutation = useMutation({
     mutationFn: async () => {
       await apiRequest("POST", "/api/ap-aging/mark-reviewed");
@@ -4014,7 +4023,18 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Vendor</TableHead>
+                    <TableHead>
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 hover:text-foreground"
+                        onClick={() => setNewBillsSortVendor((s) => (s === "asc" ? "desc" : s === "desc" ? null : "asc"))}
+                        title="Sort by vendor (click to toggle A–Z, Z–A, newest first)"
+                        data-testid="button-sort-new-bills-vendor"
+                      >
+                        Vendor
+                        {newBillsSortVendor === "asc" ? <ArrowUp className="w-3.5 h-3.5" /> : newBillsSortVendor === "desc" ? <ArrowDown className="w-3.5 h-3.5" /> : <ArrowUpDown className="w-3.5 h-3.5 opacity-50" />}
+                      </button>
+                    </TableHead>
                     <TableHead>Invoice #</TableHead>
                     <TableHead>Category</TableHead>
                     <TableHead>Due Date</TableHead>
