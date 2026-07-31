@@ -1580,6 +1580,36 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     return map;
   }, [customerHistory]);
 
+  // Dollar-weighted profile of WHERE in a month customers' payments land,
+  // built from each customer's avg days-to-pay (assuming monthly billing
+  // cycles, the day-of-month a payment arrives is avgDays mod 30). Each
+  // customer is weighted by their open AR so big customers move the curve
+  // more. Used to spread each month's Expected AR Collections across that
+  // month's weeks instead of lumping them into the week of the 1st.
+  const payDayWeights = useMemo(() => {
+    if (customerHistory.length === 0) return [] as Array<{ day: number; weight: number }>;
+    const arByCompanyId = new Map<string, number>();
+    const arByName = new Map<string, number>();
+    for (const ar of arAgingData) {
+      const amt = Number(ar.amount) || 0;
+      if (amt <= 0) continue;
+      const cid = ar.companyId?.trim().toLowerCase();
+      if (cid) arByCompanyId.set(cid, (arByCompanyId.get(cid) || 0) + amt);
+      const nk = normalizeVendorKey(ar.customerName);
+      arByName.set(nk, (arByName.get(nk) || 0) + amt);
+    }
+    return customerHistory.map((ch) => {
+      const raw = ((ch.avgDaysToPay % 30) + 30) % 30;
+      const day = raw === 0 ? 30 : raw;
+      const cid = ch.companyId?.trim().toLowerCase();
+      const weight =
+        (cid ? arByCompanyId.get(cid) : undefined) ??
+        arByName.get(normalizeVendorKey(ch.customerName)) ??
+        1; // customers without current open AR still count, just lightly
+      return { day, weight };
+    });
+  }, [customerHistory, arAgingData]);
+
   const arWithProjectedDates = useMemo(() => {
     return arAgingData.map(ar => {
       // Project collection off the invoice date using the customer's average
@@ -1973,24 +2003,47 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       // and slip past the period-start filter, while the monthly view hides it.
       if (!showBeyond2026 && y > 2026) continue;
       const monthStart = new Date(y, mo - 1, 1);
-      let periodStart: Date;
-      let periodKey: string;
       if (isMonthly) {
-        periodStart = monthStart;
-        periodKey = monthKey;
+        const periodKey = monthKey;
+        if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(monthStart));
+        const period = periodMap.get(periodKey)!;
+        period.excelInByCategory["Expected AR Collections"] =
+          (period.excelInByCategory["Expected AR Collections"] || 0) + amt;
       } else {
-        // Week containing the 1st of the month, but never a week in the past —
-        // folded past amounts land in the current week.
+        // Weekly view: spread the month's collections across its weeks,
+        // weighted by when customers actually pay (dollar-weighted avg
+        // days-to-pay profile). Weeks already in the past fold into the
+        // current week. Without uploaded payment history, fall back to the
+        // week containing the 1st.
         const nowWk = weekStartKey(new Date());
-        let wk = weekStartKey(monthStart);
-        if (wk < nowWk) wk = nowWk;
-        periodStart = new Date(`${wk}T00:00:00`);
-        periodKey = wk;
+        const shares = new Map<string, number>();
+        if (payDayWeights.length > 0) {
+          const daysInMonth = new Date(y, mo, 0).getDate();
+          let totalWeight = 0;
+          const byWeek = new Map<string, number>();
+          for (const { day, weight } of payDayWeights) {
+            const d = Math.min(day, daysInMonth);
+            let wk = weekStartKey(new Date(y, mo - 1, d));
+            if (wk < nowWk) wk = nowWk;
+            byWeek.set(wk, (byWeek.get(wk) || 0) + weight);
+            totalWeight += weight;
+          }
+          for (const [wk, w] of Array.from(byWeek.entries())) {
+            shares.set(wk, amt * (w / totalWeight));
+          }
+        } else {
+          let wk = weekStartKey(monthStart);
+          if (wk < nowWk) wk = nowWk;
+          shares.set(wk, amt);
+        }
+        for (const [wk, share] of Array.from(shares.entries())) {
+          const pStart = new Date(`${wk}T00:00:00`);
+          if (!periodMap.has(wk)) periodMap.set(wk, emptyPeriod(pStart));
+          const period = periodMap.get(wk)!;
+          period.excelInByCategory["Expected AR Collections"] =
+            (period.excelInByCategory["Expected AR Collections"] || 0) + share;
+        }
       }
-      if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(periodStart));
-      const period = periodMap.get(periodKey)!;
-      period.excelInByCategory["Expected AR Collections"] =
-        (period.excelInByCategory["Expected AR Collections"] || 0) + amt;
     }
 
     // Hide anything beyond 2026 unless the user opts in to see 2027+.
@@ -2070,28 +2123,28 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   // Full, unfiltered forecast — powers the summary metrics and projection chart.
   const forecastData = useMemo(
     () => computeForecast(""),
-    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, mustPayLabelSet, mustPayCategorySet],
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, payDayWeights, mustPayLabelSet, mustPayCategorySet],
   );
 
   // Chart-only series: when the 12-week toggle is on, the projection graph
   // shows the next 12 weeks (always weekly, regardless of the table view).
   const chartData = useMemo(
     () => (chart12Weeks ? computeForecast("", "weekly").slice(0, 12) : forecastData),
-    [chart12Weeks, bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, forecastData, mustPayLabelSet, mustPayCategorySet],
+    [chart12Weeks, bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, payDayWeights, forecastData, mustPayLabelSet, mustPayCategorySet],
   );
 
   // Forecast scoped to the selected vendor (if any) — powers only the breakdown
   // table. Falls back to the full forecast when no vendor is selected.
   const breakdownData = useMemo(
     () => (breakdownVendor ? computeForecast(normalizeVendorKey(breakdownVendor)) : forecastData),
-    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, breakdownVendor, forecastData, mustPayLabelSet, mustPayCategorySet],
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, payDayWeights, breakdownVendor, forecastData, mustPayLabelSet, mustPayCategorySet],
   );
 
   // Three-week must-pay view for management: always weekly, first 3 periods.
   // Ending balance here counts ONLY must-pay outflows against inflows.
   const mustPayWeeks = useMemo(
     () => computeForecast("", "weekly").slice(0, 3),
-    [bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, mustPayLabelSet, mustPayCategorySet],
+    [bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, payDayWeights, mustPayLabelSet, mustPayCategorySet],
   );
 
   // Plug vs. Actuals reconciliation: for each typed-forecast OUTFLOW line
@@ -2129,7 +2182,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     }
     rows.sort((a, b) => a.week.localeCompare(b.week) || a.label.localeCompare(b.label));
     return rows;
-  }, [bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, mustPayLabelSet, mustPayCategorySet]);
+  }, [bankBalanceData, forecastEvents, excelByWeek, showBeyond2026, billingCollectionsByMonth, payDayWeights, mustPayLabelSet, mustPayCategorySet]);
 
   const breakdownVendorOptions = useMemo(() => {
     const seen = new Map<string, string>();
