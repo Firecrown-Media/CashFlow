@@ -2022,16 +2022,20 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
           let totalWeight = 0;
           const byWeek = new Map<string, number>();
           for (const { day, weight } of payDayWeights) {
+            if (!Number.isFinite(weight) || weight <= 0) continue;
             const d = Math.min(day, daysInMonth);
             let wk = weekStartKey(new Date(y, mo - 1, d));
             if (wk < nowWk) wk = nowWk;
             byWeek.set(wk, (byWeek.get(wk) || 0) + weight);
             totalWeight += weight;
           }
-          for (const [wk, w] of Array.from(byWeek.entries())) {
-            shares.set(wk, amt * (w / totalWeight));
+          if (totalWeight > 0) {
+            for (const [wk, w] of Array.from(byWeek.entries())) {
+              shares.set(wk, amt * (w / totalWeight));
+            }
           }
-        } else {
+        }
+        if (shares.size === 0) {
           let wk = weekStartKey(monthStart);
           if (wk < nowWk) wk = nowWk;
           shares.set(wk, amt);
