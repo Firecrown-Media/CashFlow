@@ -124,22 +124,40 @@ function extractAppliedCredits(bill: any): number {
 // Recorded partial payments (e.g. a manually-entered partial payment, which has
 // no pending approval) survive both checks and correctly reduce the balance.
 function extractAppliedPayments(bill: any, remainingGross: number): number {
-  let total = 0;
+  let applied = 0;   // settled payments recorded against the bill
+  let initiated = 0; // released payouts whose payment date has arrived (funds pulled)
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  const seenIds = new Set<string>(); // `payment` and `payments` repeat the same payment object
   const collect = (p: any) => {
     if (!p) return;
     if (Array.isArray(p)) { p.forEach(collect); return; }
     const amt = moneyValue(p?.amount ?? p);
     if (amt == null || isNaN(amt)) return;
+    const pid = pickString(p?.id);
+    if (pid) {
+      if (seenIds.has(pid)) return;
+      seenIds.add(pid);
+    }
     const status = pickString(p?.details?.approval_status, p?.approval_status, p?.status).toUpperCase();
-    if (status === "PENDING" || status === "APPROVED") return; // scheduled, not applied
-    total += Math.abs(amt);
+    const payDate = parseDate(p?.effective_date ?? p?.payment_date);
+    // An APPROVED payout whose payment date has arrived has been RELEASED —
+    // the ACH has pulled from the bank even though Ramp still shows the bill
+    // as OPEN until it settles. Count it as applied (real incident: invoice
+    // paid 8/3 kept showing as a full AP outflow while OPEN).
+    const released = payDate != null && payDate.getTime() <= endOfToday.getTime();
+    if (status === "PENDING") return; // still awaiting approval — never applied
+    if (status === "APPROVED" && !released) return; // future-scheduled payout
+    if (status === "APPROVED") initiated += Math.abs(amt);
+    else applied += Math.abs(amt);
   };
   collect(bill?.payment);
   collect(bill?.payments);
-  // A payment covering (or exceeding) the whole remaining balance on a still-OPEN
-  // bill is a scheduled full payout, not an applied payment -> don't subtract it.
-  if (total >= remainingGross - 0.005) return 0;
-  return total;
+  // A settled-looking payment covering the whole remaining balance on a
+  // still-OPEN bill (with no released payout date) is a scheduled full payout,
+  // not an applied payment -> don't subtract it. Released payouts are exempt.
+  if (applied >= remainingGross - 0.005) applied = 0;
+  return applied + initiated;
 }
 
 function parseDate(input: any): Date | null {
@@ -222,6 +240,15 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
         if (grossAmount != null) {
           const remaining = Math.max(0, Math.abs(grossAmount) - extractAppliedCredits(bill));
           amount = Math.max(0, remaining - extractAppliedPayments(bill, remaining));
+        }
+
+        // A bill whose remaining balance nets to zero (fully covered by
+        // credits + applied/released payments) is effectively paid — drop it
+        // even though Ramp still reports it as OPEN while the ACH settles.
+        if (grossAmount != null && Math.abs(grossAmount) > 0.005 && amount != null && amount <= 0.005) {
+          skipped += 1;
+          skipReasons["settled:zero-balance"] = (skipReasons["settled:zero-balance"] || 0) + 1;
+          continue;
         }
 
         if (!vendorName || !invoiceDate || !dueDate || amount == null || isNaN(amount)) {

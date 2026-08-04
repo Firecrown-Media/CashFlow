@@ -962,8 +962,8 @@ export async function registerRoutes(
 
   app.patch("/api/credit-card-payments/:id/paid", async (req, res) => {
     try {
-      const id = parseInt(req.params.id);
-      if (Number.isNaN(id)) {
+      const id = /^\d+$/.test(req.params.id) ? parseInt(req.params.id, 10) : NaN;
+      if (Number.isNaN(id) || id <= 0) {
         return res.status(400).json({ message: "Invalid payment id" });
       }
       const paid = z.object({ paid: z.boolean() }).parse(req.body).paid;

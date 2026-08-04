@@ -19,3 +19,5 @@ Net = `max(0, gross - credits - applied_partial_payments)`.
 **Direction of safety:** prefer overstating AP (showing gross) over understating it (hiding a bill that's still owed). The rule above errs that way.
 
 **Caveats:** payments live in a `payment` object and/or a `payments` array; aggregate both. Currency code is currently ignored (single-currency assumption). The status heuristic is empirical to this tenant — revisit if Ramp payload semantics differ.
+
+**Update (Aug 2026):** a bill can stay `OPEN` for days with a full `APPROVED` ACH payment whose `effective_date`/`payment_date` has already passed — the money HAS debited the bank (real incident: invoice paid 8/3 still showed as full AP). Rule refined: an APPROVED payment with pay date <= today counts as applied (released payout), and bills whose balance nets to zero are skipped as `settled:zero-balance`. Also: `payment` and `payments` repeat the same payment object — dedupe by payment id before summing.
