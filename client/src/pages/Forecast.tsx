@@ -1750,7 +1750,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       const amount = Number(p.amount);
       if (!(amount > 0)) return;
       const payDate = parseLocalDate(p.payDate);
-      if (payDate < today) payDate.setTime(today.getTime());
+      // Card payments auto-debit on their pay date, so once that date arrives
+      // the cash has already left the bank (and the balance reflects it) —
+      // drop the payment from the forecast instead of folding it forward.
+      if (payDate <= today) return;
       events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: "Credit Card Payments", mustPay: !!p.mustPay || mustPayCategorySet.has(normalizeVendorKey("Credit Card Payments")) });
     });
 
@@ -3377,7 +3380,9 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                 .map(p => {
                   const amount = Number(p.amount);
                   const eff = new Date(p.payDate);
-                  if (eff < drilldownToday) eff.setTime(drilldownToday.getTime());
+                  // Match the forecast: payments on/before today have already
+                  // debited and no longer appear as outflows.
+                  if (eff <= drilldownToday) return null;
                   let ps: Date;
                   if (viewMode === "monthly") {
                     ps = startOfMonth(eff);
@@ -3388,7 +3393,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   }
                   return { payment: p, amount, effDate: eff, periodKey: format(ps, "yyyy-MM-dd") };
                 })
-                .filter(r => r.amount > 0 && r.periodKey === format(period.periodStart, "yyyy-MM-dd"))
+                .filter((r): r is { payment: typeof creditCardPaymentsData[number]; amount: number; effDate: Date; periodKey: string } => !!r && r.amount > 0 && r.periodKey === format(period.periodStart, "yyyy-MM-dd"))
                 .sort((a, b) => a.effDate.getTime() - b.effDate.getTime()) : [];
               const sortedApBills = [...apBills].sort((a, b) => {
                 if (!drilldownSortKey) return 0;
