@@ -594,6 +594,7 @@ export const creditCardPayments = pgTable("credit_card_payments", {
   amount: numeric("amount").notNull(),
   note: text("note"),
   mustPay: boolean("must_pay").notNull().default(false),
+  paid: boolean("paid").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow(),
 });
 

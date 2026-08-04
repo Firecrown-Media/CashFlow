@@ -960,6 +960,23 @@ export async function registerRoutes(
     }
   });
 
+  app.patch("/api/credit-card-payments/:id/paid", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (Number.isNaN(id)) {
+        return res.status(400).json({ message: "Invalid payment id" });
+      }
+      const paid = z.object({ paid: z.boolean() }).parse(req.body).paid;
+      const updated = await storage.setCreditCardPaymentPaid(id, paid);
+      if (!updated) {
+        return res.status(404).json({ message: "Credit card payment not found" });
+      }
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to update credit card payment" });
+    }
+  });
+
   app.delete("/api/credit-card-payments/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);

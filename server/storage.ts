@@ -236,6 +236,7 @@ export interface IStorage {
   getCreditCardPayments(): Promise<CreditCardPayment[]>;
   createCreditCardPayment(payment: InsertCreditCardPayment): Promise<CreditCardPayment>;
   deleteCreditCardPayment(id: number): Promise<boolean>;
+  setCreditCardPaymentPaid(id: number, paid: boolean): Promise<CreditCardPayment | undefined>;
 
   getMonthlyCashBalances(): Promise<MonthlyCashBalance[]>;
   upsertMonthlyCashBalance(month: string, amount: string): Promise<MonthlyCashBalance>;
@@ -882,6 +883,15 @@ export class DatabaseStorage implements IStorage {
   async deleteCreditCardPayment(id: number): Promise<boolean> {
     const result = await db.delete(creditCardPayments).where(eq(creditCardPayments.id, id)).returning();
     return result.length > 0;
+  }
+
+  async setCreditCardPaymentPaid(id: number, paid: boolean): Promise<CreditCardPayment | undefined> {
+    const [updated] = await db
+      .update(creditCardPayments)
+      .set({ paid })
+      .where(eq(creditCardPayments.id, id))
+      .returning();
+    return updated;
   }
 
   // Monthly Cash Balance methods

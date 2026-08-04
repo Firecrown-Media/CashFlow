@@ -934,6 +934,19 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     },
   });
 
+  const markCardPaymentPaidMutation = useMutation({
+    mutationFn: async ({ id, paid }: { id: number; paid: boolean }) => {
+      await apiRequest("PATCH", `/api/credit-card-payments/${id}/paid`, { paid });
+    },
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/credit-card-payments"] });
+      toast({ title: vars.paid ? "Payment marked as paid" : "Payment marked as unpaid" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update payment", description: error.message, variant: "destructive" });
+    },
+  });
+
   const deleteCardPaymentMutation = useMutation({
     mutationFn: async (id: number) => {
       await apiRequest("DELETE", `/api/credit-card-payments/${id}`);
@@ -1749,11 +1762,12 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     creditCardPaymentsData.forEach(p => {
       const amount = Number(p.amount);
       if (!(amount > 0)) return;
+      // Payments marked as paid have already cleared the bank, so they no
+      // longer count as forecast outflows. Unpaid payments never disappear on
+      // their own — a past-dated unpaid payment folds into today instead.
+      if (p.paid) return;
       const payDate = parseLocalDate(p.payDate);
-      // Card payments auto-debit on their pay date, so once that date arrives
-      // the cash has already left the bank (and the balance reflects it) —
-      // drop the payment from the forecast instead of folding it forward.
-      if (payDate <= today) return;
+      if (payDate < today) payDate.setTime(today.getTime());
       events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: "Credit Card Payments", mustPay: !!p.mustPay || mustPayCategorySet.has(normalizeVendorKey("Credit Card Payments")) });
     });
 
@@ -1769,6 +1783,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       const charged = apAgingData.filter(ap => ap.creditCardId === card.id);
       const chargedTotal = charged.reduce((sum, ap) => sum + Number(ap.amount), 0);
       const scheduledPayments = (paymentsByCard.get(card.id) || [])
+        .filter(p => !p.paid) // paid paydowns are already reflected in the card's current balance
         .reduce((sum, p) => sum + Number(p.amount), 0);
       const limit = Number(card.creditLimit) || 0;
       const balance = Number(card.currentBalance) || 0;
@@ -1808,6 +1823,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     // Bucket scheduled paydowns by pay-date month (past dates fold into current).
     const paymentsByMonth = new Map<string, number>();
     (paymentsByCard.get(timelineCard.id) || []).forEach(p => {
+      if (p.paid) return; // already reflected in the card's current balance
       const payDate = startOfMonth(parseLocalDate(p.payDate));
       let key = monthKey(payDate);
       if (key < currentKey) key = currentKey;
@@ -3379,10 +3395,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               const ccDetailRows = showCcDetail ? creditCardPaymentsData
                 .map(p => {
                   const amount = Number(p.amount);
+                  // Match the forecast: payments marked paid no longer appear.
+                  if (p.paid) return null;
                   const eff = new Date(p.payDate);
-                  // Match the forecast: payments on/before today have already
-                  // debited and no longer appear as outflows.
-                  if (eff <= drilldownToday) return null;
+                  if (eff < drilldownToday) eff.setTime(drilldownToday.getTime());
                   let ps: Date;
                   if (viewMode === "monthly") {
                     ps = startOfMonth(eff);
@@ -3985,12 +4001,25 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                               <TableCell className="text-muted-foreground">
                                 <div className="flex items-center gap-1.5">
                                   <span>{p.note || "—"}</span>
+                                  {p.paid && (
+                                    <Badge variant="outline" className="text-[10px] border-green-600 text-green-600 dark:border-green-400 dark:text-green-400" data-testid={`badge-payment-paid-${p.id}`}>Paid</Badge>
+                                  )}
                                   {p.mustPay && (
                                     <Badge variant="outline" className="text-[10px] border-amber-600 text-amber-600 dark:border-amber-400 dark:text-amber-400" data-testid={`badge-payment-must-pay-${p.id}`}>Must Pay</Badge>
                                   )}
                                 </div>
                               </TableCell>
                               <TableCell className="text-right">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 px-2 text-xs"
+                                  onClick={() => markCardPaymentPaidMutation.mutate({ id: p.id, paid: !p.paid })}
+                                  disabled={markCardPaymentPaidMutation.isPending}
+                                  data-testid={`button-toggle-paid-${p.id}`}
+                                >
+                                  {p.paid ? "Mark unpaid" : "Mark paid"}
+                                </Button>
                                 <Button
                                   size="icon"
                                   variant="ghost"
