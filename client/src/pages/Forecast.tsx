@@ -220,7 +220,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   // Collapsible section cards below the Forecast Breakdown table
   const SECTION_CARDS = ["billings", "excel", "cards", "new-bills", "ap-aging", "manual", "typed", "plug-recon", "ar-aging", "history"] as const;
-  const [collapsedCards, setCollapsedCards] = useState<Set<string>>(new Set());
+  const [collapsedCards, setCollapsedCards] = useState<Set<string>>(new Set(SECTION_CARDS));
   const allCardsCollapsed = collapsedCards.size >= SECTION_CARDS.length;
   const toggleCard = (id: string) => setCollapsedCards((prev) => {
     const next = new Set(prev);
