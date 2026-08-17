@@ -3,6 +3,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -584,11 +585,12 @@ export default function ApPriority() {
                               "—"
                             )}
                           </TableCell>
-                          <TableCell className="max-w-xs">
-                            <Input
+                          <TableCell className="min-w-[300px] w-[32%]">
+                            <Textarea
                               defaultValue={p.note ?? ""}
                               placeholder="Add a note…"
-                              className="h-8"
+                              rows={2}
+                              className="min-h-[3.5rem] text-sm resize-y"
                               data-testid={`input-note-${p.id}`}
                               onBlur={(e) => {
                                 const val = e.target.value.trim() || null;
