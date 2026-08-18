@@ -204,8 +204,17 @@ export async function getPagesForRole(role: string): Promise<string[]> {
 // are always allowed so dropdowns on permitted pages never break.
 const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/transactions", pages: ["dashboard", "analytics"] },
+  // More specific entries first: /bank-balances (per-entity list) before /bank-balance.
+  { prefix: "/bank-balances", method: "GET", pages: ["dashboard", "forecast", "must-pay-forecast"] },
+  { prefix: "/bank-balances", pages: ["dashboard", "forecast"] },
   { prefix: "/bank-balance", method: "GET", pages: ["dashboard", "forecast", "must-pay-forecast"] },
   { prefix: "/bank-balance", pages: ["dashboard", "forecast"] },
+  // Entities (per-entity cash tracking): readable wherever cash data shows,
+  // manageable from the Cash Forecast page.
+  { prefix: "/entities", method: "GET", pages: ["dashboard", "forecast", "must-pay-forecast", "ap-aging", "ar-aging", "ap-priority"] },
+  { prefix: "/entities", pages: ["forecast"] },
+  { prefix: "/ar-customer-entities", method: "GET", pages: ["forecast", "ar-aging", "must-pay-forecast"] },
+  { prefix: "/ar-customer-entities", pages: ["forecast"] },
   { prefix: "/credit-cards", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/credit-cards", pages: ["forecast"] },
   { prefix: "/credit-card-payments", method: "GET", pages: ["forecast", "must-pay-forecast"] },

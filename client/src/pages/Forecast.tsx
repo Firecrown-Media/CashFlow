@@ -18,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate } from "@shared/schema";
+import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate, Entity as EntityRow, ArCustomerEntity } from "@shared/schema";
 import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY, billFirstSeenKey } from "@shared/schema";
 
 const MONTH_NAMES: Record<string, number> = {
@@ -183,6 +183,16 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const { toast } = useToast();
   const [editingBalance, setEditingBalance] = useState(false);
   const [balanceInput, setBalanceInput] = useState("");
+  // Per-entity balance editing (entityId being edited; 0 = default entity's legacy row)
+  const [editingEntityBalanceId, setEditingEntityBalanceId] = useState<number | null>(null);
+  const [entityBalanceInput, setEntityBalanceInput] = useState("");
+  // Manual item entity assignment ("" = default entity)
+  const [outflowEntityId, setOutflowEntityId] = useState<string>("");
+  const [outflowTransferTo, setOutflowTransferTo] = useState<string>("");
+  // Expected billing entity ("" = default)
+  const [billingEntityId, setBillingEntityId] = useState<string>("");
+  // New entity name (entities management card)
+  const [newEntityName, setNewEntityName] = useState("");
   const [editingApId, setEditingApId] = useState<number | null>(null);
   const [overrideDateInput, setOverrideDateInput] = useState("");
   const [editingCategoryApId, setEditingCategoryApId] = useState<number | null>(null);
@@ -219,7 +229,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const BREAKDOWN_SECTIONS = ["inflows", "outflows", "manualIn", "ap"] as const;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   // Collapsible section cards below the Forecast Breakdown table
-  const SECTION_CARDS = ["billings", "excel", "cards", "new-bills", "ap-aging", "manual", "typed", "plug-recon", "ar-aging", "history"] as const;
+  const SECTION_CARDS = ["entities", "billings", "excel", "cards", "new-bills", "ap-aging", "manual", "typed", "plug-recon", "ar-aging", "history"] as const;
   const [collapsedCards, setCollapsedCards] = useState<Set<string>>(new Set(SECTION_CARDS));
   const allCardsCollapsed = collapsedCards.size >= SECTION_CARDS.length;
   const toggleCard = (id: string) => setCollapsedCards((prev) => {
@@ -309,15 +319,58 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const [editCardName, setEditCardName] = useState("");
   const [editCardLimit, setEditCardLimit] = useState("");
   const [editCardBalance, setEditCardBalance] = useState("");
+  const [editCardEntityId, setEditCardEntityId] = useState<string>("");
   const [timelineCardId, setTimelineCardId] = useState<number | null>(null);
   const [newPaymentDate, setNewPaymentDate] = useState("");
   const [newPaymentAmount, setNewPaymentAmount] = useState("");
   const [newPaymentNote, setNewPaymentNote] = useState("");
   const [newPaymentMustPay, setNewPaymentMustPay] = useState(false);
 
-  const { data: bankBalanceData } = useQuery<BankBalance>({
-    queryKey: ["/api/bank-balance"],
+  // ----- Entities (per-entity cash tracking) -----
+  const [entityFilter, setEntityFilter] = useState<"all" | number>("all");
+
+  const { data: entitiesData = [] } = useQuery<EntityRow[]>({
+    queryKey: ["/api/entities"],
   });
+
+  const { data: arCustomerEntitiesData = [] } = useQuery<ArCustomerEntity[]>({
+    queryKey: ["/api/ar-customer-entities"],
+  });
+
+  const { data: bankBalancesData = [] } = useQuery<BankBalance[]>({
+    queryKey: ["/api/bank-balances"],
+  });
+
+  const defaultEntityId = useMemo(
+    () => entitiesData.find(e => e.isDefault)?.id ?? entitiesData[0]?.id ?? 0,
+    [entitiesData],
+  );
+  const activeEntities = useMemo(
+    () => entitiesData.filter(e => e.active).sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name)),
+    [entitiesData],
+  );
+  const entityNameById = useMemo(() => new Map(entitiesData.map(e => [e.id, e.name])), [entitiesData]);
+  // Rows saved before entities existed carry null/0 — they belong to the default entity.
+  const resolveEntityId = (id: number | null | undefined) => (id == null || id === 0 ? defaultEntityId : id);
+  const entityMatches = (id: number | null | undefined) => entityFilter === "all" || resolveEntityId(id) === entityFilter;
+  // Server stores "default scope" as entity 0 for typed forecasts / billings / balances.
+  const entityScopeForWrite = entityFilter === "all" || entityFilter === defaultEntityId ? 0 : entityFilter;
+  // With multiple entities, typed-forecast writes from the "All entities" view
+  // would silently land on the default entity — require picking one entity first.
+  const typedWritesLocked = entityFilter === "all" && entitiesData.length > 1;
+  const entityLabel = entityFilter === "all" ? "All entities" : (entityNameById.get(entityFilter) || "Entity");
+
+  // Back-compat single balance object: sum of the balances in the current view.
+  const bankBalanceData = useMemo<BankBalance | undefined>(() => {
+    const rows = bankBalancesData.filter(b => entityMatches(b.entityId));
+    if (rows.length === 0) return undefined;
+    const total = rows.reduce((s, b) => s + (Number(b.amount) || 0), 0);
+    const latest = rows.reduce<string | Date | null>((d, b) => {
+      if (!b.updatedAt) return d;
+      return !d || new Date(b.updatedAt) > new Date(d) ? b.updatedAt : d;
+    }, null);
+    return { id: 0, entityId: 0, amount: String(total), updatedAt: (latest ?? new Date()) as any };
+  }, [bankBalancesData, entityFilter, defaultEntityId]);
 
   const { data: mustPaySettingsData } = useQuery<{ id: number; weeklyInflow: string }>({
     queryKey: ["/api/must-pay-settings"],
@@ -329,17 +382,39 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     enabled: mustPayView,
   });
 
-  const { data: creditCardsData = [] } = useQuery<CreditCard[]>({
+  const { data: creditCardsAll = [] } = useQuery<CreditCard[]>({
     queryKey: ["/api/credit-cards"],
   });
 
-  const { data: apAgingData = [] } = useQuery<ApAging[]>({
+  const { data: apAgingAll = [] } = useQuery<ApAging[]>({
     queryKey: ["/api/ap-aging"],
   });
 
-  const { data: arAgingData = [] } = useQuery<ArAging[]>({
+  const { data: arAgingAll = [] } = useQuery<ArAging[]>({
     queryKey: ["/api/ar-aging"],
   });
+
+  // Entity-filtered shadows: downstream code keeps the original names, so the
+  // whole forecast automatically scopes to the selected entity ("all" = everything).
+  const creditCardsData = useMemo(
+    () => creditCardsAll.filter(c => entityMatches(c.entityId)),
+    [creditCardsAll, entityFilter, defaultEntityId],
+  );
+  const apAgingData = useMemo(
+    () => apAgingAll.filter(ap => entityMatches(ap.entityId)),
+    [apAgingAll, entityFilter, defaultEntityId],
+  );
+  // AR rows belong to entities via a persistent customer->entity mapping
+  // (survives re-imports). Unmapped customers belong to the default entity.
+  const arCustomerEntityMap = useMemo(() => {
+    const m = new Map<string, number>();
+    arCustomerEntitiesData.forEach(r => m.set(normalizeVendorKey(r.customerName), r.entityId));
+    return m;
+  }, [arCustomerEntitiesData]);
+  const arAgingData = useMemo(
+    () => arAgingAll.filter(ar => entityMatches(arCustomerEntityMap.get(normalizeVendorKey(ar.customerName)) ?? null)),
+    [arAgingAll, arCustomerEntityMap, entityFilter, defaultEntityId],
+  );
 
   const { data: customerHistory = [] } = useQuery<ArCustomerHistory[]>({
     queryKey: ["/api/ar-customer-history"],
@@ -469,6 +544,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
       await apiRequest("POST", "/api/monthly-forecasts/bulk", {
         forecasts: [{ month: week, label, amount: String(-Math.abs(amount)) }],
         mode: "merge",
+        entityId: entityScopeForWrite,
       });
     },
     onSuccess: () => {
@@ -482,7 +558,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   });
   const clearPlugMutation = useMutation({
     mutationFn: async ({ week, label }: { week: string; label: string }) => {
-      await apiRequest("DELETE", "/api/monthly-forecasts/by-label", { label, from: week, to: week });
+      await apiRequest("DELETE", "/api/monthly-forecasts/by-label", { label, from: week, to: week, entityId: entityScopeForWrite });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/monthly-forecasts"] });
@@ -625,29 +701,56 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     toggleMustPayCategoryMutation.mutate({ categoryName, flagged: mustPayCategorySet.has(normalizeVendorKey(categoryName)) });
   };
 
-  const { data: manualOutflowsData = [] } = useQuery<ManualOutflow[]>({
+  const { data: manualOutflowsAll = [] } = useQuery<ManualOutflow[]>({
     queryKey: ["/api/manual-outflows"],
   });
 
-  const { data: monthlyForecastsData = [] } = useQuery<MonthlyForecast[]>({
+  // A manual item is visible when its owning entity matches, or — for
+  // intercompany transfers — when the receiving entity matches (the receiver
+  // sees it as an inflow leg in the forecast).
+  const manualOutflowsData = useMemo(
+    () => manualOutflowsAll.filter(m =>
+      entityMatches(m.entityId) || (m.transferToEntityId != null && entityMatches(m.transferToEntityId)),
+    ),
+    [manualOutflowsAll, entityFilter, defaultEntityId],
+  );
+
+  const { data: monthlyForecastsAll = [] } = useQuery<MonthlyForecast[]>({
     queryKey: ["/api/monthly-forecasts"],
   });
+
+  const monthlyForecastsData = useMemo(
+    () => monthlyForecastsAll.filter(f => entityMatches(f.entityId)),
+    [monthlyForecastsAll, entityFilter, defaultEntityId],
+  );
 
   const { data: apInstallmentsData = [] } = useQuery<ApInstallment[]>({
     queryKey: ["/api/ap-installments"],
   });
 
-  const { data: expectedBillingsData = [] } = useQuery<ExpectedBilling[]>({
+  const { data: expectedBillingsAll = [] } = useQuery<ExpectedBilling[]>({
     queryKey: ["/api/expected-billings"],
   });
+
+  const expectedBillingsData = useMemo(
+    () => expectedBillingsAll.filter(b => entityMatches(b.entityId)),
+    [expectedBillingsAll, entityFilter, defaultEntityId],
+  );
 
   const { data: collectionRatesData = [] } = useQuery<BillingCollectionRate[]>({
     queryKey: ["/api/collection-rates"],
   });
 
-  const { data: creditCardPaymentsData = [] } = useQuery<CreditCardPayment[]>({
+  const { data: creditCardPaymentsAll = [] } = useQuery<CreditCardPayment[]>({
     queryKey: ["/api/credit-card-payments"],
   });
+
+  // Card paydowns follow their card's entity.
+  const creditCardPaymentsData = useMemo(() => {
+    if (entityFilter === "all") return creditCardPaymentsAll;
+    const cardIds = new Set(creditCardsData.map(c => c.id));
+    return creditCardPaymentsAll.filter(p => cardIds.has(p.creditCardId));
+  }, [creditCardPaymentsAll, creditCardsData, entityFilter]);
 
   const { data: categoriesData = [] } = useCategories();
 
@@ -677,7 +780,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   const saveForecastMutation = useMutation({
     mutationFn: async (args: { forecasts: { month: string; label: string; amount: number }[]; mode: "replace" | "merge" }) => {
-      const res = await apiRequest("POST", "/api/monthly-forecasts/bulk", { forecasts: args.forecasts, mode: args.mode });
+      const res = await apiRequest("POST", "/api/monthly-forecasts/bulk", { forecasts: args.forecasts, mode: args.mode, entityId: entityScopeForWrite });
       return res.json();
     },
     onSuccess: (data: MonthlyForecast[]) => {
@@ -694,7 +797,11 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   const saveBillingMutation = useMutation({
     mutationFn: async (args: { month: string; amount: string }) => {
-      const res = await apiRequest("POST", "/api/expected-billings", args);
+      const billingEnt = billingEntityId ? parseInt(billingEntityId) : 0;
+      const res = await apiRequest("POST", "/api/expected-billings", {
+        ...args,
+        entityId: billingEnt === defaultEntityId ? 0 : billingEnt,
+      });
       return res.json();
     },
     onSuccess: () => {
@@ -739,7 +846,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   const clearForecastMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("DELETE", "/api/monthly-forecasts");
+      const res = await apiRequest("DELETE", "/api/monthly-forecasts", { entityId: entityScopeForWrite });
       return res.json();
     },
     onSuccess: () => {
@@ -753,7 +860,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   const deleteForecastLabelMutation = useMutation({
     mutationFn: async (args: { label: string; from?: string; to?: string }) => {
-      const res = await apiRequest("DELETE", "/api/monthly-forecasts/by-label", args);
+      const res = await apiRequest("DELETE", "/api/monthly-forecasts/by-label", { ...args, entityId: entityScopeForWrite });
       return res.json();
     },
     onSuccess: (data: { deleted: number }, args) => {
@@ -826,17 +933,79 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   }, [forecastPasteText, forecastImportMode]);
 
   const updateBalanceMutation = useMutation({
-    mutationFn: async (amount: string) => {
-      const res = await apiRequest("PUT", "/api/bank-balance", { amount });
+    mutationFn: async (args: string | { amount: string; entityId: number }) => {
+      const body = typeof args === "string" ? { amount: args, entityId: 0 } : args;
+      const res = await apiRequest("PUT", "/api/bank-balance", body);
       return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/bank-balance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/bank-balances"] });
       setEditingBalance(false);
+      setEditingEntityBalanceId(null);
       toast({ title: "Bank balance updated" });
     },
     onError: (error: any) => {
       toast({ title: "Failed to update balance", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const createEntityMutation = useMutation({
+    mutationFn: async (name: string) => {
+      const res = await apiRequest("POST", "/api/entities", { name });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/entities"] });
+      setNewEntityName("");
+      toast({ title: "Entity added" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to add entity", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const updateEntityMutation = useMutation({
+    mutationFn: async ({ id, ...updates }: { id: number; name?: string; active?: boolean }) => {
+      const res = await apiRequest("PATCH", `/api/entities/${id}`, updates);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/entities"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update entity", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const syncEntitiesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/entities/sync-ramp");
+      return res.json();
+    },
+    onSuccess: (data: { created: number; updated: number; total: number }) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/entities"] });
+      toast({ title: "Entities synced from Ramp", description: `${data.created} added, ${data.updated} updated — ${data.total} total.` });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to sync entities", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const saveArCustomerEntityMutation = useMutation({
+    mutationFn: async ({ customerName, entityId }: { customerName: string; entityId: number | null }) => {
+      if (entityId == null) {
+        const res = await apiRequest("DELETE", "/api/ar-customer-entities", { customerName });
+        return res.json();
+      }
+      const res = await apiRequest("PUT", "/api/ar-customer-entities", { customerName, entityId });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ar-customer-entities"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to assign customer entity", description: error.message, variant: "destructive" });
     },
   });
 
@@ -888,7 +1057,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   });
 
   const updateCardMutation = useMutation({
-    mutationFn: async ({ id, ...data }: { id: number; name?: string; creditLimit?: string; currentBalance?: string }) => {
+    mutationFn: async ({ id, ...data }: { id: number; name?: string; creditLimit?: string; currentBalance?: string; entityId?: number | null }) => {
       const res = await apiRequest("PATCH", `/api/credit-cards/${id}`, data);
       return res.json();
     },
@@ -1225,6 +1394,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     setOutflowMustPay(false);
     setOutflowStartDate("");
     setOutflowEndDate("");
+    setOutflowEntityId("");
+    setOutflowTransferTo("");
   };
 
   const openAddOutflow = () => {
@@ -1242,11 +1413,13 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     setOutflowMustPay(!!item.mustPay);
     setOutflowStartDate(format(new Date(item.startDate), "yyyy-MM-dd"));
     setOutflowEndDate(item.endDate ? format(new Date(item.endDate), "yyyy-MM-dd") : "");
+    setOutflowEntityId(item.entityId ? String(item.entityId) : "");
+    setOutflowTransferTo(item.transferToEntityId ? String(item.transferToEntityId) : "");
     setShowAddOutflow(true);
   };
 
   const addOutflowMutation = useMutation({
-    mutationFn: async (data: { name: string; amount: string; direction: string; category: string | null; frequency: string; mustPay: boolean; startDate: string; endDate?: string }) => {
+    mutationFn: async (data: { name: string; amount: string; direction: string; category: string | null; frequency: string; mustPay: boolean; startDate: string; endDate?: string; entityId?: number | null; transferToEntityId?: number | null }) => {
       const res = await apiRequest("POST", "/api/manual-outflows", data);
       return res.json();
     },
@@ -1261,7 +1434,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   });
 
   const updateOutflowMutation = useMutation({
-    mutationFn: async ({ id, ...data }: { id: number; name: string; amount: string; direction: string; category: string | null; frequency: string; mustPay: boolean; startDate: string; endDate?: string | null }) => {
+    mutationFn: async ({ id, ...data }: { id: number; name: string; amount: string; direction: string; category: string | null; frequency: string; mustPay: boolean; startDate: string; endDate?: string | null; entityId?: number | null; transferToEntityId?: number | null }) => {
       const res = await apiRequest("PATCH", `/api/manual-outflows/${id}`, data);
       return res.json();
     },
@@ -1276,15 +1449,21 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   });
 
   const submitOutflow = () => {
+    const ownerEntity = outflowEntityId ? parseInt(outflowEntityId) : null;
+    const transferTo = outflowTransferTo ? parseInt(outflowTransferTo) : null;
     const payload = {
       name: outflowName,
       amount: outflowAmount,
-      direction: outflowDirection,
+      direction: transferTo != null ? "outflow" : outflowDirection,
       category: outflowCategory.trim() || null,
       frequency: outflowFrequency,
       mustPay: outflowDirection === "outflow" ? outflowMustPay : false,
       startDate: outflowStartDate,
       endDate: outflowEndDate || null,
+      entityId: ownerEntity,
+      // A transfer must go to a DIFFERENT entity than the owner.
+      transferToEntityId:
+        transferTo != null && transferTo !== resolveEntityId(ownerEntity) ? transferTo : null,
     };
     if (editingOutflowId != null) {
       updateOutflowMutation.mutate({ id: editingOutflowId, ...payload });
@@ -1306,7 +1485,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   const saveGridMutation = useMutation({
     mutationFn: async (args: { months: string[]; labels: string[]; forecasts: { month: string; label: string; amount: number }[] }) => {
-      const res = await apiRequest("POST", "/api/monthly-forecasts/grid", args);
+      const res = await apiRequest("POST", "/api/monthly-forecasts/grid", { ...args, entityId: entityScopeForWrite });
       return res.json();
     },
     onSuccess: (data: MonthlyForecast[]) => {
@@ -1716,17 +1895,30 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     manualOutflowsData.forEach(outflow => {
       const amount = Number(outflow.amount);
       const start = parseLocalDate(outflow.startDate);
-      const isInflow = outflow.direction === "inflow";
+      const isTransfer = outflow.transferToEntityId != null;
       // Group label: prefer the user-set category, else fall back to the item name.
       const label = (outflow.category && outflow.category.trim()) || outflow.name;
-      const mkEvent = (date: Date) => isInflow
+      // Which legs of this item apply to the current entity view?
+      // Normal items have one leg (their direction). Intercompany transfers
+      // have an outflow leg (owner) and an inflow leg (receiver): "All entities"
+      // shows both (netting to zero); a single-entity view shows only its leg.
+      const legs: Array<"in" | "out"> = [];
+      if (!isTransfer) {
+        legs.push(outflow.direction === "inflow" ? "in" : "out");
+      } else {
+        if (entityMatches(outflow.entityId)) legs.push("out");
+        if (entityMatches(outflow.transferToEntityId)) legs.push("in");
+      }
+      if (legs.length === 0) return;
+      const mkEvent = (date: Date, dir: "in" | "out") => dir === "in"
         ? { date, arIn: 0, apOut: 0, manualOut: 0, manualIn: amount, manualInCategory: label }
         : { date, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: label, mustPay: outflow.mustPay || mustPayCategorySet.has(normalizeVendorKey(label)) };
+      const pushLegs = (d: Date) => legs.forEach(dir => events.push(mkEvent(new Date(d), dir)));
 
       if (outflow.frequency === "once") {
         const d = new Date(start);
         if (d < today) d.setTime(today.getTime());
-        events.push(mkEvent(d));
+        pushLegs(d);
       } else if (["weekly", "biweekly", "bimonthly", "monthly"].includes(outflow.frequency)) {
         const end = outflow.endDate ? parseLocalDate(outflow.endDate) : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
         // Step from the ORIGINAL start date so the cadence (day of week /
@@ -1737,7 +1929,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
         let current = new Date(start);
         let safetyCounter = 0;
         while (current <= end && safetyCounter < 1000) {
-          if (current >= today) events.push(mkEvent(new Date(current)));
+          if (current >= today) pushLegs(current);
           if (outflow.frequency === "weekly") {
             current.setDate(current.getDate() + 7);
           } else if (outflow.frequency === "biweekly") {
@@ -2530,6 +2722,25 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             <h1 className="text-2xl font-bold text-foreground">Cash Forecast</h1>
             <p className="text-sm text-muted-foreground">AP/AR-driven cash flow projection</p>
           </div>
+          {entitiesData.length > 1 && (
+            <div className="ml-auto flex items-center gap-2">
+              <Label className="text-xs text-muted-foreground whitespace-nowrap">Entity</Label>
+              <Select
+                value={entityFilter === "all" ? "all" : String(entityFilter)}
+                onValueChange={(v) => setEntityFilter(v === "all" ? "all" : parseInt(v))}
+              >
+                <SelectTrigger className="w-56 h-9" data-testid="select-entity-filter">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All entities</SelectItem>
+                  {activeEntities.map((e) => (
+                    <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
       </header>
 
@@ -2542,7 +2753,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                 <DollarSign className="w-4 h-4" />
                 <span className="text-sm">Current Bank Balance</span>
               </div>
-              {!editingBalance && (
+              {/* In the all-entities view with multiple entities the number shown is a
+                  SUM — editing it directly would corrupt one entity's balance, so the
+                  aggregate editor is hidden and the per-entity editors below are used. */}
+              {!editingBalance && !(entityFilter === "all" && entitiesData.length > 1) && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -2567,11 +2781,11 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   data-testid="input-bank-balance"
                   autoFocus
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") updateBalanceMutation.mutate(balanceInput);
+                    if (e.key === "Enter") updateBalanceMutation.mutate({ amount: balanceInput, entityId: entityScopeForWrite });
                     if (e.key === "Escape") setEditingBalance(false);
                   }}
                 />
-                <Button size="icon" className="h-8 w-8" onClick={() => updateBalanceMutation.mutate(balanceInput)} data-testid="button-save-balance">
+                <Button size="icon" className="h-8 w-8" onClick={() => updateBalanceMutation.mutate({ amount: balanceInput, entityId: entityScopeForWrite })} data-testid="button-save-balance">
                   <Check className="w-4 h-4" />
                 </Button>
                 <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setEditingBalance(false)} data-testid="button-cancel-balance">
@@ -2589,6 +2803,47 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   </p>
                 )}
               </>
+            )}
+            {entityFilter === "all" && entitiesData.length > 1 && (
+              <div className="mt-3 space-y-1 border-t pt-2">
+                {activeEntities.map((e) => {
+                  const scopeId = e.id === defaultEntityId ? 0 : e.id;
+                  const row = bankBalancesData.find((b) => b.entityId === scopeId);
+                  const isEditing = editingEntityBalanceId === scopeId;
+                  return (
+                    <div key={e.id} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-muted-foreground truncate">{e.name}</span>
+                      {isEditing ? (
+                        <span className="flex items-center gap-1">
+                          <Input
+                            type="number"
+                            value={entityBalanceInput}
+                            onChange={(ev) => setEntityBalanceInput(ev.target.value)}
+                            className="h-6 w-28 text-xs"
+                            autoFocus
+                            onKeyDown={(ev) => {
+                              if (ev.key === "Enter") updateBalanceMutation.mutate({ amount: entityBalanceInput, entityId: scopeId });
+                              if (ev.key === "Escape") setEditingEntityBalanceId(null);
+                            }}
+                            data-testid={`input-entity-balance-${e.id}`}
+                          />
+                          <Button size="icon" className="h-6 w-6" onClick={() => updateBalanceMutation.mutate({ amount: entityBalanceInput, entityId: scopeId })} data-testid={`button-save-entity-balance-${e.id}`}>
+                            <Check className="w-3 h-3" />
+                          </Button>
+                        </span>
+                      ) : (
+                        <button
+                          className="font-medium tabular-nums hover:underline"
+                          onClick={() => { setEditingEntityBalanceId(scopeId); setEntityBalanceInput(row?.amount || "0"); }}
+                          data-testid={`button-edit-entity-balance-${e.id}`}
+                        >
+                          ${Number(row?.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </Card>
 
@@ -3037,6 +3292,89 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
           </Button>
         </div>
 
+        {/* Entities management */}
+        <Card className={sectionCardCls("entities")}>
+          <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center gap-2">
+              <CardChevron id="entities" />
+              <h3 className="text-lg font-semibold" data-testid="text-entities-title">Entities</h3>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => syncEntitiesMutation.mutate()}
+              disabled={syncEntitiesMutation.isPending}
+              data-testid="button-sync-entities"
+            >
+              <RefreshCw className={`w-4 h-4 mr-2 ${syncEntitiesMutation.isPending ? "animate-spin" : ""}`} />
+              {syncEntitiesMutation.isPending ? "Syncing..." : "Sync from Ramp"}
+            </Button>
+          </div>
+          <p className="text-sm text-muted-foreground mb-4">
+            Cash is tracked per entity. Ramp bills are assigned automatically; AR customers, cards,
+            manual items, billings and balances can be assigned below. "All entities" rolls everything up.
+          </p>
+          <div className="flex items-end gap-2 mb-3">
+            <div className="flex-1 max-w-xs">
+              <Label className="text-xs text-muted-foreground">New entity name</Label>
+              <Input
+                value={newEntityName}
+                onChange={(e) => setNewEntityName(e.target.value)}
+                placeholder="e.g., New Subsidiary LLC"
+                onKeyDown={(e) => { if (e.key === "Enter" && newEntityName.trim()) createEntityMutation.mutate(newEntityName.trim()); }}
+                data-testid="input-new-entity-name"
+              />
+            </div>
+            <Button
+              size="sm"
+              disabled={!newEntityName.trim() || createEntityMutation.isPending}
+              onClick={() => createEntityMutation.mutate(newEntityName.trim())}
+              data-testid="button-add-entity"
+            >
+              <Plus className="w-4 h-4 mr-1" /> Add
+            </Button>
+          </div>
+          {entitiesData.length > 0 && (
+            <div className="border rounded-lg overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Entity</TableHead>
+                    <TableHead>Ramp link</TableHead>
+                    <TableHead className="text-right">Bank balance</TableHead>
+                    <TableHead>Active</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {[...entitiesData].sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name)).map((e) => {
+                    const scopeId = e.id === defaultEntityId ? 0 : e.id;
+                    const bal = bankBalancesData.find((b) => b.entityId === scopeId);
+                    return (
+                      <TableRow key={e.id} data-testid={`entity-row-${e.id}`}>
+                        <TableCell className="font-medium">
+                          {e.name}{e.isDefault && <span className="ml-2 text-xs text-muted-foreground">(default)</span>}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{e.rampEntityId ? "Linked to Ramp" : "Manual"}</TableCell>
+                        <TableCell className="text-right font-mono">
+                          ${Number(bal?.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                        <TableCell>
+                          <Checkbox
+                            checked={e.active}
+                            disabled={e.isDefault || updateEntityMutation.isPending}
+                            onCheckedChange={(checked) => updateEntityMutation.mutate({ id: e.id, active: checked === true })}
+                            data-testid={`checkbox-entity-active-${e.id}`}
+                          />
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </Card>
+
         <Card className={sectionCardCls("billings")}>
           <div className="flex items-center gap-2 mb-1">
             <CardChevron id="billings" />
@@ -3135,6 +3473,21 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                     data-testid="input-billing-amount"
                   />
                 </div>
+                {entitiesData.length > 1 && (
+                  <div>
+                    <Label className="text-xs text-muted-foreground">Entity</Label>
+                    <Select value={billingEntityId || String(defaultEntityId)} onValueChange={(v) => setBillingEntityId(v)}>
+                      <SelectTrigger className="w-40" data-testid="select-billing-entity">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {activeEntities.map((e) => (
+                          <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
                 <Button
                   size="sm"
                   disabled={!billingMonthInput || billingAmountInput === "" || saveBillingMutation.isPending}
@@ -3150,6 +3503,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                     <TableHeader>
                       <TableRow>
                         <TableHead>Month</TableHead>
+                        {entitiesData.length > 1 && <TableHead>Entity</TableHead>}
                         <TableHead className="text-right">Billings</TableHead>
                         <TableHead className="w-10"></TableHead>
                       </TableRow>
@@ -3158,6 +3512,9 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                       {expectedBillingsData.map((b) => (
                         <TableRow key={b.id} data-testid={`row-billing-${b.id}`}>
                           <TableCell>{format(new Date(`${b.month}-01T00:00:00`), "MMM yyyy")}</TableCell>
+                          {entitiesData.length > 1 && (
+                            <TableCell className="text-xs text-muted-foreground">{entityNameById.get(resolveEntityId(b.entityId)) || "—"}</TableCell>
+                          )}
                           <TableCell className="text-right">${Number(b.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
                           <TableCell>
                             <Button
@@ -3238,7 +3595,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   variant="outline"
                   size="sm"
                   onClick={() => clearForecastMutation.mutate()}
-                  disabled={clearForecastMutation.isPending}
+                  disabled={clearForecastMutation.isPending || typedWritesLocked}
+                  title={typedWritesLocked ? "Select a single entity to edit typed forecasts" : undefined}
                   data-testid="button-clear-forecast"
                 >
                   <Trash2 className="w-4 h-4 mr-1" />
@@ -3248,6 +3606,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               <Button
                 size="sm"
                 onClick={() => setShowForecastImport(true)}
+                disabled={typedWritesLocked}
+                title={typedWritesLocked ? "Select a single entity to edit typed forecasts" : undefined}
                 data-testid="button-open-forecast-import"
               >
                 <Upload className="w-4 h-4 mr-1" />
@@ -3268,7 +3628,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               const periodRange = viewMode === "monthly"
                 ? { from: format(startOfMonth(period.periodStart), "yyyy-MM-01"), to: format(startOfMonth(period.periodStart), "yyyy-MM-31") }
                 : { from: format(period.periodStart, "yyyy-MM-dd"), to: format(period.periodStart, "yyyy-MM-dd") };
-              const canDeleteForecastLabel = (label: string) => label !== "Expected AR Collections";
+              const canDeleteForecastLabel = (label: string) => label !== "Expected AR Collections" && !typedWritesLocked;
               const renderForecastDeleteButton = (label: string) => canDeleteForecastLabel(label) ? (
                 <Button
                   variant="ghost"
@@ -3713,6 +4073,18 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                               className="h-8"
                               data-testid={`input-edit-card-name-${card.id}`}
                             />
+                            {entitiesData.length > 1 && (
+                              <Select value={editCardEntityId || String(defaultEntityId)} onValueChange={(v) => setEditCardEntityId(v)}>
+                                <SelectTrigger className="h-8 mt-1" data-testid={`select-edit-card-entity-${card.id}`}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {activeEntities.map((e) => (
+                                    <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
                           </TableCell>
                           <TableCell className="text-right">
                             <Input
@@ -3748,6 +4120,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                                     name: editCardName.trim(),
                                     creditLimit: editCardLimit || "0",
                                     currentBalance: editCardBalance || "0",
+                                    entityId: editCardEntityId ? parseInt(editCardEntityId) : null,
                                   })
                                 }
                                 disabled={!editCardName.trim() || updateCardMutation.isPending}
@@ -3814,6 +4187,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                                   setEditCardName(card.name);
                                   setEditCardLimit(String(card.creditLimit));
                                   setEditCardBalance(String(card.currentBalance));
+                                  setEditCardEntityId(card.entityId ? String(card.entityId) : "");
                                 }}
                                 data-testid={`button-edit-card-${card.id}`}
                               >
@@ -4912,6 +5286,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   <TableRow>
                     <TableHead>Name</TableHead>
                     <TableHead>Direction</TableHead>
+                    {entitiesData.length > 1 && <TableHead>Entity</TableHead>}
                     <TableHead>Category</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                     <TableHead>Frequency</TableHead>
@@ -4931,6 +5306,14 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                           {isInflow ? "Money in" : "Money out"}
                         </span>
                       </TableCell>
+                      {entitiesData.length > 1 && (
+                        <TableCell className="text-xs text-muted-foreground">
+                          {entityNameById.get(resolveEntityId(outflow.entityId)) || "—"}
+                          {outflow.transferToEntityId != null && (
+                            <span> → {entityNameById.get(outflow.transferToEntityId) || "?"}</span>
+                          )}
+                        </TableCell>
+                      )}
                       <TableCell className="text-muted-foreground">{outflow.category || "—"}</TableCell>
                       <TableCell className={`text-right font-mono ${isInflow ? "text-foreground" : "text-destructive"}`}>
                         {isInflow ? "+" : "-"}${Number(outflow.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
@@ -5052,8 +5435,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                                 <button
                                   type="button"
                                   className="underline decoration-dotted underline-offset-4 hover:text-foreground"
-                                  onClick={() => setPlugEdit({ week: r.week, label: r.label, value: String(r.plug) })}
-                                  title="Click to edit this plug"
+                                  onClick={() => { if (!typedWritesLocked) setPlugEdit({ week: r.week, label: r.label, value: String(r.plug) }); }}
+                                  title={typedWritesLocked ? "Select a single entity to edit typed forecasts" : "Click to edit this plug"}
                                   data-testid={`button-edit-plug-${r.week}-${r.label}`}
                                 >
                                   {fmtUsd(r.plug)}
@@ -5104,9 +5487,9 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                                   size="sm"
                                   variant="ghost"
                                   className="h-7 px-2 text-muted-foreground"
-                                  disabled={clearPlugMutation.isPending}
+                                  disabled={clearPlugMutation.isPending || typedWritesLocked}
                                   onClick={() => clearPlugMutation.mutate({ week: r.week, label: r.label })}
-                                  title="Remove this week's plug from the forecast"
+                                  title={typedWritesLocked ? "Select a single entity to edit typed forecasts" : "Remove this week's plug from the forecast"}
                                   data-testid={`button-clear-plug-${r.week}-${r.label}`}
                                 >
                                   Clear
@@ -5255,7 +5638,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setShowGrid(false)} data-testid="button-cancel-grid">Cancel</Button>
-              <Button onClick={saveGrid} disabled={saveGridMutation.isPending} data-testid="button-save-grid">
+              <Button onClick={saveGrid} disabled={saveGridMutation.isPending || typedWritesLocked} title={typedWritesLocked ? "Select a single entity to edit typed forecasts" : undefined} data-testid="button-save-grid">
                 {saveGridMutation.isPending ? "Saving..." : "Save forecast"}
               </Button>
             </div>
@@ -5361,6 +5744,47 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                     onChange={(e) => setOutflowEndDate(e.target.value)}
                     data-testid="input-outflow-end-date"
                   />
+                </div>
+              )}
+              {entitiesData.length > 1 && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label>Entity</Label>
+                    <Select value={outflowEntityId || String(defaultEntityId)} onValueChange={(v) => setOutflowEntityId(v)}>
+                      <SelectTrigger data-testid="select-outflow-entity">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {activeEntities.map((e) => (
+                          <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>Transfer to (optional)</Label>
+                    <Select
+                      value={outflowTransferTo || "none"}
+                      onValueChange={(v) => setOutflowTransferTo(v === "none" ? "" : v)}
+                    >
+                      <SelectTrigger data-testid="select-outflow-transfer-to">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Not a transfer</SelectItem>
+                        {activeEntities
+                          .filter((e) => e.id !== resolveEntityId(outflowEntityId ? parseInt(outflowEntityId) : null))
+                          .map((e) => (
+                            <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    {outflowTransferTo && (
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Intercompany transfer: money out of the entity, into the receiver. Nets to zero in the all-entities view.
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
               <Button
@@ -5699,6 +6123,45 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               )}
             </div>
           </div>
+
+          {entitiesData.length > 1 && arAgingAll.length > 0 && (
+            <details className="mb-4 border rounded-lg p-3">
+              <summary className="text-sm font-medium cursor-pointer" data-testid="summary-ar-entity-assign">
+                Assign customers to entities ({Array.from(new Set(arAgingAll.map(a => a.customerName.trim()))).length} customers — unassigned default to {entityNameById.get(defaultEntityId) || "the default entity"})
+              </summary>
+              <div className="mt-3 max-h-64 overflow-y-auto space-y-1 pr-2">
+                {Array.from(new Map(arAgingAll.map(a => [normalizeVendorKey(a.customerName), a.customerName.trim()])).entries())
+                  .sort((a, b) => a[1].localeCompare(b[1]))
+                  .map(([key, displayName]) => {
+                    const assigned = arCustomerEntityMap.get(key);
+                    return (
+                      <div key={key} className="flex items-center justify-between gap-2 text-sm">
+                        <span className="truncate">{displayName}</span>
+                        <Select
+                          value={assigned != null ? String(assigned) : "default"}
+                          onValueChange={(v) =>
+                            saveArCustomerEntityMutation.mutate({
+                              customerName: displayName,
+                              entityId: v === "default" ? null : parseInt(v),
+                            })
+                          }
+                        >
+                          <SelectTrigger className="w-52 h-8" data-testid={`select-ar-entity-${key}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="default">{entityNameById.get(defaultEntityId) || "Default"} (default)</SelectItem>
+                            {activeEntities.filter(e => e.id !== defaultEntityId).map((e) => (
+                              <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  })}
+              </div>
+            </details>
+          )}
 
           {arAgingData.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">

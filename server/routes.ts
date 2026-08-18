@@ -11,7 +11,50 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { Pool } from "pg";
 import { Resend } from "resend";
-import { fetchRampBills } from "./ramp";
+import { fetchRampBills, fetchRampEntities, type RampEntity } from "./ramp";
+
+// Upsert app entities from Ramp's entity list: match by ramp entity id, create
+// missing ones, and refresh names for ramp-linked rows. Also makes sure exactly
+// one default entity exists (prefers one whose name contains "Firecrown").
+async function syncEntitiesFromRamp(rampEntities: RampEntity[]): Promise<{ created: number; updated: number; total: number }> {
+  await storage.ensureDefaultEntity();
+  let created = 0;
+  let updated = 0;
+  const existing = await storage.getEntities();
+  const byRampId = new Map(existing.filter(e => e.rampEntityId).map(e => [e.rampEntityId as string, e]));
+  const byName = new Map(existing.map(e => [e.name.trim().toLowerCase(), e]));
+  for (const re of rampEntities) {
+    const match = byRampId.get(re.id);
+    if (match) {
+      if (match.name !== re.name) {
+        await storage.updateEntity(match.id, { name: re.name });
+        updated++;
+      }
+      continue;
+    }
+    // Link an existing same-named entity (e.g. the seeded default) to Ramp.
+    const nameMatch = byName.get(re.name.trim().toLowerCase())
+      ?? existing.find(e => !e.rampEntityId && /firecrown/i.test(e.name) && /firecrown/i.test(re.name));
+    if (nameMatch && !nameMatch.rampEntityId) {
+      await storage.linkEntityToRamp(nameMatch.id, re.id, re.name);
+      byRampId.set(re.id, nameMatch);
+      updated++;
+      continue;
+    }
+    const row = await storage.createEntity({ name: re.name, rampEntityId: re.id });
+    byRampId.set(re.id, row);
+    created++;
+  }
+  const total = (await storage.getEntities()).length;
+  return { created, updated, total };
+}
+
+// An entity scope of 0 means "default entity"; any other value must reference
+// an existing entity row so financial data can't be written to a phantom entity.
+async function isValidEntityScope(id: number): Promise<boolean> {
+  if (id === 0) return true;
+  return (await storage.getEntities()).some((e) => e.id === id);
+}
 import { setupGoogleAuth, requireAuth, requireAdmin, requirePageAccess } from "./auth";
 import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema, insertCreditCardSchema, insertCreditCardPaymentSchema, billFirstSeenKey } from "@shared/schema";
 
@@ -879,21 +922,125 @@ export async function registerRoutes(
     }
   });
 
+  // Back-compat: single "bank balance" = the SUM across all entities.
   app.get("/api/bank-balance", async (req, res) => {
-    const balance = await storage.getBankBalance();
-    res.json(balance || { id: 0, amount: "0", updatedAt: new Date() });
+    const balances = await storage.getBankBalances();
+    const total = balances.reduce((s, b) => s + (Number(b.amount) || 0), 0);
+    const latest = balances.reduce<Date | null>((d, b) => {
+      const u = b.updatedAt ? new Date(b.updatedAt) : null;
+      return u && (!d || u > d) ? u : d;
+    }, null);
+    res.json({ id: 0, amount: String(total), updatedAt: latest ?? new Date() });
+  });
+
+  // Per-entity bank balances (entityId 0 = default entity's pre-existing row)
+  app.get("/api/bank-balances", async (_req, res) => {
+    res.json(await storage.getBankBalances());
   });
 
   app.put("/api/bank-balance", async (req, res) => {
     try {
-      const { amount } = req.body;
+      const { amount, entityId } = req.body;
       if (amount === undefined || amount === null) {
         return res.status(400).json({ message: "Amount is required" });
       }
-      const balance = await storage.upsertBankBalance(String(amount));
+      const ent = entityId === undefined || entityId === null ? 0 : parseInt(String(entityId));
+      if (!Number.isInteger(ent) || ent < 0 || !(await isValidEntityScope(ent))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
+      const balance = await storage.upsertBankBalance(String(amount), ent);
       res.json(balance);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to update bank balance" });
+    }
+  });
+
+  // Entities (per-entity cash tracking)
+  app.get("/api/entities", async (_req, res) => {
+    try {
+      await storage.ensureDefaultEntity();
+      res.json(await storage.getEntities());
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to load entities" });
+    }
+  });
+
+  app.post("/api/entities", async (req, res) => {
+    try {
+      const name = String(req.body?.name || "").trim();
+      if (!name) return res.status(400).json({ message: "Entity name is required" });
+      const existing = await storage.getEntities();
+      if (existing.some((e) => e.name.trim().toLowerCase() === name.toLowerCase())) {
+        return res.status(400).json({ message: "An entity with that name already exists" });
+      }
+      res.status(201).json(await storage.createEntity({ name }));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to create entity" });
+    }
+  });
+
+  app.patch("/api/entities/:id", async (req, res) => {
+    try {
+      if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ message: "Invalid id" });
+      const id = parseInt(req.params.id);
+      const updates: { name?: string; active?: boolean; sortOrder?: number } = {};
+      if (req.body?.name !== undefined) {
+        const name = String(req.body.name).trim();
+        if (!name) return res.status(400).json({ message: "Entity name cannot be empty" });
+        updates.name = name;
+      }
+      if (req.body?.active !== undefined) updates.active = Boolean(req.body.active);
+      if (req.body?.sortOrder !== undefined) {
+        const so = parseInt(String(req.body.sortOrder));
+        if (!Number.isInteger(so)) return res.status(400).json({ message: "Invalid sortOrder" });
+        updates.sortOrder = so;
+      }
+      const updated = await storage.updateEntity(id, updates);
+      if (!updated) return res.status(404).json({ message: "Entity not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update entity" });
+    }
+  });
+
+  // Pull the entity list from Ramp and upsert app entities by ramp entity id.
+  app.post("/api/entities/sync-ramp", async (_req, res) => {
+    try {
+      const rampEntities = await fetchRampEntities();
+      const result = await syncEntitiesFromRamp(rampEntities);
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to sync entities from Ramp" });
+    }
+  });
+
+  // AR customer -> entity assignments (survive AR re-imports)
+  app.get("/api/ar-customer-entities", async (_req, res) => {
+    res.json(await storage.getArCustomerEntities());
+  });
+
+  app.put("/api/ar-customer-entities", async (req, res) => {
+    try {
+      const customerName = String(req.body?.customerName || "").trim();
+      const entityId = parseInt(String(req.body?.entityId));
+      if (!customerName) return res.status(400).json({ message: "customerName is required" });
+      if (!Number.isInteger(entityId) || entityId <= 0 || !(await isValidEntityScope(entityId))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
+      res.json(await storage.upsertArCustomerEntity(customerName, entityId));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to save customer entity" });
+    }
+  });
+
+  app.delete("/api/ar-customer-entities", async (req, res) => {
+    try {
+      const customerName = String(req.body?.customerName || "").trim();
+      if (!customerName) return res.status(400).json({ message: "customerName is required" });
+      const removed = await storage.deleteArCustomerEntity(customerName);
+      res.json({ removed });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to remove customer entity" });
     }
   });
 
@@ -906,6 +1053,9 @@ export async function registerRoutes(
   app.post("/api/credit-cards", async (req, res) => {
     try {
       const data = insertCreditCardSchema.parse(req.body);
+      if (data.entityId != null && !(await isValidEntityScope(data.entityId))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
       const card = await storage.createCreditCard(data);
       res.status(201).json(card);
     } catch (error: any) {
@@ -917,6 +1067,9 @@ export async function registerRoutes(
     try {
       const id = parseInt(req.params.id);
       const data = insertCreditCardSchema.partial().parse(req.body);
+      if (data.entityId != null && !(await isValidEntityScope(data.entityId))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
       const card = await storage.updateCreditCard(id, data);
       if (!card) {
         return res.status(404).json({ message: "Credit card not found" });
@@ -1755,6 +1908,24 @@ export async function registerRoutes(
     try {
       const { bills, skipped, rawCount, skipReasons } = await fetchRampBills();
 
+      // Keep the entity list in sync with Ramp so every bill can be assigned to
+      // its owning entity. If the entity sync fails we ABORT before touching AP
+      // data: silently defaulting every bill's entity would produce a
+      // successful-looking sync with wrong per-entity forecasts.
+      let entityByRampId = new Map<string, number>();
+      try {
+        await syncEntitiesFromRamp(await fetchRampEntities());
+        const appEntities = await storage.getEntities();
+        entityByRampId = new Map(
+          appEntities.filter(e => e.rampEntityId).map(e => [e.rampEntityId as string, e.id]),
+        );
+      } catch (entityErr: any) {
+        console.error("Ramp sync aborted: entity sync failed:", entityErr);
+        return res.status(502).json({
+          message: `Ramp entity sync failed — AP data left untouched. ${entityErr?.message || ""}`.trim(),
+        });
+      }
+
       const existingAp = await storage.getApAging();
       const overrideMap = new Map<string, { overridePayDate?: Date; category?: string; creditCardId?: number }>();
       const vendorCategoryMap = new Map<string, string>();
@@ -1784,6 +1955,8 @@ export async function registerRoutes(
         category: null,
         status: "pending",
         importBatchId: batchId,
+        // null = default entity (also used when Ramp doesn't report an entity)
+        entityId: (b.rampEntityId && entityByRampId.get(b.rampEntityId)) || null,
       }));
 
       const created = await storage.createApAgingBatch(items);
@@ -2349,7 +2522,7 @@ export async function registerRoutes(
 
   app.post("/api/manual-outflows", async (req, res) => {
     try {
-      const { name, amount, frequency, startDate, endDate, direction, category, mustPay } = req.body;
+      const { name, amount, frequency, startDate, endDate, direction, category, mustPay, entityId, transferToEntityId } = req.body;
       if (!name || !amount || !startDate) {
         return res.status(400).json({ message: "Name, amount, and start date are required" });
       }
@@ -2359,6 +2532,23 @@ export async function registerRoutes(
         return res.status(400).json({ message: `Invalid frequency. Must be one of: ${validFrequencies.join(", ")}` });
       }
       const dir = direction === "inflow" ? "inflow" : "outflow";
+      const ownerEntity = Number.isInteger(entityId) && entityId > 0 ? entityId : null;
+      if (ownerEntity !== null && !(await isValidEntityScope(ownerEntity))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
+      let transferTo: number | null = null;
+      if (Number.isInteger(transferToEntityId) && transferToEntityId > 0) {
+        if (!(await isValidEntityScope(transferToEntityId))) {
+          return res.status(400).json({ message: "Invalid transferToEntityId" });
+        }
+        // Compare against the EFFECTIVE owner (null/0 = default entity) so a
+        // transfer can never end up with both legs in the same entity.
+        const effectiveOwner = ownerEntity ?? (await storage.ensureDefaultEntity()).id;
+        if (transferToEntityId === effectiveOwner) {
+          return res.status(400).json({ message: "Transfer must go to a different entity" });
+        }
+        transferTo = transferToEntityId;
+      }
       const outflow = await storage.createManualOutflow({
         name: name.trim(),
         amount: String(Math.abs(parseFloat(String(amount).replace(/[,$]/g, "")))),
@@ -2368,6 +2558,8 @@ export async function registerRoutes(
         mustPay: dir === "outflow" && mustPay === true,
         startDate: new Date(startDate),
         endDate: endDate ? new Date(endDate) : null,
+        entityId: ownerEntity,
+        transferToEntityId: transferTo,
       });
       res.json(outflow);
     } catch (error: any) {
@@ -2378,9 +2570,47 @@ export async function registerRoutes(
   app.patch("/api/manual-outflows/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
-      const { name, amount, frequency, startDate, endDate, direction, category, mustPay } = req.body;
+      const { name, amount, frequency, startDate, endDate, direction, category, mustPay, entityId, transferToEntityId } = req.body;
       const updates: Record<string, any> = {};
       if (mustPay !== undefined) updates.mustPay = mustPay === true;
+      if (entityId !== undefined) {
+        const owner = Number.isInteger(entityId) && entityId > 0 ? entityId : null;
+        if (owner !== null && !(await isValidEntityScope(owner))) {
+          return res.status(400).json({ message: "Invalid entityId" });
+        }
+        updates.entityId = owner;
+        // Changing the owner without touching the receiver can still create a
+        // same-entity transfer against the persisted receiver — check it too.
+        if (transferToEntityId === undefined) {
+          const existing = await storage.getManualOutflows().then(rows => rows.find(r => r.id === id));
+          if (!existing) return res.status(404).json({ message: "Manual outflow not found" });
+          if (existing.transferToEntityId != null) {
+            const effectiveOwner = owner ?? (await storage.ensureDefaultEntity()).id;
+            if (existing.transferToEntityId === effectiveOwner) {
+              return res.status(400).json({ message: "Transfer must go to a different entity" });
+            }
+          }
+        }
+      }
+      if (transferToEntityId !== undefined) {
+        if (Number.isInteger(transferToEntityId) && transferToEntityId > 0) {
+          if (!(await isValidEntityScope(transferToEntityId))) {
+            return res.status(400).json({ message: "Invalid transferToEntityId" });
+          }
+          // Validate against the EFFECTIVE owner after this update: the new
+          // owner if provided, else the persisted row's owner (null = default).
+          const existing = await storage.getManualOutflows().then(rows => rows.find(r => r.id === id));
+          if (!existing) return res.status(404).json({ message: "Manual outflow not found" });
+          const ownerAfter = updates.entityId !== undefined ? updates.entityId : existing.entityId;
+          const effectiveOwner = ownerAfter ?? (await storage.ensureDefaultEntity()).id;
+          if (transferToEntityId === effectiveOwner) {
+            return res.status(400).json({ message: "Transfer must go to a different entity" });
+          }
+          updates.transferToEntityId = transferToEntityId;
+        } else {
+          updates.transferToEntityId = null;
+        }
+      }
       if (name !== undefined) updates.name = String(name).trim();
       if (amount !== undefined) updates.amount = String(Math.abs(parseFloat(String(amount).replace(/[,$]/g, ""))));
       if (direction !== undefined) updates.direction = direction === "inflow" ? "inflow" : "outflow";
@@ -2420,7 +2650,11 @@ export async function registerRoutes(
       if (!Array.isArray(forecasts)) {
         return res.status(400).json({ message: "forecasts must be an array" });
       }
-      const rows: { month: string; label: string; amount: string }[] = [];
+      const bulkEntityId = req.body?.entityId !== undefined ? parseInt(String(req.body.entityId)) : 0;
+      if (!Number.isInteger(bulkEntityId) || bulkEntityId < 0 || !(await isValidEntityScope(bulkEntityId))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
+      const rows: { month: string; label: string; amount: string; entityId: number }[] = [];
       const seen = new Set<string>();
       for (const f of forecasts) {
         // `month` actually holds a week-start date "YYYY-MM-DD" (see schema).
@@ -2441,11 +2675,11 @@ export async function registerRoutes(
           return res.status(400).json({ message: `Duplicate category "${label}" for ${month}.` });
         }
         seen.add(key);
-        rows.push({ month, label, amount: String(amountNum) });
+        rows.push({ month, label, amount: String(amountNum), entityId: bulkEntityId });
       }
       const saved = mode === "merge"
         ? await storage.mergeMonthlyForecasts(rows)
-        : await storage.replaceMonthlyForecasts(rows);
+        : await storage.replaceMonthlyForecasts(rows, bulkEntityId);
       res.json(saved);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to save monthly forecasts" });
@@ -2460,6 +2694,10 @@ export async function registerRoutes(
       if (!Array.isArray(months) || !Array.isArray(labels) || !Array.isArray(forecasts)) {
         return res.status(400).json({ message: "months, labels and forecasts must be arrays" });
       }
+      const gridEntityId = req.body?.entityId !== undefined ? parseInt(String(req.body.entityId)) : 0;
+      if (!Number.isInteger(gridEntityId) || gridEntityId < 0 || !(await isValidEntityScope(gridEntityId))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
       const monthList: string[] = [];
       for (const m of months) {
         const month = String(m || "").trim();
@@ -2469,7 +2707,7 @@ export async function registerRoutes(
         monthList.push(month);
       }
       const labelList: string[] = labels.map((l: any) => String(l || "").trim()).filter(Boolean);
-      const rows: { month: string; label: string; amount: string }[] = [];
+      const rows: { month: string; label: string; amount: string; entityId: number }[] = [];
       const seen = new Set<string>();
       for (const f of forecasts) {
         // `month` actually holds a week-start date "YYYY-MM-DD" (see schema).
@@ -2491,17 +2729,27 @@ export async function registerRoutes(
           return res.status(400).json({ message: `Duplicate category "${label}" for ${month}.` });
         }
         seen.add(key);
-        rows.push({ month, label, amount: String(amountNum) });
+        rows.push({ month, label, amount: String(amountNum), entityId: gridEntityId });
       }
-      const saved = await storage.replaceMonthlyForecastScope(monthList, labelList, rows);
+      const saved = await storage.replaceMonthlyForecastScope(monthList, labelList, rows, gridEntityId);
       res.json(saved);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to save forecast grid" });
     }
   });
 
-  app.delete("/api/monthly-forecasts", async (_req, res) => {
-    await storage.deleteAllMonthlyForecasts();
+  app.delete("/api/monthly-forecasts", async (req, res) => {
+    // Scope the clear to one entity (0 = default scope) unless explicitly "all".
+    const raw = req.body?.entityId;
+    if (raw === "all") {
+      await storage.deleteAllMonthlyForecasts();
+    } else {
+      const ent = raw !== undefined && raw !== null ? parseInt(String(raw)) : 0;
+      if (!Number.isInteger(ent) || ent < 0) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
+      await storage.deleteAllMonthlyForecasts(ent);
+    }
     res.json({ message: "Monthly forecasts cleared" });
   });
 
@@ -2509,7 +2757,7 @@ export async function registerRoutes(
   // for weeks within an optional [from, to] date range (YYYY-MM-DD week keys).
   app.delete("/api/monthly-forecasts/by-label", async (req, res) => {
     try {
-      const { label, from, to } = req.body || {};
+      const { label, from, to, entityId } = req.body || {};
       if (!label || typeof label !== "string" || !label.trim()) {
         return res.status(400).json({ message: "label is required" });
       }
@@ -2517,7 +2765,14 @@ export async function registerRoutes(
       if ((from && !dateRe.test(from)) || (to && !dateRe.test(to))) {
         return res.status(400).json({ message: "from/to must be YYYY-MM-DD" });
       }
-      const deleted = await storage.deleteMonthlyForecastsByLabel(label.trim(), from, to);
+      let entScope: number | undefined = undefined;
+      if (entityId !== undefined && entityId !== null) {
+        entScope = parseInt(String(entityId));
+        if (!Number.isInteger(entScope) || entScope < 0) {
+          return res.status(400).json({ message: "Invalid entityId" });
+        }
+      }
+      const deleted = await storage.deleteMonthlyForecastsByLabel(label.trim(), from, to, entScope);
       res.json({ deleted });
     } catch (error) {
       console.error("Delete forecast by label error:", error);
@@ -2541,7 +2796,11 @@ export async function registerRoutes(
       if (!Number.isFinite(amountNum) || amountNum < 0) {
         return res.status(400).json({ message: "Amount must be a number of 0 or more." });
       }
-      const saved = await storage.upsertExpectedBilling(month, String(amountNum));
+      const billingEntityId = req.body?.entityId !== undefined ? parseInt(String(req.body.entityId)) : 0;
+      if (!Number.isInteger(billingEntityId) || billingEntityId < 0 || !(await isValidEntityScope(billingEntityId))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
+      const saved = await storage.upsertExpectedBilling(month, String(amountNum), billingEntityId);
       res.json(saved);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to save expected billing" });

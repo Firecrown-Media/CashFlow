@@ -16,7 +16,7 @@ async function getRampAccessToken(): Promise<string> {
   const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
   const body = new URLSearchParams({
     grant_type: "client_credentials",
-    scope: "bills:read",
+    scope: "bills:read entities:read",
   });
 
   const res = await fetch(`${RAMP_BASE_URL}/token`, {
@@ -50,6 +50,40 @@ export interface RampBill {
   dueDate: Date;
   amount: number;
   paymentStatus: string;
+  // Ramp entity id owning this bill (null if Ramp doesn't report one)
+  rampEntityId: string | null;
+}
+
+export interface RampEntity {
+  id: string;
+  name: string;
+}
+
+// Fetch the list of business entities configured in Ramp (used to seed and
+// name the app's entities table).
+export async function fetchRampEntities(): Promise<RampEntity[]> {
+  const token = await getRampAccessToken();
+  const out: RampEntity[] = [];
+  let url: string | null = `${RAMP_BASE_URL}/entities?page_size=100`;
+  let pages = 0;
+  while (url && pages < 10) {
+    pages += 1;
+    const res: Response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Ramp entities request failed (${res.status}): ${text}`);
+    }
+    const json = (await res.json()) as { data?: any[]; page?: { next?: string | null } };
+    for (const e of json.data ?? []) {
+      const id = pickString(e?.id);
+      const name = pickString(e?.entity_name, e?.name, e?.business_name);
+      if (id && name) out.push({ id, name });
+    }
+    url = json.page?.next ?? null;
+  }
+  return out;
 }
 
 function pickString(...values: any[]): string {
@@ -272,6 +306,7 @@ export async function fetchRampBills(): Promise<{ bills: RampBill[]; skipped: nu
           dueDate,
           amount,
           paymentStatus: status || "OPEN",
+          rampEntityId: pickString(bill?.entity_id, bill?.entity?.id) || null,
         };
         // Dedupe in case a bill appears under more than one status query.
         billsById.set(id || `${parsed.vendorName}||${parsed.invoiceNumber}`, parsed);

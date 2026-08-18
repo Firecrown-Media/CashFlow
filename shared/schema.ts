@@ -16,6 +16,31 @@ export const subsidiaries = pgTable("subsidiaries", {
   name: text("name").notNull().unique(),
 });
 
+// Legal entities whose cash is tracked separately (Firecrown Media Inc,
+// Montague Jetson, Avbuyer, ...). Seeded/synced from Ramp's entities endpoint
+// (rampEntityId) but rows can also be created manually. Exactly one entity is
+// the DEFAULT: any cash row whose entity_id is null (pre-existing data) belongs
+// to it. `active: false` hides an entity from selectors without deleting data.
+export const entities = pgTable("entities", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  rampEntityId: text("ramp_entity_id").unique(),
+  isDefault: boolean("is_default").notNull().default(false),
+  active: boolean("active").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertEntitySchema = createInsertSchema(entities).omit({ id: true, createdAt: true }).extend({
+  name: z.string().min(1, "Entity name is required"),
+  rampEntityId: z.string().nullable().optional(),
+  isDefault: z.boolean().optional(),
+  active: z.boolean().optional(),
+  sortOrder: z.number().int().optional(),
+});
+export type Entity = typeof entities.$inferSelect;
+export type InsertEntity = z.infer<typeof insertEntitySchema>;
+
 export const transactions = pgTable("transactions", {
   id: serial("id").primaryKey(),
   date: timestamp("date").notNull(),
@@ -204,6 +229,8 @@ export type InsertCashForecastAdjustment = z.infer<typeof insertCashForecastAdju
 // AP Aging table
 export const apAging = pgTable("ap_aging", {
   id: serial("id").primaryKey(),
+  // Owning entity (null = default entity, for pre-existing rows)
+  entityId: integer("entity_id"),
   vendorName: text("vendor_name").notNull(),
   invoiceNumber: text("invoice_number").notNull(),
   invoiceDate: timestamp("invoice_date").notNull(),
@@ -348,18 +375,24 @@ export const mustPayCategories = pgTable("must_pay_categories", {
 // cash forecast outflows and instead consume the card's available limit.
 export const creditCards = pgTable("credit_cards", {
   id: serial("id").primaryKey(),
+  // Owning entity (null = default entity). Card payments follow the card.
+  entityId: integer("entity_id"),
   name: text("name").notNull(),
   creditLimit: numeric("credit_limit").notNull().default("0"),
   currentBalance: numeric("current_balance").notNull().default("0"),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
-// Bank Balance table (single row, updated in place)
+// Bank Balance table — one row per entity (entity_id 0 = default entity, the
+// pre-existing single row). "All entities" starting cash = sum of rows.
 export const bankBalance = pgTable("bank_balance", {
   id: serial("id").primaryKey(),
+  entityId: integer("entity_id").notNull().default(0),
   amount: numeric("amount").notNull().default("0"),
   updatedAt: timestamp("updated_at").defaultNow(),
-});
+}, (table) => ({
+  entityUnique: uniqueIndex("bank_balance_entity_uniq").on(table.entityId),
+}));
 
 // Must-Pay Forecast settings (single row): conservative flat weekly inflow assumption
 export const mustPaySettings = pgTable("must_pay_settings", {
@@ -473,6 +506,17 @@ export const apVendorPriorities = pgTable("ap_vendor_priorities", {
 });
 
 // AR Customer History table (avg days to pay per customer)
+// Per-customer entity assignment for AR. AR CSV imports have no entity column,
+// so entity membership is a persistent per-customer mapping (survives
+// re-imports). Customers without a mapping belong to the default entity.
+export const arCustomerEntities = pgTable("ar_customer_entities", {
+  id: serial("id").primaryKey(),
+  customerName: text("customer_name").notNull().unique(),
+  entityId: integer("entity_id").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type ArCustomerEntity = typeof arCustomerEntities.$inferSelect;
+
 export const arCustomerHistory = pgTable("ar_customer_history", {
   id: serial("id").primaryKey(),
   customerName: text("customer_name").notNull(),
@@ -500,10 +544,15 @@ export const weeklyForecasts = pgTable(
 // Expected billings by month (YYYY-MM) — feeds projected AR collections
 export const expectedBillings = pgTable("expected_billings", {
   id: serial("id").primaryKey(),
-  month: text("month").notNull().unique(), // YYYY-MM
+  month: text("month").notNull(), // YYYY-MM
+  // Owning entity (0 = default entity). NOT NULL so the per-entity unique
+  // upsert works (Postgres treats NULLs as distinct in unique indexes).
+  entityId: integer("entity_id").notNull().default(0),
   amount: numeric("amount").notNull(),
   updatedAt: timestamp("updated_at").defaultNow(),
-});
+}, (table) => ({
+  monthEntityUnique: uniqueIndex("expected_billings_month_entity_uniq").on(table.month, table.entityId),
+}));
 
 // Collection curve: what % of a month's billings is collected N months later
 export const billingCollectionRates = pgTable("billing_collection_rates", {
@@ -524,12 +573,14 @@ export const monthlyForecasts = pgTable(
     // (the Sunday of the week) so the typed forecast lines up with the
     // weekly cash-flow view. Kept as `month` to avoid a column rename.
     month: text("month").notNull(), // YYYY-MM-DD (Sunday week start)
+    // Owning entity (0 = default entity). NOT NULL so the unique upsert works.
+    entityId: integer("entity_id").notNull().default(0),
     label: text("label").notNull(), // category / line name from Excel
     amount: numeric("amount").notNull(), // signed: + inflow, - outflow
     updatedAt: timestamp("updated_at").defaultNow(),
   },
   (table) => ({
-    monthLabelUnique: uniqueIndex("monthly_forecasts_month_label_uniq").on(table.month, table.label),
+    monthLabelEntityUnique: uniqueIndex("monthly_forecasts_month_label_entity_uniq").on(table.month, table.label, table.entityId),
   }),
 );
 
@@ -541,6 +592,11 @@ export const monthlyForecasts = pgTable(
 // pre-existing rows default to outflows.
 export const manualOutflows = pgTable("manual_outflows", {
   id: serial("id").primaryKey(),
+  // Owning entity (null = default entity). When transferToEntityId is set the
+  // item is an INTERCOMPANY TRANSFER: an outflow for the owning entity and an
+  // equal inflow for the receiving entity (nets to zero in the roll-up).
+  entityId: integer("entity_id"),
+  transferToEntityId: integer("transfer_to_entity_id"),
   name: text("name").notNull(),
   amount: numeric("amount").notNull(),
   direction: text("direction").notNull().default("outflow"), // inflow | outflow
@@ -574,6 +630,7 @@ export const insertArAgingSchema = createInsertSchema(arAging).omit({ id: true, 
 
 export const insertBankBalanceSchema = createInsertSchema(bankBalance).omit({ id: true, updatedAt: true }).extend({
   amount: z.string().or(z.number()).transform(val => val.toString()),
+  entityId: z.number().int().optional(),
 });
 
 export const insertCreditCardSchema = createInsertSchema(creditCards).omit({ id: true, updatedAt: true }).extend({
@@ -638,6 +695,8 @@ export const insertManualOutflowSchema = createInsertSchema(manualOutflows).omit
   amount: z.string().or(z.number()).transform(val => val.toString()),
   direction: z.enum(["inflow", "outflow"]).default("outflow").optional(),
   category: z.string().nullable().optional(),
+  entityId: z.number().int().nullable().optional(),
+  transferToEntityId: z.number().int().nullable().optional(),
   startDate: z.string().or(z.date()).transform(val => new Date(val)),
   endDate: z.string().or(z.date()).transform(val => new Date(val)).nullable().optional(),
 });
@@ -691,6 +750,7 @@ export const insertMonthlyForecastSchema = createInsertSchema(monthlyForecasts).
   month: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Week must be in YYYY-MM-DD format"),
   label: z.string().min(1),
   amount: z.string().or(z.number()).transform(val => val.toString()),
+  entityId: z.number().int().optional(),
 });
 export type MonthlyForecast = typeof monthlyForecasts.$inferSelect;
 export type InsertMonthlyForecast = z.infer<typeof insertMonthlyForecastSchema>;
@@ -698,6 +758,7 @@ export type InsertMonthlyForecast = z.infer<typeof insertMonthlyForecastSchema>;
 export const insertExpectedBillingSchema = createInsertSchema(expectedBillings).omit({ id: true, updatedAt: true }).extend({
   month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be in YYYY-MM format"),
   amount: z.string().or(z.number()).transform(val => val.toString()),
+  entityId: z.number().int().optional(),
 });
 export type ExpectedBilling = typeof expectedBillings.$inferSelect;
 export type InsertExpectedBilling = z.infer<typeof insertExpectedBillingSchema>;

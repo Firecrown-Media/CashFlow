@@ -33,6 +33,10 @@ import {
   monthlyForecasts,
   pnlEntries,
   pnlRowMappings,
+  entities,
+  type Entity,
+  arCustomerEntities,
+  type ArCustomerEntity,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -206,9 +210,22 @@ export interface IStorage {
   updateCashForecastAdjustment(id: number, adjustment: Partial<InsertCashForecastAdjustment>): Promise<CashForecastAdjustment | undefined>;
   deleteCashForecastAdjustment(id: number): Promise<boolean>;
 
+  // Entities
+  getEntities(): Promise<Entity[]>;
+  createEntity(input: { name: string; rampEntityId?: string | null; isDefault?: boolean; active?: boolean; sortOrder?: number }): Promise<Entity>;
+  updateEntity(id: number, updates: { name?: string; active?: boolean; sortOrder?: number }): Promise<Entity | undefined>;
+  linkEntityToRamp(id: number, rampEntityId: string, name: string): Promise<Entity | undefined>;
+  ensureDefaultEntity(): Promise<Entity>;
+
+  // AR customer -> entity mapping
+  getArCustomerEntities(): Promise<ArCustomerEntity[]>;
+  upsertArCustomerEntity(customerName: string, entityId: number): Promise<ArCustomerEntity>;
+  deleteArCustomerEntity(customerName: string): Promise<boolean>;
+
   // Bank Balance
   getBankBalance(): Promise<BankBalance | undefined>;
-  upsertBankBalance(amount: string): Promise<BankBalance>;
+  getBankBalances(): Promise<BankBalance[]>;
+  upsertBankBalance(amount: string, entityId?: number): Promise<BankBalance>;
 
   // Must-Pay Forecast settings
   getMustPaySettings(): Promise<MustPaySettings | undefined>;
@@ -322,15 +339,15 @@ export interface IStorage {
 
   // Monthly Forecasts (Excel-imported long-term forecast)
   getMonthlyForecasts(): Promise<MonthlyForecast[]>;
-  replaceMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
-  replaceMonthlyForecastScope(months: string[], labels: string[], forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
+  replaceMonthlyForecasts(forecasts: InsertMonthlyForecast[], entityId?: number): Promise<MonthlyForecast[]>;
+  replaceMonthlyForecastScope(months: string[], labels: string[], forecasts: InsertMonthlyForecast[], entityId?: number): Promise<MonthlyForecast[]>;
   mergeMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]>;
-  deleteAllMonthlyForecasts(): Promise<void>;
-  deleteMonthlyForecastsByLabel(label: string, from?: string, to?: string): Promise<number>;
+  deleteAllMonthlyForecasts(entityId?: number): Promise<void>;
+  deleteMonthlyForecastsByLabel(label: string, from?: string, to?: string, entityId?: number): Promise<number>;
 
   // Expected Billings + collection curve
   getExpectedBillings(): Promise<ExpectedBilling[]>;
-  upsertExpectedBilling(month: string, amount: string): Promise<ExpectedBilling>;
+  upsertExpectedBilling(month: string, amount: string, entityId?: number): Promise<ExpectedBilling>;
   deleteExpectedBilling(id: number): Promise<void>;
   getBillingCollectionRates(): Promise<BillingCollectionRate[]>;
   replaceBillingCollectionRates(rates: InsertBillingCollectionRate[]): Promise<BillingCollectionRate[]>;
@@ -703,10 +720,82 @@ export class DatabaseStorage implements IStorage {
     return true;
   }
 
+  // Entity methods
+  async getEntities(): Promise<Entity[]> {
+    return await db.select().from(entities).orderBy(entities.sortOrder, entities.name);
+  }
+
+  async createEntity(input: { name: string; rampEntityId?: string | null; isDefault?: boolean; active?: boolean; sortOrder?: number }): Promise<Entity> {
+    const [created] = await db.insert(entities).values({
+      name: input.name,
+      rampEntityId: input.rampEntityId ?? null,
+      isDefault: input.isDefault ?? false,
+      active: input.active ?? true,
+      sortOrder: input.sortOrder ?? 0,
+    }).returning();
+    return created;
+  }
+
+  async updateEntity(id: number, updates: { name?: string; active?: boolean; sortOrder?: number }): Promise<Entity | undefined> {
+    const set: any = {};
+    if (updates.name !== undefined) set.name = updates.name;
+    if (updates.active !== undefined) set.active = updates.active;
+    if (updates.sortOrder !== undefined) set.sortOrder = updates.sortOrder;
+    if (Object.keys(set).length === 0) {
+      const [row] = await db.select().from(entities).where(eq(entities.id, id));
+      return row;
+    }
+    const [updated] = await db.update(entities).set(set).where(eq(entities.id, id)).returning();
+    return updated;
+  }
+
+  async linkEntityToRamp(id: number, rampEntityId: string, name: string): Promise<Entity | undefined> {
+    const [updated] = await db.update(entities).set({ rampEntityId, name }).where(eq(entities.id, id)).returning();
+    return updated;
+  }
+
+  // The DEFAULT entity owns every pre-existing cash row (entity_id null/0).
+  // If none is marked yet, prefer an existing "Firecrown" entity, otherwise
+  // create "Firecrown Media Inc".
+  async ensureDefaultEntity(): Promise<Entity> {
+    const all = await this.getEntities();
+    const existing = all.find((e) => e.isDefault);
+    if (existing) return existing;
+    const firecrown = all.find((e) => /firecrown/i.test(e.name));
+    if (firecrown) {
+      const [updated] = await db.update(entities).set({ isDefault: true }).where(eq(entities.id, firecrown.id)).returning();
+      return updated;
+    }
+    return await this.createEntity({ name: "Firecrown Media Inc", isDefault: true });
+  }
+
+  // AR customer -> entity mapping
+  async getArCustomerEntities(): Promise<ArCustomerEntity[]> {
+    return await db.select().from(arCustomerEntities).orderBy(arCustomerEntities.customerName);
+  }
+
+  async upsertArCustomerEntity(customerName: string, entityId: number): Promise<ArCustomerEntity> {
+    const [row] = await db
+      .insert(arCustomerEntities)
+      .values({ customerName, entityId })
+      .onConflictDoUpdate({ target: arCustomerEntities.customerName, set: { entityId, updatedAt: new Date() } })
+      .returning();
+    return row;
+  }
+
+  async deleteArCustomerEntity(customerName: string): Promise<boolean> {
+    const deleted = await db.delete(arCustomerEntities).where(eq(arCustomerEntities.customerName, customerName)).returning();
+    return deleted.length > 0;
+  }
+
   // Bank Balance methods
   async getBankBalance(): Promise<BankBalance | undefined> {
     const [balance] = await db.select().from(bankBalance).limit(1);
     return balance;
+  }
+
+  async getBankBalances(): Promise<BankBalance[]> {
+    return await db.select().from(bankBalance).orderBy(bankBalance.entityId);
   }
 
   async getMustPaySettings(): Promise<MustPaySettings | undefined> {
@@ -819,21 +908,13 @@ export class DatabaseStorage implements IStorage {
     return result.length > 0;
   }
 
-  async upsertBankBalance(amount: string): Promise<BankBalance> {
-    const existing = await this.getBankBalance();
-    if (existing) {
-      const [updated] = await db
-        .update(bankBalance)
-        .set({ amount, updatedAt: new Date() })
-        .where(eq(bankBalance.id, existing.id))
-        .returning();
-      return updated;
-    }
-    const [created] = await db
+  async upsertBankBalance(amount: string, entityId = 0): Promise<BankBalance> {
+    const [row] = await db
       .insert(bankBalance)
-      .values({ amount })
+      .values({ amount, entityId })
+      .onConflictDoUpdate({ target: bankBalance.entityId, set: { amount, updatedAt: new Date() } })
       .returning();
-    return created;
+    return row;
   }
 
   // Credit Card methods
@@ -1519,9 +1600,11 @@ export class DatabaseStorage implements IStorage {
     return await db.select().from(monthlyForecasts).orderBy(monthlyForecasts.month);
   }
 
-  async replaceMonthlyForecasts(forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]> {
+  // Replace only ONE entity scope's rows (entityId 0 = default scope). Other
+  // entities' typed forecasts must survive a re-import untouched.
+  async replaceMonthlyForecasts(forecasts: InsertMonthlyForecast[], entityId: number = 0): Promise<MonthlyForecast[]> {
     return await db.transaction(async (tx) => {
-      await tx.delete(monthlyForecasts);
+      await tx.delete(monthlyForecasts).where(eq(monthlyForecasts.entityId, entityId));
       if (forecasts.length === 0) return [];
       return await tx.insert(monthlyForecasts).values(forecasts).returning();
     });
@@ -1534,7 +1617,11 @@ export class DatabaseStorage implements IStorage {
       for (const f of forecasts) {
         await tx
           .delete(monthlyForecasts)
-          .where(and(eq(monthlyForecasts.month, f.month), sql`lower(${monthlyForecasts.label}) = lower(${f.label})`));
+          .where(and(
+            eq(monthlyForecasts.month, f.month),
+            eq(monthlyForecasts.entityId, f.entityId ?? 0),
+            sql`lower(${monthlyForecasts.label}) = lower(${f.label})`,
+          ));
       }
       if (forecasts.length > 0) await tx.insert(monthlyForecasts).values(forecasts);
       return await tx.select().from(monthlyForecasts).orderBy(monthlyForecasts.month);
@@ -1545,7 +1632,7 @@ export class DatabaseStorage implements IStorage {
   // month is in `months` AND label is in `labels` is deleted, then `forecasts`
   // are inserted. This lets the typed grid own its rows/columns precisely while
   // leaving Excel-imported months/labels outside the grid untouched.
-  async replaceMonthlyForecastScope(months: string[], labels: string[], forecasts: InsertMonthlyForecast[]): Promise<MonthlyForecast[]> {
+  async replaceMonthlyForecastScope(months: string[], labels: string[], forecasts: InsertMonthlyForecast[], entityId = 0): Promise<MonthlyForecast[]> {
     return await db.transaction(async (tx) => {
       if (months.length > 0 && labels.length > 0) {
         const lowerLabels = labels.map((l) => l.toLowerCase());
@@ -1553,6 +1640,7 @@ export class DatabaseStorage implements IStorage {
           .delete(monthlyForecasts)
           .where(and(
             inArray(monthlyForecasts.month, months),
+            eq(monthlyForecasts.entityId, entityId),
             inArray(sql`lower(${monthlyForecasts.label})`, lowerLabels),
           ));
       }
@@ -1561,14 +1649,20 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async deleteAllMonthlyForecasts(): Promise<void> {
-    await db.delete(monthlyForecasts);
+  // Clear typed forecasts for one entity scope, or everything when entityId is undefined.
+  async deleteAllMonthlyForecasts(entityId?: number): Promise<void> {
+    if (entityId === undefined) {
+      await db.delete(monthlyForecasts);
+    } else {
+      await db.delete(monthlyForecasts).where(eq(monthlyForecasts.entityId, entityId));
+    }
   }
 
-  async deleteMonthlyForecastsByLabel(label: string, from?: string, to?: string): Promise<number> {
+  async deleteMonthlyForecastsByLabel(label: string, from?: string, to?: string, entityId?: number): Promise<number> {
     const conds = [eq(monthlyForecasts.label, label)];
     if (from) conds.push(gte(monthlyForecasts.month, from));
     if (to) conds.push(lte(monthlyForecasts.month, to));
+    if (entityId !== undefined) conds.push(eq(monthlyForecasts.entityId, entityId));
     const deleted = await db.delete(monthlyForecasts).where(and(...conds)).returning({ id: monthlyForecasts.id });
     return deleted.length;
   }
@@ -1577,12 +1671,12 @@ export class DatabaseStorage implements IStorage {
     return await db.select().from(expectedBillings).orderBy(expectedBillings.month);
   }
 
-  async upsertExpectedBilling(month: string, amount: string): Promise<ExpectedBilling> {
+  async upsertExpectedBilling(month: string, amount: string, entityId = 0): Promise<ExpectedBilling> {
     const [saved] = await db
       .insert(expectedBillings)
-      .values({ month, amount })
+      .values({ month, amount, entityId })
       .onConflictDoUpdate({
-        target: [expectedBillings.month],
+        target: [expectedBillings.month, expectedBillings.entityId],
         set: { amount, updatedAt: new Date() },
       })
       .returning();
