@@ -1385,6 +1385,20 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     },
   });
 
+  const apEntityMutation = useMutation({
+    mutationFn: async ({ id, entityId }: { id: number; entityId: number | null }) => {
+      const res = await apiRequest("PATCH", `/api/ap-aging/${id}/entity`, { entityId });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      toast({ title: "Entity updated" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update entity", description: error.message, variant: "destructive" });
+    },
+  });
+
   const resetOutflowForm = () => {
     setShowAddOutflow(false);
     setEditingOutflowId(null);
@@ -4463,6 +4477,9 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                     <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("vendorName")} data-testid="sort-vendor">
                       <div className="flex items-center">Vendor<SortIcon field="vendorName" /></div>
                     </TableHead>
+                    {activeEntities.length > 1 && (
+                      <TableHead data-testid="th-entity">Entity</TableHead>
+                    )}
                     <TableHead className="cursor-pointer select-none" onClick={() => handleApSort("invoiceNumber")} data-testid="sort-invoice">
                       <div className="flex items-center">Invoice #<SortIcon field="invoiceNumber" /></div>
                     </TableHead>
@@ -4519,6 +4536,28 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                           )}
                         </div>
                       </TableCell>
+                      {activeEntities.length > 1 && (
+                        <TableCell data-testid={`td-entity-${ap.id}`}>
+                          <Select
+                            value={String(resolveEntityId(ap.entityId))}
+                            onValueChange={(v) => {
+                              const newEntityId = parseInt(v);
+                              // Always send the real entity ID so the override is persisted
+                              // even when the user picks the default entity.
+                              apEntityMutation.mutate({ id: ap.id, entityId: newEntityId });
+                            }}
+                          >
+                            <SelectTrigger className="h-7 w-32 text-xs" data-testid={`select-entity-${ap.id}`}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {activeEntities.map((e) => (
+                                <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </TableCell>
+                      )}
                       <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
                       <TableCell>
                         {editingCategoryApId === ap.id ? (

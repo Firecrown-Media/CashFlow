@@ -438,6 +438,22 @@ export function billFirstSeenKey(
   return `${vendor}||N/A||${day(invoiceDate)}||${day(dueDate)}`;
 }
 
+// User-chosen entity overrides for AP bills. Keyed by vendor + invoice number
+// (the same stable identity used by ap_paid_bills, ap_partial_payments, etc.)
+// so the override survives Ramp syncs and CSV re-imports that recreate ap_aging
+// rows. When a row exists here, it wins over Ramp's auto-assigned entity.
+// Deleting the row returns the bill to Ramp's entity assignment.
+export const apEntityOverrides = pgTable("ap_entity_overrides", {
+  id: serial("id").primaryKey(),
+  vendorName: text("vendor_name").notNull(),
+  invoiceNumber: text("invoice_number").notNull(),
+  entityId: integer("entity_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => ({
+  vendorInvoiceUnique: uniqueIndex("ap_entity_overrides_vendor_invoice_uniq").on(table.vendorName, table.invoiceNumber),
+}));
+export type ApEntityOverride = typeof apEntityOverrides.$inferSelect;
+
 // First-seen tracking for AP bills. Ramp syncs / CSV imports clear and reload
 // ap_aging, so this separate table remembers when each bill (vendor+invoice
 // key) was FIRST imported. Rows are never cleared by imports.

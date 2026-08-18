@@ -11,11 +11,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { Receipt, Building2, Clock, Search, ArrowUp, ArrowDown, ChevronsUpDown, CreditCard } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
-import { type ApAging as ApAgingRow, type ApPaidBill, type ApPartialPayment, isMotionMuseumCategory } from "@shared/schema";
+import { type ApAging as ApAgingRow, type ApPaidBill, type ApPartialPayment, type Entity as EntityRow, isMotionMuseumCategory } from "@shared/schema";
 
 const normVendorKey = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -62,8 +65,39 @@ function emptyBuckets(): Record<BucketKey, number> {
 }
 
 export default function ApAging() {
+  const { toast } = useToast();
   const { data: apDataRaw = [], isLoading } = useQuery<ApAgingRow[]>({
     queryKey: ["/api/ap-aging"],
+  });
+
+  // Entities: show which legal entity each bill belongs to (and allow fixing it).
+  const { data: entitiesData = [] } = useQuery<EntityRow[]>({
+    queryKey: ["/api/entities"],
+  });
+  const activeEntities = useMemo(
+    () => entitiesData.filter((e) => e.active).sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name)),
+    [entitiesData],
+  );
+  const defaultEntityId = useMemo(
+    () => entitiesData.find((e) => e.isDefault)?.id ?? entitiesData[0]?.id ?? 0,
+    [entitiesData],
+  );
+  // Rows with null/0 belong to the default entity.
+  const resolveEntityId = (id: number | null | undefined) => (id == null || id === 0 ? defaultEntityId : id);
+  const showEntityColumn = activeEntities.length > 1;
+
+  const entityMutation = useMutation({
+    mutationFn: async ({ id, entityId }: { id: number; entityId: number }) => {
+      const res = await apiRequest("PATCH", `/api/ap-aging/${id}/entity`, { entityId });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
+      toast({ title: "Entity updated" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to update entity", description: error.message, variant: "destructive" });
+    },
   });
 
   // Motion Museum bills are tracked on their own dedicated page.
@@ -490,6 +524,7 @@ export default function ApAging() {
                     <TableHeader>
                       <TableRow>
                         <TableHead>Vendor</TableHead>
+                        {showEntityColumn && <TableHead data-testid="th-entity">Entity</TableHead>}
                         <TableHead>Invoice #</TableHead>
                         <TableHead>Category</TableHead>
                         <TableHead>Invoice Date</TableHead>
@@ -520,6 +555,26 @@ export default function ApAging() {
                                 {isCredit && <Badge variant="outline" className="text-[10px]">Credit</Badge>}
                               </span>
                             </TableCell>
+                            {showEntityColumn && (
+                              <TableCell data-testid={`td-entity-${ap.id}`}>
+                                <Select
+                                  value={String(resolveEntityId(ap.entityId))}
+                                  onValueChange={(v) => {
+                                    const newEntityId = parseInt(v);
+                                    entityMutation.mutate({ id: ap.id, entityId: newEntityId });
+                                  }}
+                                >
+                                  <SelectTrigger className="h-7 w-36 text-xs" data-testid={`select-entity-${ap.id}`}>
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {activeEntities.map((e) => (
+                                      <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </TableCell>
+                            )}
                             <TableCell className="text-muted-foreground">{ap.invoiceNumber}</TableCell>
                             <TableCell className="text-muted-foreground">{ap.category || "—"}</TableCell>
                             <TableCell className="text-muted-foreground">{fmtDate(ap.invoiceDate)}</TableCell>
@@ -546,7 +601,7 @@ export default function ApAging() {
                       })}
                       {detailRows.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={8} className="text-center text-muted-foreground py-8">
+                          <TableCell colSpan={showEntityColumn ? 9 : 8} className="text-center text-muted-foreground py-8">
                             No bills match your search.
                           </TableCell>
                         </TableRow>

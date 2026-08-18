@@ -1152,6 +1152,43 @@ export async function registerRoutes(
     res.json(items);
   });
 
+  app.patch("/api/ap-aging/:id/entity", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (Number.isNaN(id)) {
+        return res.status(400).json({ message: "Invalid AP aging id" });
+      }
+      const { entityId } = req.body;
+      if (entityId === null || entityId === undefined) {
+        return res.status(400).json({ message: "entityId is required" });
+      }
+      const resolvedEntityId = parseInt(entityId);
+      if (Number.isNaN(resolvedEntityId)) {
+        return res.status(400).json({ message: "Invalid entity id" });
+      }
+      // 0 is accepted as "default entity scope" by isValidEntityScope, but the
+      // UI always sends a real entity ID; reject 0 so we always store the real ID.
+      if (resolvedEntityId === 0 || !(await isValidEntityScope(resolvedEntityId))) {
+        return res.status(404).json({ message: "Entity not found" });
+      }
+      const updated = await storage.updateApAgingEntity(id, resolvedEntityId);
+      if (!updated) {
+        return res.status(404).json({ message: "AP aging entry not found" });
+      }
+      // Persist the override so it survives future Ramp syncs/CSV re-imports.
+      // Bills with invoice "N/A" are excluded — they lack a stable identity key
+      // and can't be reliably matched across syncs.
+      // Every explicit selection (including the default entity) is stored so
+      // a Ramp sync cannot silently override the user's choice.
+      if (updated.invoiceNumber && updated.invoiceNumber !== "N/A") {
+        await storage.upsertApEntityOverride(updated.vendorName, updated.invoiceNumber, resolvedEntityId);
+      }
+      res.json(updated);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update entity" });
+    }
+  });
+
   app.patch("/api/ap-aging/:id/credit-card", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
@@ -1963,11 +2000,19 @@ export async function registerRoutes(
       // Remember when each bill was FIRST imported (survives clear/reimport).
       await storage.recordBillsFirstSeen(created.map(e => billFirstSeenKey(e.vendorName, e.invoiceNumber, e.invoiceDate, e.dueDate)));
 
+      // Load user-chosen entity overrides (survive syncs; keyed by vendor+invoice).
+      const entityOverrideRows = await storage.getApEntityOverrides();
+      const entityOverrideMap = new Map<string, number>();
+      entityOverrideRows.forEach((r) => {
+        entityOverrideMap.set(`${r.vendorName}||${r.invoiceNumber}`, r.entityId);
+      });
+
       let overridesRestored = 0;
       for (const entry of created) {
         let restoreOverride: Date | null = null;
         let restoreCategory: string | null = null;
         let restoreCreditCardId: number | null = null;
+        let restoreEntityId: number | null = null;
 
         if (entry.invoiceNumber !== "N/A") {
           const key = `${entry.vendorName}||${entry.invoiceNumber}`;
@@ -1977,6 +2022,9 @@ export async function registerRoutes(
             if (saved.category && !entry.category) restoreCategory = saved.category;
             if (saved.creditCardId) restoreCreditCardId = saved.creditCardId;
           }
+          // Entity override wins over Ramp's auto-assigned entity.
+          const overrideEntity = entityOverrideMap.get(key);
+          if (overrideEntity !== undefined) restoreEntityId = overrideEntity;
         }
 
         if (!entry.category && !restoreCategory) {
@@ -1984,10 +2032,12 @@ export async function registerRoutes(
           if (vendorCategory) restoreCategory = vendorCategory;
         }
 
-        if (restoreOverride || restoreCategory || restoreCreditCardId) {
+        const needsUpdate = restoreOverride || restoreCategory || restoreCreditCardId || restoreEntityId !== null;
+        if (needsUpdate) {
           if (restoreOverride) await storage.updateApAgingOverrideDate(entry.id, restoreOverride);
           if (restoreCategory) await storage.updateApAgingCategory(entry.id, restoreCategory);
           if (restoreCreditCardId) await storage.updateApAgingCreditCard(entry.id, restoreCreditCardId);
+          if (restoreEntityId !== null) await storage.updateApAgingEntity(entry.id, restoreEntityId);
           overridesRestored++;
         }
       }

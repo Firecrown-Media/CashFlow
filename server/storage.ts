@@ -102,6 +102,8 @@ import {
   type InsertBillingCollectionRate,
   type PnlEntry,
   type PnlRowMapping,
+  apEntityOverrides,
+  type ApEntityOverride,
 } from "@shared/schema";
 import { eq, and, isNull, inArray, sql, gte, lte, desc } from "drizzle-orm";
 import bcrypt from "bcrypt";
@@ -280,6 +282,11 @@ export interface IStorage {
   setApAgingCategoryByVendor(vendorName: string, category: string | null): Promise<number>;
   updateApAgingCreditCard(id: number, creditCardId: number | null): Promise<ApAging | undefined>;
   updateApAgingCreditCardBatch(ids: number[], creditCardId: number | null): Promise<ApAging[]>;
+  updateApAgingEntity(id: number, entityId: number | null): Promise<ApAging | undefined>;
+  // AP entity overrides — survive Ramp syncs; keyed by vendor + invoice number.
+  getApEntityOverrides(): Promise<ApEntityOverride[]>;
+  upsertApEntityOverride(vendorName: string, invoiceNumber: string, entityId: number): Promise<ApEntityOverride>;
+  deleteApEntityOverride(vendorName: string, invoiceNumber: string): Promise<void>;
   clearApAging(): Promise<void>;
   getApInstallments(): Promise<ApInstallment[]>;
   replaceApInstallments(vendorName: string, invoiceNumber: string, items: InsertApInstallment[]): Promise<ApInstallment[]>;
@@ -1162,6 +1169,42 @@ export class DatabaseStorage implements IStorage {
       .where(inArray(apAging.id, ids))
       .returning();
     return result;
+  }
+
+  async updateApAgingEntity(id: number, entityId: number | null): Promise<ApAging | undefined> {
+    const [updated] = await db
+      .update(apAging)
+      .set({ entityId })
+      .where(eq(apAging.id, id))
+      .returning();
+    return updated;
+  }
+
+  async getApEntityOverrides(): Promise<ApEntityOverride[]> {
+    return await db.select().from(apEntityOverrides);
+  }
+
+  async upsertApEntityOverride(vendorName: string, invoiceNumber: string, entityId: number): Promise<ApEntityOverride> {
+    const [row] = await db
+      .insert(apEntityOverrides)
+      .values({ vendorName, invoiceNumber, entityId })
+      .onConflictDoUpdate({
+        target: [apEntityOverrides.vendorName, apEntityOverrides.invoiceNumber],
+        set: { entityId },
+      })
+      .returning();
+    return row;
+  }
+
+  async deleteApEntityOverride(vendorName: string, invoiceNumber: string): Promise<void> {
+    await db
+      .delete(apEntityOverrides)
+      .where(
+        and(
+          eq(apEntityOverrides.vendorName, vendorName),
+          eq(apEntityOverrides.invoiceNumber, invoiceNumber),
+        ),
+      );
   }
 
   async clearApAging(): Promise<void> {
