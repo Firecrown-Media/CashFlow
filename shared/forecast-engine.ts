@@ -299,20 +299,29 @@ export function buildForecastEvents(input: BuildForecastEventsInput): CashEvent[
       const end = outflow.endDate
         ? parseLocalDate(outflow.endDate)
         : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
+      // Month-based frequencies must anchor to the START date's day-of-month
+      // and clamp to month end (e.g. a bimonthly item starting 07/31 recurs on
+      // 09/30, 11/30, 01/31 — NOT "September 31" which rolls over to Oct 1).
+      const addMonthsClamped = (base: Date, months: number): Date => {
+        const y = base.getFullYear();
+        const m = base.getMonth() + months;
+        const lastDay = new Date(y, m + 1, 0).getDate();
+        return new Date(y, m, Math.min(base.getDate(), lastDay));
+      };
       let current = new Date(start);
       let safetyCounter = 0;
       while (current <= end && safetyCounter < 1000) {
         if (current >= today) pushLegs(current);
+        safetyCounter++;
         if (outflow.frequency === "weekly") {
           current.setDate(current.getDate() + 7);
         } else if (outflow.frequency === "biweekly") {
           current.setDate(current.getDate() + 14);
         } else if (outflow.frequency === "bimonthly") {
-          current.setMonth(current.getMonth() + 2);
+          current = addMonthsClamped(start, 2 * safetyCounter);
         } else if (outflow.frequency === "monthly") {
-          current.setMonth(current.getMonth() + 1);
+          current = addMonthsClamped(start, safetyCounter);
         }
-        safetyCounter++;
       }
     }
   });
