@@ -20,6 +20,7 @@ import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
 import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate, Entity as EntityRow, ArCustomerEntity } from "@shared/schema";
 import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY, billFirstSeenKey } from "@shared/schema";
+import { resolveEntityId as engineResolveEntityId, entityMatchesFilter, buildForecastEvents, computeForecastPeriods } from "@shared/forecast-engine";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -351,8 +352,9 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   );
   const entityNameById = useMemo(() => new Map(entitiesData.map(e => [e.id, e.name])), [entitiesData]);
   // Rows saved before entities existed carry null/0 — they belong to the default entity.
-  const resolveEntityId = (id: number | null | undefined) => (id == null || id === 0 ? defaultEntityId : id);
-  const entityMatches = (id: number | null | undefined) => entityFilter === "all" || resolveEntityId(id) === entityFilter;
+  // These delegate to shared/forecast-engine.ts so integration tests exercise the same logic.
+  const resolveEntityId = (id: number | null | undefined) => engineResolveEntityId(id, defaultEntityId);
+  const entityMatches = (id: number | null | undefined) => entityMatchesFilter(id, entityFilter, defaultEntityId);
   // Server stores "default scope" as entity 0 for typed forecasts / billings / balances.
   const entityScopeForWrite = entityFilter === "all" || entityFilter === defaultEntityId ? 0 : entityFilter;
   // With multiple entities, typed-forecast writes from the "All entities" view
@@ -1817,154 +1819,20 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     });
   }, [arAgingData, customerHistoryByCompanyId, customerHistoryMap]);
 
-  const forecastEvents = useMemo(() => {
-    if (apAgingData.length === 0 && arWithProjectedDates.length === 0 && manualOutflowsData.length === 0 && creditCardPaymentsData.length === 0) return [];
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const events: Array<{ date: Date; arIn: number; apOut: number; manualOut: number; manualIn: number; apCategory?: string; manualCategory?: string; manualInCategory?: string; apId?: number; arId?: number; apVendor?: string; mustPay?: boolean }> = [];
-
-    arWithProjectedDates.forEach(ar => {
-      // In-collections invoices, written-off invoices, credit balances
-      // (negative Total Due from the "Cash & Credits" column), and invoices from
-      // customers flagged uncollectable are not expected to be collected, so they
-      // are excluded from projected inflows.
-      if (ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) return;
-      if (isExcludedArPub(ar.pubs)) return;
-      if (uncollectableSet.has(normalizeVendorKey(ar.customerName))) return;
-      const collDate = new Date(ar.projectedCollectionDate.getTime());
-      if (collDate < today) collDate.setTime(today.getTime());
-      events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, manualIn: 0, arId: ar.id });
-    });
-
-    apAgingData.forEach(ap => {
-      // Motion Museum bills live on their own dedicated page with their own
-      // forecast breakdown, so they are excluded from the main forecast.
-      if (isMotionMuseumCategory(ap.category)) return;
-      // Bills charged to a credit card are paid by the card, not cash, so they
-      // are removed from the cash forecast outflows entirely.
-      if (ap.creditCardId) return;
-      const paidKey = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
-      // Bills manually marked as paid are settled, so they are removed from the
-      // cash forecast outflows entirely.
-      if (paidSet.has(paidKey)) return;
-      // Partial payments reduce what's still owed; only the remaining balance
-      // flows into the forecast. Fully covered bills drop out entirely.
-      const billRemaining = Math.max(0, Math.round((Number(ap.amount) - (partialMap.get(paidKey) || 0)) * 100) / 100);
-      if (billRemaining <= 0.005) return;
-      const planKey = `${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
-      // Bills flagged as "must pay" feed the must-pay-only ending balance.
-      // Installments and the remainder inherit the bill's flag.
-      const isMustPay = mustPaySet.has(paidKey) || mustPayCategorySet.has(normalizeVendorKey(ap.category || "Uncategorized"));
-      const plan = installmentsByInvoice.get(planKey);
-      if (plan && plan.length > 0) {
-        // Bill has a payment plan: emit one outflow per installment, keeping
-        // the bill's category and id (for drilldown). The total emitted across
-        // installments is capped at the remaining balance, so partial payments
-        // consume the earliest installments first.
-        let planned = 0;
-        let budget = billRemaining;
-        [...plan]
-          .sort((a, b) => new Date(a.payDate).getTime() - new Date(b.payDate).getTime())
-          .forEach(inst => {
-            if (budget <= 0.005) return;
-            const payDate = parseLocalDate(inst.payDate);
-            if (payDate < today) payDate.setTime(today.getTime());
-            const amt = Math.min(Number(inst.amount), budget);
-            budget = Math.round((budget - amt) * 100) / 100;
-            planned += amt;
-            events.push({ date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
-          });
-        // Any unscheduled remainder still falls due at the bill's normal pay
-        // date so the full balance is never dropped from the forecast.
-        // (Remaining balance already nets out partial payments.)
-        const remainder = Math.round((billRemaining - planned) * 100) / 100;
-        if (remainder > 0.005) {
-          const payDate = ap.overridePayDate ? parseLocalDate(ap.overridePayDate) : parseLocalDate(ap.dueDate);
-          if (payDate < today) payDate.setTime(today.getTime());
-          events.push({ date: payDate, arIn: 0, apOut: remainder, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
-        }
-        return;
-      }
-      const payDate = ap.overridePayDate ? parseLocalDate(ap.overridePayDate) : parseLocalDate(ap.dueDate);
-      if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: billRemaining, manualOut: 0, manualIn: 0, apCategory: ap.category || "Uncategorized", apId: ap.id, apVendor: ap.vendorName, mustPay: isMustPay });
-    });
-
-    manualOutflowsData.forEach(outflow => {
-      const amount = Number(outflow.amount);
-      const start = parseLocalDate(outflow.startDate);
-      const isTransfer = outflow.transferToEntityId != null;
-      // Group label: prefer the user-set category, else fall back to the item name.
-      const label = (outflow.category && outflow.category.trim()) || outflow.name;
-      // Which legs of this item apply to the current entity view?
-      // Normal items have one leg (their direction). Intercompany transfers
-      // have an outflow leg (owner) and an inflow leg (receiver): "All entities"
-      // shows both (netting to zero); a single-entity view shows only its leg.
-      const legs: Array<"in" | "out"> = [];
-      if (!isTransfer) {
-        legs.push(outflow.direction === "inflow" ? "in" : "out");
-      } else {
-        if (entityMatches(outflow.entityId)) legs.push("out");
-        if (entityMatches(outflow.transferToEntityId)) legs.push("in");
-      }
-      if (legs.length === 0) return;
-      const mkEvent = (date: Date, dir: "in" | "out") => dir === "in"
-        ? { date, arIn: 0, apOut: 0, manualOut: 0, manualIn: amount, manualInCategory: label }
-        : { date, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: label, mustPay: outflow.mustPay || mustPayCategorySet.has(normalizeVendorKey(label)) };
-      const pushLegs = (d: Date) => legs.forEach(dir => events.push(mkEvent(new Date(d), dir)));
-
-      if (outflow.frequency === "once") {
-        const d = new Date(start);
-        if (d < today) d.setTime(today.getTime());
-        pushLegs(d);
-      } else if (["weekly", "biweekly", "bimonthly", "monthly"].includes(outflow.frequency)) {
-        const end = outflow.endDate ? parseLocalDate(outflow.endDate) : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
-        // Step from the ORIGINAL start date so the cadence (day of week /
-        // day of month) is preserved; past occurrences are simply skipped
-        // instead of re-anchoring the schedule to today (which would shift
-        // e.g. a Sunday weekly item onto today's weekday and change how many
-        // occurrences fall in a given month).
-        let current = new Date(start);
-        let safetyCounter = 0;
-        while (current <= end && safetyCounter < 1000) {
-          if (current >= today) pushLegs(current);
-          if (outflow.frequency === "weekly") {
-            current.setDate(current.getDate() + 7);
-          } else if (outflow.frequency === "biweekly") {
-            current.setDate(current.getDate() + 14);
-          } else if (outflow.frequency === "bimonthly") {
-            current.setMonth(current.getMonth() + 2);
-          } else if (outflow.frequency === "monthly") {
-            current.setMonth(current.getMonth() + 1);
-          }
-          safetyCounter++;
-        }
-      }
-    });
-
-    // Scheduled credit card paydowns are real cash leaving the bank to pay the
-    // card company, so they count as outflows on their pay date. (The bills
-    // charged to the card are already excluded above, so this is not a double
-    // count.) The same paydown also restores the card's available credit in the
-    // card summary/timeline.
-    // All card paydowns roll up into a single "Credit Card Payments" category
-    // in the forecast breakdown, regardless of which card they belong to.
-    creditCardPaymentsData.forEach(p => {
-      const amount = Number(p.amount);
-      if (!(amount > 0)) return;
-      // Payments marked as paid have already cleared the bank, so they no
-      // longer count as forecast outflows. Unpaid payments never disappear on
-      // their own — a past-dated unpaid payment folds into today instead.
-      if (p.paid) return;
-      const payDate = parseLocalDate(p.payDate);
-      if (payDate < today) payDate.setTime(today.getTime());
-      events.push({ date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0, manualCategory: "Credit Card Payments", mustPay: !!p.mustPay || mustPayCategorySet.has(normalizeVendorKey("Credit Card Payments")) });
-    });
-
-    return events;
-  }, [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet, partialMap, mustPaySet, mustPayCategorySet, creditCardPaymentsData, creditCardsData]);
+  const forecastEvents = useMemo(() => buildForecastEvents({
+    apAging: apAgingData,
+    arWithProjectedDates,
+    manualOutflows: manualOutflowsData,
+    creditCardPayments: creditCardPaymentsData,
+    entityFilter,
+    defaultEntityId,
+    paidSet,
+    partialMap,
+    uncollectableSet,
+    mustPaySet,
+    mustPayCategorySet,
+    installmentsByInvoice,
+  }), [apAgingData, arWithProjectedDates, manualOutflowsData, installmentsByInvoice, uncollectableSet, paidSet, partialMap, mustPaySet, mustPayCategorySet, creditCardPaymentsData, entityFilter, defaultEntityId]);
 
   // Per-card credit usage: bills charged to each card consume its available
   // credit, but scheduled paydowns pay the card off and restore the limit.
@@ -2087,253 +1955,19 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   // scopes the result to a single vendor's AP outflows for the breakdown table's
   // vendor filter; passing "" produces the full, unfiltered forecast used by the
   // summary metrics and the projection chart.
-  const computeForecast = (vendorKey: string, modeOverride?: "weekly" | "monthly") => {
-    const currentBalance = Number(bankBalanceData?.amount) || 0;
-    const isMonthly = (modeOverride ?? viewMode) === "monthly";
-    // When a vendor filter is active, keep just that vendor's AP events and drop
-    // AR / manual / Excel rows (which aren't vendor-specific).
-    const scopedEvents = (vendorKey
-      ? forecastEvents.filter(e => e.apVendor && normalizeVendorKey(e.apVendor) === vendorKey)
-      : forecastEvents
-    // Apply the 2027+ cutoff to each event's ACTUAL date, not just the period
-    // start. Otherwise a week starting Dec 27, 2026 would sweep in Jan 1-2, 2027
-    // events in the weekly view while the monthly view excludes them, making the
-    // two views disagree on the projected end balance.
-    ).filter(e => showBeyond2026 || e.date.getFullYear() <= 2026);
-    // Typed/grid forecast is entered by week. It applies in both the weekly view
-    // and the monthly view (where weeks are rolled up into their month) so the two
-    // views always match. Suppressed only while filtering by vendor.
-    const excelWeeks = (!vendorKey) ? new Set(excelByWeek.keys()) : new Set<string>();
-    const billingMonths = (!vendorKey) ? billingCollectionsByMonth : new Map<string, number>();
-    if (scopedEvents.length === 0 && excelWeeks.size === 0 && billingMonths.size === 0) return [];
-
-    const emptyPeriod = (periodStart: Date) => ({
-      periodStart: new Date(periodStart), arIn: 0, apOut: 0, manualOut: 0, manualIn: 0, mustPayOut: 0,
-      apByCategory: {} as Record<string, number>, manualByCategory: {} as Record<string, number>,
-      manualInByCategory: {} as Record<string, number>,
-      apIdsByCategory: {} as Record<string, number[]>, arIds: [] as number[],
-      apAmountsById: {} as Record<number, number>,
-      excelInByCategory: {} as Record<string, number>, excelOutByCategory: {} as Record<string, number>,
-      mustPayItems: [] as Array<{ name: string; category: string; amount: number; date: Date | null; kind: "ap" | "manual" | "forecast" }>,
+  const computeForecast = (vendorKey: string, modeOverride?: "weekly" | "monthly") =>
+    computeForecastPeriods({
+      events: forecastEvents,
+      excelByWeek,
+      billingCollectionsByMonth,
+      startingBalance: Number(bankBalanceData?.amount) || 0,
+      mustPayLabelSet,
+      mustPayCategorySet,
+      payDayWeights,
+      mode: modeOverride ?? viewMode,
+      showBeyond2026,
+      vendorKey,
     });
-
-    const periodMap = new Map<string, ReturnType<typeof emptyPeriod>>();
-
-    scopedEvents.forEach(event => {
-      let periodKey: string;
-      let periodStart: Date;
-
-      if (isMonthly) {
-        periodStart = startOfMonth(event.date);
-        periodKey = format(periodStart, "yyyy-MM");
-      } else {
-        const d = new Date(event.date);
-        const day = d.getDay();
-        const diff = d.getDate() - day;
-        periodStart = new Date(d.setDate(diff));
-        periodStart.setHours(0, 0, 0, 0);
-        periodKey = format(periodStart, "yyyy-MM-dd");
-      }
-
-      if (!periodMap.has(periodKey)) {
-        periodMap.set(periodKey, emptyPeriod(periodStart));
-      }
-      const period = periodMap.get(periodKey)!;
-      period.arIn += event.arIn;
-      period.apOut += event.apOut;
-      period.manualOut += event.manualOut;
-      period.manualIn += event.manualIn;
-      // Must-pay outflows (flagged AP bills + must-pay manual items) feed the
-      // stricter "pay only what we must" ending balance.
-      if (event.mustPay) {
-        period.mustPayOut += event.apOut + event.manualOut;
-        if (event.apOut > 0) {
-          period.mustPayItems.push({ name: event.apVendor || "AP Bill", category: event.apCategory || "Uncategorized", amount: event.apOut, date: event.date, kind: "ap" });
-        }
-        if (event.manualOut > 0) {
-          period.mustPayItems.push({ name: event.manualCategory || "Manual Item", category: event.manualCategory || "Uncategorized", amount: event.manualOut, date: event.date, kind: "manual" });
-        }
-      }
-      if (event.apOut > 0 && event.apCategory) {
-        period.apByCategory[event.apCategory] = (period.apByCategory[event.apCategory] || 0) + event.apOut;
-        if (event.apId != null) {
-          if (!period.apIdsByCategory[event.apCategory]) period.apIdsByCategory[event.apCategory] = [];
-          period.apIdsByCategory[event.apCategory].push(event.apId);
-          period.apAmountsById[event.apId] = (period.apAmountsById[event.apId] || 0) + event.apOut;
-        }
-      }
-      if (event.arIn > 0 && event.arId != null) {
-        period.arIds.push(event.arId);
-      }
-      if (event.manualOut > 0 && event.manualCategory) {
-        period.manualByCategory[event.manualCategory] = (period.manualByCategory[event.manualCategory] || 0) + event.manualOut;
-      }
-      if (event.manualIn > 0 && event.manualInCategory) {
-        period.manualInByCategory[event.manualInCategory] = (period.manualInByCategory[event.manualInCategory] || 0) + event.manualIn;
-      }
-    });
-
-    // Merge typed/grid forecast rows ADDITIVELY into the period map. These add to
-    // AR/AP/manual flows rather than replacing them, so a typed forecast and
-    // imported invoices can coexist. In the weekly view each typed week lands in
-    // its own Sunday week-start period; in the monthly view the weeks are rolled
-    // up into their month so weekly and monthly always match. Suppressed while a
-    // vendor filter is active.
-    if (!vendorKey) {
-      for (const [week, rows] of Array.from(excelByWeek.entries())) {
-        const weekDate = new Date(`${week}T00:00:00`);
-        const periodStart = isMonthly ? startOfMonth(weekDate) : weekDate;
-        const periodKey = isMonthly ? format(periodStart, "yyyy-MM") : week;
-        if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(periodStart));
-        const period = periodMap.get(periodKey)!;
-        for (const row of rows) {
-          const amt = Number(row.amount);
-          if (amt >= 0) period.excelInByCategory[row.label] = (period.excelInByCategory[row.label] || 0) + amt;
-          else {
-            period.excelOutByCategory[row.label] = (period.excelOutByCategory[row.label] || 0) + Math.abs(amt);
-            // Typed-forecast outflow labels flagged as must-pay (e.g. Payroll)
-            // also count toward the must-pay-only ending balance.
-            if (mustPayLabelSet.has(normalizeVendorKey(row.label)) || mustPayCategorySet.has(normalizeVendorKey(row.label))) {
-              period.mustPayOut += Math.abs(amt);
-              period.mustPayItems.push({ name: row.label, category: row.label, amount: Math.abs(amt), date: null, kind: "forecast" });
-            }
-          }
-        }
-      }
-    }
-
-    // Merge expected AR collections (from entered billings x collection curve)
-    // ADDITIVELY as a forecast inflow line. In the monthly view each amount
-    // lands in its month; in the weekly view it lands in the week containing
-    // the 1st of that month.
-    for (const [monthKey, amt] of Array.from(billingMonths.entries())) {
-      if (!(amt > 0)) continue;
-      const [y, mo] = monthKey.split("-").map(Number);
-      // Same 2027+ cutoff by the collection's actual month: in the weekly view
-      // a Jan 2027 collection would otherwise land in the week of Dec 27, 2026
-      // and slip past the period-start filter, while the monthly view hides it.
-      if (!showBeyond2026 && y > 2026) continue;
-      const monthStart = new Date(y, mo - 1, 1);
-      if (isMonthly) {
-        const periodKey = monthKey;
-        if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(monthStart));
-        const period = periodMap.get(periodKey)!;
-        period.excelInByCategory["Expected AR Collections"] =
-          (period.excelInByCategory["Expected AR Collections"] || 0) + amt;
-      } else {
-        // Weekly view: spread the month's collections across its weeks,
-        // weighted by when customers actually pay (dollar-weighted avg
-        // days-to-pay profile). Weeks already in the past fold into the
-        // current week. Without uploaded payment history, fall back to the
-        // week containing the 1st.
-        const nowWk = weekStartKey(new Date());
-        const shares = new Map<string, number>();
-        if (payDayWeights.length > 0) {
-          const daysInMonth = new Date(y, mo, 0).getDate();
-          let totalWeight = 0;
-          const byWeek = new Map<string, number>();
-          for (const { day, weight } of payDayWeights) {
-            if (!Number.isFinite(weight) || weight <= 0) continue;
-            const d = Math.min(day, daysInMonth);
-            let wk = weekStartKey(new Date(y, mo - 1, d));
-            if (wk < nowWk) wk = nowWk;
-            byWeek.set(wk, (byWeek.get(wk) || 0) + weight);
-            totalWeight += weight;
-          }
-          if (totalWeight > 0) {
-            for (const [wk, w] of Array.from(byWeek.entries())) {
-              shares.set(wk, amt * (w / totalWeight));
-            }
-          }
-        }
-        if (shares.size === 0) {
-          let wk = weekStartKey(monthStart);
-          if (wk < nowWk) wk = nowWk;
-          shares.set(wk, amt);
-        }
-        for (const [wk, share] of Array.from(shares.entries())) {
-          const pStart = new Date(`${wk}T00:00:00`);
-          if (!periodMap.has(wk)) periodMap.set(wk, emptyPeriod(pStart));
-          const period = periodMap.get(wk)!;
-          period.excelInByCategory["Expected AR Collections"] =
-            (period.excelInByCategory["Expected AR Collections"] || 0) + share;
-        }
-      }
-    }
-
-    // Hide anything beyond 2026 unless the user opts in to see 2027+.
-    const sortedPeriods = Array.from(periodMap.entries())
-      .filter(([, period]) => showBeyond2026 || period.periodStart.getFullYear() <= 2026)
-      .sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
-
-    let runningBalance = currentBalance;
-    // Second cascading balance: what the bank looks like if ONLY must-pay
-    // outflows are funded (all inflows still arrive as projected).
-    let runningMustPay = currentBalance;
-    return sortedPeriods.map(([, period]) => {
-      const round = (v: number) => parseFloat(v.toFixed(2));
-      const excelIn = Object.values(period.excelInByCategory).reduce((s, v) => s + v, 0);
-      const excelOut = Object.values(period.excelOutByCategory).reduce((s, v) => s + v, 0);
-      // All flows are additive now: AR + manual inflows + forecast inflows on the
-      // money-in side, AP + manual outflows + forecast outflows on the money-out side.
-      const totalIn = period.arIn + period.manualIn + excelIn;
-      const totalOut = period.apOut + period.manualOut + excelOut;
-      const net = totalIn - totalOut;
-      const beginningBalance = runningBalance;
-      runningBalance += net;
-      const mustPayOut = period.mustPayOut;
-      runningMustPay += totalIn - mustPayOut;
-      const apByCategory: Record<string, number> = {};
-      for (const [cat, amt] of Object.entries(period.apByCategory)) {
-        apByCategory[cat] = round(amt);
-      }
-      const manualByCategory: Record<string, number> = {};
-      for (const [cat, amt] of Object.entries(period.manualByCategory)) {
-        manualByCategory[cat] = round(amt);
-      }
-      const manualInByCategory: Record<string, number> = {};
-      for (const [cat, amt] of Object.entries(period.manualInByCategory)) {
-        manualInByCategory[cat] = round(amt);
-      }
-      const excelInByCategory: Record<string, number> = {};
-      for (const [cat, amt] of Object.entries(period.excelInByCategory)) {
-        excelInByCategory[cat] = round(amt);
-      }
-      const excelOutByCategory: Record<string, number> = {};
-      for (const [cat, amt] of Object.entries(period.excelOutByCategory)) {
-        excelOutByCategory[cat] = round(amt);
-      }
-      return {
-        periodStart: period.periodStart,
-        periodLabel: isMonthly
-          ? format(period.periodStart, "MMM yyyy")
-          : format(period.periodStart, "MMM dd"),
-        beginningBalance: round(beginningBalance),
-        arIn: round(period.arIn),
-        apOut: round(period.apOut),
-        manualOut: round(period.manualOut),
-        manualIn: round(period.manualIn),
-        totalIn: round(totalIn),
-        totalOut: round(totalOut),
-        apByCategory,
-        manualByCategory,
-        manualInByCategory,
-        apIdsByCategory: period.apIdsByCategory,
-        apAmountsById: period.apAmountsById,
-        arIds: period.arIds,
-        excelIn: round(excelIn),
-        excelOut: round(excelOut),
-        excelInByCategory,
-        excelOutByCategory,
-        net: round(net),
-        endingBalance: round(runningBalance),
-        mustPayOut: round(mustPayOut),
-        mustPayItems: period.mustPayItems,
-        otherOut: round(totalOut - mustPayOut),
-        endingMustPayBalance: round(runningMustPay),
-      };
-    });
-  };
 
   // Full, unfiltered forecast — powers the summary metrics and projection chart.
   const forecastData = useMemo(

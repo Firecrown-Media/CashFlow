@@ -1,0 +1,667 @@
+/**
+ * Shared forecast computation engine.
+ *
+ * The entity-filtering helpers, cash-event builder, and period aggregator are
+ * extracted from client/src/pages/Forecast.tsx so that server-side integration
+ * tests can exercise the EXACT same code path that the production forecast uses.
+ *
+ * Forecast.tsx imports buildForecastEvents and computeForecastPeriods from here
+ * and calls them inside its useMemo / computeForecast wrappers. Any change to
+ * the per-entity filtering, event construction, or aggregation must be made in
+ * this file — Forecast.tsx delegates to these functions, so tests automatically
+ * cover the updated logic.
+ */
+
+import { format, startOfMonth } from "date-fns";
+import { isExcludedArPub, isMotionMuseumCategory } from "./schema";
+import type {
+  ApAging,
+  ArAging,
+  ManualOutflow,
+  MonthlyForecast,
+  BankBalance,
+  CreditCard,
+  CreditCardPayment,
+  ApInstallment,
+} from "./schema";
+
+// ---------------------------------------------------------------------------
+// Local helpers (mirrors of Forecast.tsx)
+// ---------------------------------------------------------------------------
+
+/** Parse a stored date string as a plain local calendar date (no UTC offset). */
+export function parseLocalDate(value: string | Date): Date {
+  const s = value instanceof Date ? value.toISOString() : String(value);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return new Date(s);
+}
+
+/** Sunday-based week-start key "YYYY-MM-DD". */
+export function weekStartKey(d: Date): string {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  x.setDate(x.getDate() - x.getDay());
+  const y = x.getFullYear();
+  const mo = String(x.getMonth() + 1).padStart(2, "0");
+  const day = String(x.getDate()).padStart(2, "0");
+  return `${y}-${mo}-${day}`;
+}
+
+/** Normalise a name for matching (lowercase, trim, collapse whitespace). */
+export function normalizeKey(name: string): string {
+  return (name || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function isWeekKey(s: string): boolean {
+  const m = (s || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return (
+    !isNaN(d.getTime()) &&
+    d.getFullYear() === Number(m[1]) &&
+    d.getMonth() === Number(m[2]) - 1 &&
+    d.getDate() === Number(m[3])
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Entity filter helpers  (mirrors of Forecast.tsx lines 354-355)
+// ---------------------------------------------------------------------------
+
+/** null / 0 → defaultEntityId; any other id → itself. */
+export function resolveEntityId(
+  id: number | null | undefined,
+  defaultEntityId: number,
+): number {
+  return id == null || id === 0 ? defaultEntityId : id;
+}
+
+/** True when storedId belongs to the current entity view. */
+export function entityMatchesFilter(
+  storedId: number | null | undefined,
+  filter: "all" | number,
+  defaultEntityId: number,
+): boolean {
+  if (filter === "all") return true;
+  return resolveEntityId(storedId, defaultEntityId) === filter;
+}
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export type CashEvent = {
+  date: Date;
+  arIn: number;
+  apOut: number;
+  manualOut: number;
+  manualIn: number;
+  apCategory?: string;
+  manualCategory?: string;
+  manualInCategory?: string;
+  apId?: number;
+  arId?: number;
+  apVendor?: string;
+  mustPay?: boolean;
+};
+
+export type MustPayItem = {
+  name: string;
+  category: string;
+  amount: number;
+  date: Date | null;
+  kind: "ap" | "manual" | "forecast";
+};
+
+export type PeriodResult = {
+  periodStart: Date;
+  periodLabel: string;
+  beginningBalance: number;
+  arIn: number;
+  apOut: number;
+  manualOut: number;
+  manualIn: number;
+  totalIn: number;
+  totalOut: number;
+  apByCategory: Record<string, number>;
+  manualByCategory: Record<string, number>;
+  manualInByCategory: Record<string, number>;
+  apIdsByCategory: Record<string, number[]>;
+  apAmountsById: Record<number, number>;
+  arIds: number[];
+  excelIn: number;
+  excelOut: number;
+  excelInByCategory: Record<string, number>;
+  excelOutByCategory: Record<string, number>;
+  net: number;
+  endingBalance: number;
+  mustPayOut: number;
+  mustPayItems: MustPayItem[];
+  otherOut: number;
+  endingMustPayBalance: number;
+};
+
+// ---------------------------------------------------------------------------
+// buildForecastEvents
+//
+// Mirrors Forecast.tsx forecastEvents useMemo (lines 1820-1967).
+// Inputs must already be entity-filtered by the caller.
+// ---------------------------------------------------------------------------
+
+export interface BuildForecastEventsInput {
+  /** Entity-filtered AP bills. */
+  apAging: ApAging[];
+  /** Entity-filtered AR rows with a pre-computed projected collection date. */
+  arWithProjectedDates: Array<ArAging & { projectedCollectionDate: Date }>;
+  /**
+   * Manual outflow rows visible to the current entity view. For intercompany
+   * transfers this includes rows where the receiving entity is the current one
+   * (they appear as an inflow leg). The entity filter is still needed inside
+   * to decide which legs apply.
+   */
+  manualOutflows: ManualOutflow[];
+  /** Entity-filtered credit-card scheduled paydowns. */
+  creditCardPayments: CreditCardPayment[];
+  /** Current entity selector value — used to resolve transfer legs. */
+  entityFilter: "all" | number;
+  defaultEntityId: number;
+  paidSet: Set<string>;              // "vendor||invoice" keys of manually-paid bills
+  partialMap: Map<string, number>;   // "vendor||invoice" → amount already paid
+  uncollectableSet: Set<string>;     // normalised customer names
+  mustPaySet: Set<string>;           // "vendor||invoice" must-pay keys
+  mustPayCategorySet: Set<string>;   // normalised category names
+  installmentsByInvoice: Map<string, ApInstallment[]>;
+}
+
+export function buildForecastEvents(input: BuildForecastEventsInput): CashEvent[] {
+  const {
+    apAging, arWithProjectedDates, manualOutflows, creditCardPayments,
+    entityFilter, defaultEntityId,
+    paidSet, partialMap, uncollectableSet, mustPaySet, mustPayCategorySet,
+    installmentsByInvoice,
+  } = input;
+
+  if (
+    apAging.length === 0 &&
+    arWithProjectedDates.length === 0 &&
+    manualOutflows.length === 0 &&
+    creditCardPayments.length === 0
+  ) return [];
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const events: CashEvent[] = [];
+
+  // ── AR inflows ────────────────────────────────────────────────────────────
+  arWithProjectedDates.forEach(ar => {
+    if (ar.inCollections || ar.writtenOff || Number(ar.amount) <= 0) return;
+    if (isExcludedArPub(ar.pubs)) return;
+    if (uncollectableSet.has(normalizeKey(ar.customerName))) return;
+    const collDate = new Date(ar.projectedCollectionDate.getTime());
+    if (collDate < today) collDate.setTime(today.getTime());
+    events.push({ date: collDate, arIn: Number(ar.amount), apOut: 0, manualOut: 0, manualIn: 0, arId: ar.id });
+  });
+
+  // ── AP outflows ───────────────────────────────────────────────────────────
+  apAging.forEach(ap => {
+    if (isMotionMuseumCategory(ap.category)) return;
+    if (ap.creditCardId) return;
+    const paidKey = `${normalizeKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`;
+    if (paidSet.has(paidKey)) return;
+    const billRemaining = Math.max(
+      0,
+      Math.round((Number(ap.amount) - (partialMap.get(paidKey) || 0)) * 100) / 100,
+    );
+    if (billRemaining <= 0.005) return;
+    const planKey = paidKey;
+    const isMustPay =
+      mustPaySet.has(paidKey) ||
+      mustPayCategorySet.has(normalizeKey(ap.category || "Uncategorized"));
+    const plan = installmentsByInvoice.get(planKey);
+    if (plan && plan.length > 0) {
+      let planned = 0;
+      let budget = billRemaining;
+      [...plan]
+        .sort((a, b) => new Date(a.payDate).getTime() - new Date(b.payDate).getTime())
+        .forEach(inst => {
+          if (budget <= 0.005) return;
+          const payDate = parseLocalDate(inst.payDate);
+          if (payDate < today) payDate.setTime(today.getTime());
+          const amt = Math.min(Number(inst.amount), budget);
+          budget = Math.round((budget - amt) * 100) / 100;
+          planned += amt;
+          events.push({
+            date: payDate, arIn: 0, apOut: amt, manualOut: 0, manualIn: 0,
+            apCategory: ap.category || "Uncategorized", apId: ap.id,
+            apVendor: ap.vendorName, mustPay: isMustPay,
+          });
+        });
+      const remainder = Math.round((billRemaining - planned) * 100) / 100;
+      if (remainder > 0.005) {
+        const payDate = ap.overridePayDate
+          ? parseLocalDate(ap.overridePayDate)
+          : parseLocalDate(ap.dueDate);
+        if (payDate < today) payDate.setTime(today.getTime());
+        events.push({
+          date: payDate, arIn: 0, apOut: remainder, manualOut: 0, manualIn: 0,
+          apCategory: ap.category || "Uncategorized", apId: ap.id,
+          apVendor: ap.vendorName, mustPay: isMustPay,
+        });
+      }
+      return;
+    }
+    const payDate = ap.overridePayDate
+      ? parseLocalDate(ap.overridePayDate)
+      : parseLocalDate(ap.dueDate);
+    if (payDate < today) payDate.setTime(today.getTime());
+    events.push({
+      date: payDate, arIn: 0, apOut: billRemaining, manualOut: 0, manualIn: 0,
+      apCategory: ap.category || "Uncategorized", apId: ap.id,
+      apVendor: ap.vendorName, mustPay: isMustPay,
+    });
+  });
+
+  // ── Manual outflows + intercompany transfers ───────────────────────────────
+  manualOutflows.forEach(outflow => {
+    const amount = Number(outflow.amount);
+    const start = parseLocalDate(outflow.startDate);
+    const isTransfer = outflow.transferToEntityId != null;
+    const label = (outflow.category && outflow.category.trim()) || outflow.name;
+    const match = (id: number | null | undefined) =>
+      entityMatchesFilter(id, entityFilter, defaultEntityId);
+
+    const legs: Array<"in" | "out"> = [];
+    if (!isTransfer) {
+      legs.push(outflow.direction === "inflow" ? "in" : "out");
+    } else {
+      if (match(outflow.entityId)) legs.push("out");
+      if (match(outflow.transferToEntityId)) legs.push("in");
+    }
+    if (legs.length === 0) return;
+
+    const mkEvent = (date: Date, dir: "in" | "out"): CashEvent =>
+      dir === "in"
+        ? { date, arIn: 0, apOut: 0, manualOut: 0, manualIn: amount, manualInCategory: label }
+        : {
+            date, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0,
+            manualCategory: label,
+            mustPay: outflow.mustPay || mustPayCategorySet.has(normalizeKey(label)),
+          };
+
+    const pushLegs = (d: Date) => legs.forEach(dir => events.push(mkEvent(new Date(d), dir)));
+
+    if (outflow.frequency === "once") {
+      const d = new Date(start);
+      if (d < today) d.setTime(today.getTime());
+      pushLegs(d);
+    } else if (["weekly", "biweekly", "bimonthly", "monthly"].includes(outflow.frequency)) {
+      const end = outflow.endDate
+        ? parseLocalDate(outflow.endDate)
+        : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
+      let current = new Date(start);
+      let safetyCounter = 0;
+      while (current <= end && safetyCounter < 1000) {
+        if (current >= today) pushLegs(current);
+        if (outflow.frequency === "weekly") {
+          current.setDate(current.getDate() + 7);
+        } else if (outflow.frequency === "biweekly") {
+          current.setDate(current.getDate() + 14);
+        } else if (outflow.frequency === "bimonthly") {
+          current.setMonth(current.getMonth() + 2);
+        } else if (outflow.frequency === "monthly") {
+          current.setMonth(current.getMonth() + 1);
+        }
+        safetyCounter++;
+      }
+    }
+  });
+
+  // ── Credit-card scheduled paydowns ────────────────────────────────────────
+  creditCardPayments.forEach(p => {
+    const amount = Number(p.amount);
+    if (!(amount > 0) || p.paid) return;
+    const payDate = parseLocalDate(p.payDate);
+    if (payDate < today) payDate.setTime(today.getTime());
+    events.push({
+      date: payDate, arIn: 0, apOut: 0, manualOut: amount, manualIn: 0,
+      manualCategory: "Credit Card Payments",
+      mustPay: mustPayCategorySet.has(normalizeKey("Credit Card Payments")),
+    });
+  });
+
+  return events;
+}
+
+// ---------------------------------------------------------------------------
+// computeForecastPeriods
+//
+// Mirrors Forecast.tsx computeForecast closure (lines 2090-2338).
+// ---------------------------------------------------------------------------
+
+export interface ComputePeriodsInput {
+  /** Output of buildForecastEvents (already entity-scoped). */
+  events: CashEvent[];
+  /** Typed forecast rows grouped by Sunday week-start key. */
+  excelByWeek: Map<string, Pick<MonthlyForecast, "month" | "label" | "amount">[]>;
+  /** Expected AR billing collections by "YYYY-MM" month key. */
+  billingCollectionsByMonth: Map<string, number>;
+  /** Starting bank balance for this entity view. */
+  startingBalance: number;
+  mustPayLabelSet: Set<string>;
+  mustPayCategorySet: Set<string>;
+  /** Dollar-weighted customer payment-day profile for weekly billing spread. */
+  payDayWeights: Array<{ day: number; weight: number }>;
+  mode: "monthly" | "weekly";
+  showBeyond2026: boolean;
+  /**
+   * Normalised AP vendor name to scope events; "" = no filter (full forecast).
+   */
+  vendorKey?: string;
+}
+
+export function computeForecastPeriods(input: ComputePeriodsInput): PeriodResult[] {
+  const {
+    events, excelByWeek, billingCollectionsByMonth,
+    startingBalance, mustPayLabelSet, mustPayCategorySet,
+    payDayWeights, mode, showBeyond2026, vendorKey = "",
+  } = input;
+
+  const isMonthly = mode === "monthly";
+
+  const scopedEvents = (vendorKey
+    ? events.filter(e => e.apVendor && normalizeKey(e.apVendor) === vendorKey)
+    : events
+  ).filter(e => showBeyond2026 || e.date.getFullYear() <= 2026);
+
+  const excelWeeks = (!vendorKey) ? new Set(excelByWeek.keys()) : new Set<string>();
+  const billingMonths = (!vendorKey) ? billingCollectionsByMonth : new Map<string, number>();
+
+  if (scopedEvents.length === 0 && excelWeeks.size === 0 && billingMonths.size === 0) return [];
+
+  type PeriodAccum = {
+    periodStart: Date;
+    arIn: number; apOut: number; manualOut: number; manualIn: number; mustPayOut: number;
+    apByCategory: Record<string, number>;
+    manualByCategory: Record<string, number>;
+    manualInByCategory: Record<string, number>;
+    apIdsByCategory: Record<string, number[]>;
+    arIds: number[];
+    apAmountsById: Record<number, number>;
+    excelInByCategory: Record<string, number>;
+    excelOutByCategory: Record<string, number>;
+    mustPayItems: MustPayItem[];
+  };
+
+  const emptyPeriod = (periodStart: Date): PeriodAccum => ({
+    periodStart: new Date(periodStart),
+    arIn: 0, apOut: 0, manualOut: 0, manualIn: 0, mustPayOut: 0,
+    apByCategory: {}, manualByCategory: {}, manualInByCategory: {},
+    apIdsByCategory: {}, arIds: [], apAmountsById: {},
+    excelInByCategory: {}, excelOutByCategory: {}, mustPayItems: [],
+  });
+
+  const periodMap = new Map<string, PeriodAccum>();
+
+  // Bucket events into periods
+  scopedEvents.forEach(event => {
+    let periodKey: string;
+    let periodStart: Date;
+    if (isMonthly) {
+      periodStart = startOfMonth(event.date);
+      periodKey = format(periodStart, "yyyy-MM");
+    } else {
+      const d = new Date(event.date);
+      const day = d.getDay();
+      const diff = d.getDate() - day;
+      periodStart = new Date(d.setDate(diff));
+      periodStart.setHours(0, 0, 0, 0);
+      periodKey = format(periodStart, "yyyy-MM-dd");
+    }
+    if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(periodStart));
+    const period = periodMap.get(periodKey)!;
+    period.arIn += event.arIn;
+    period.apOut += event.apOut;
+    period.manualOut += event.manualOut;
+    period.manualIn += event.manualIn;
+    if (event.mustPay) {
+      period.mustPayOut += event.apOut + event.manualOut;
+      if (event.apOut > 0) period.mustPayItems.push({ name: event.apVendor || "AP Bill", category: event.apCategory || "Uncategorized", amount: event.apOut, date: event.date, kind: "ap" });
+      if (event.manualOut > 0) period.mustPayItems.push({ name: event.manualCategory || "Manual Item", category: event.manualCategory || "Uncategorized", amount: event.manualOut, date: event.date, kind: "manual" });
+    }
+    if (event.apOut > 0 && event.apCategory) {
+      period.apByCategory[event.apCategory] = (period.apByCategory[event.apCategory] || 0) + event.apOut;
+      if (event.apId != null) {
+        if (!period.apIdsByCategory[event.apCategory]) period.apIdsByCategory[event.apCategory] = [];
+        period.apIdsByCategory[event.apCategory].push(event.apId);
+        period.apAmountsById[event.apId] = (period.apAmountsById[event.apId] || 0) + event.apOut;
+      }
+    }
+    if (event.arIn > 0 && event.arId != null) period.arIds.push(event.arId);
+    if (event.manualOut > 0 && event.manualCategory) period.manualByCategory[event.manualCategory] = (period.manualByCategory[event.manualCategory] || 0) + event.manualOut;
+    if (event.manualIn > 0 && event.manualInCategory) period.manualInByCategory[event.manualInCategory] = (period.manualInByCategory[event.manualInCategory] || 0) + event.manualIn;
+  });
+
+  // Merge typed/grid forecast rows (additive)
+  if (!vendorKey) {
+    for (const [week, rows] of Array.from(excelByWeek.entries())) {
+      if (!isWeekKey(week)) continue;
+      const weekDate = new Date(`${week}T00:00:00`);
+      const periodStart = isMonthly ? startOfMonth(weekDate) : weekDate;
+      const periodKey = isMonthly ? format(periodStart, "yyyy-MM") : week;
+      if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(periodStart));
+      const period = periodMap.get(periodKey)!;
+      for (const row of rows) {
+        const amt = Number(row.amount);
+        if (amt >= 0) {
+          period.excelInByCategory[row.label] = (period.excelInByCategory[row.label] || 0) + amt;
+        } else {
+          period.excelOutByCategory[row.label] = (period.excelOutByCategory[row.label] || 0) + Math.abs(amt);
+          if (mustPayLabelSet.has(normalizeKey(row.label)) || mustPayCategorySet.has(normalizeKey(row.label))) {
+            period.mustPayOut += Math.abs(amt);
+            period.mustPayItems.push({ name: row.label, category: row.label, amount: Math.abs(amt), date: null, kind: "forecast" });
+          }
+        }
+      }
+    }
+  }
+
+  // Merge expected AR billing collections
+  for (const [monthKey, amt] of Array.from(billingMonths.entries())) {
+    if (!(amt > 0)) continue;
+    const [y, mo] = monthKey.split("-").map(Number);
+    if (!showBeyond2026 && y > 2026) continue;
+    const monthStart = new Date(y, mo - 1, 1);
+    if (isMonthly) {
+      const periodKey = monthKey;
+      if (!periodMap.has(periodKey)) periodMap.set(periodKey, emptyPeriod(monthStart));
+      const period = periodMap.get(periodKey)!;
+      period.excelInByCategory["Expected AR Collections"] =
+        (period.excelInByCategory["Expected AR Collections"] || 0) + amt;
+    } else {
+      const nowWk = weekStartKey(new Date());
+      const shares = new Map<string, number>();
+      if (payDayWeights.length > 0) {
+        const daysInMonth = new Date(y, mo, 0).getDate();
+        let totalWeight = 0;
+        const byWeek = new Map<string, number>();
+        for (const { day, weight } of payDayWeights) {
+          if (!Number.isFinite(weight) || weight <= 0) continue;
+          const d = Math.min(day, daysInMonth);
+          let wk = weekStartKey(new Date(y, mo - 1, d));
+          if (wk < nowWk) wk = nowWk;
+          byWeek.set(wk, (byWeek.get(wk) || 0) + weight);
+          totalWeight += weight;
+        }
+        if (totalWeight > 0) {
+          for (const [wk, w] of Array.from(byWeek.entries())) {
+            shares.set(wk, amt * (w / totalWeight));
+          }
+        }
+      }
+      if (shares.size === 0) {
+        let wk = weekStartKey(monthStart);
+        if (wk < nowWk) wk = nowWk;
+        shares.set(wk, amt);
+      }
+      for (const [wk, share] of Array.from(shares.entries())) {
+        const pStart = new Date(`${wk}T00:00:00`);
+        if (!periodMap.has(wk)) periodMap.set(wk, emptyPeriod(pStart));
+        const period = periodMap.get(wk)!;
+        period.excelInByCategory["Expected AR Collections"] =
+          (period.excelInByCategory["Expected AR Collections"] || 0) + share;
+      }
+    }
+  }
+
+  const sortedPeriods = Array.from(periodMap.entries())
+    .filter(([, period]) => showBeyond2026 || period.periodStart.getFullYear() <= 2026)
+    .sort((a, b) => a[1].periodStart.getTime() - b[1].periodStart.getTime());
+
+  const round = (v: number) => parseFloat(v.toFixed(2));
+  let runningBalance = startingBalance;
+  let runningMustPay = startingBalance;
+
+  return sortedPeriods.map(([, period]) => {
+    const excelIn = Object.values(period.excelInByCategory).reduce((s, v) => s + v, 0);
+    const excelOut = Object.values(period.excelOutByCategory).reduce((s, v) => s + v, 0);
+    const totalIn = period.arIn + period.manualIn + excelIn;
+    const totalOut = period.apOut + period.manualOut + excelOut;
+    const net = totalIn - totalOut;
+    const beginningBalance = runningBalance;
+    runningBalance += net;
+    const mustPayOut = period.mustPayOut;
+    runningMustPay += totalIn - mustPayOut;
+    const apByCategory: Record<string, number> = {};
+    for (const [cat, a] of Object.entries(period.apByCategory)) apByCategory[cat] = round(a);
+    const manualByCategory: Record<string, number> = {};
+    for (const [cat, a] of Object.entries(period.manualByCategory)) manualByCategory[cat] = round(a);
+    const manualInByCategory: Record<string, number> = {};
+    for (const [cat, a] of Object.entries(period.manualInByCategory)) manualInByCategory[cat] = round(a);
+    const excelInByCategory: Record<string, number> = {};
+    for (const [cat, a] of Object.entries(period.excelInByCategory)) excelInByCategory[cat] = round(a);
+    const excelOutByCategory: Record<string, number> = {};
+    for (const [cat, a] of Object.entries(period.excelOutByCategory)) excelOutByCategory[cat] = round(a);
+    return {
+      periodStart: period.periodStart,
+      periodLabel: isMonthly ? format(period.periodStart, "MMM yyyy") : format(period.periodStart, "MMM dd"),
+      beginningBalance: round(beginningBalance),
+      arIn: round(period.arIn),
+      apOut: round(period.apOut),
+      manualOut: round(period.manualOut),
+      manualIn: round(period.manualIn),
+      totalIn: round(totalIn),
+      totalOut: round(totalOut),
+      apByCategory,
+      manualByCategory,
+      manualInByCategory,
+      apIdsByCategory: period.apIdsByCategory,
+      apAmountsById: period.apAmountsById,
+      arIds: period.arIds,
+      excelIn: round(excelIn),
+      excelOut: round(excelOut),
+      excelInByCategory,
+      excelOutByCategory,
+      net: round(net),
+      endingBalance: round(runningBalance),
+      mustPayOut: round(mustPayOut),
+      mustPayItems: period.mustPayItems,
+      otherOut: round(totalOut - mustPayOut),
+      endingMustPayBalance: round(runningMustPay),
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// sumForecastPeriods — convenience helper for tests
+// ---------------------------------------------------------------------------
+
+export type ForecastTotals = {
+  arIn: number;
+  apOut: number;
+  manualIn: number;
+  manualOut: number;
+  excelIn: number;
+  excelOut: number;
+  totalIn: number;
+  totalOut: number;
+  net: number;
+  startingBalance: number;
+};
+
+/** Aggregate all period results into a single totals object. */
+export function sumForecastPeriods(
+  periods: PeriodResult[],
+  startingBalance: number,
+): ForecastTotals {
+  let arIn = 0, apOut = 0, manualIn = 0, manualOut = 0, excelIn = 0, excelOut = 0;
+  for (const p of periods) {
+    arIn += p.arIn;
+    apOut += p.apOut;
+    manualIn += p.manualIn;
+    manualOut += p.manualOut;
+    excelIn += p.excelIn;
+    excelOut += p.excelOut;
+  }
+  const r = (v: number) => Math.round(v * 100) / 100;
+  const totalIn = r(arIn + manualIn + excelIn);
+  const totalOut = r(apOut + manualOut + excelOut);
+  return {
+    arIn: r(arIn), apOut: r(apOut), manualIn: r(manualIn), manualOut: r(manualOut),
+    excelIn: r(excelIn), excelOut: r(excelOut),
+    totalIn, totalOut, net: r(totalIn - totalOut),
+    startingBalance,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// filterDataByEntity — used by callers to pre-scope source arrays
+// ---------------------------------------------------------------------------
+
+export interface FilteredForecastData {
+  apAging: ApAging[];
+  arAging: Array<ArAging & { projectedCollectionDate: Date }>;
+  manualOutflows: ManualOutflow[];
+  monthlyForecasts: MonthlyForecast[];
+  creditCards: CreditCard[];
+  creditCardPayments: CreditCardPayment[];
+  startingBalance: number;
+}
+
+export function filterDataByEntity(opts: {
+  entityFilter: "all" | number;
+  defaultEntityId: number;
+  apAging: ApAging[];
+  arAging: Array<ArAging & { projectedCollectionDate: Date }>;
+  arCustomerEntityMap: Map<string, number>;
+  manualOutflows: ManualOutflow[];
+  monthlyForecasts: MonthlyForecast[];
+  bankBalances: BankBalance[];
+  creditCards: CreditCard[];
+  creditCardPayments: CreditCardPayment[];
+}): FilteredForecastData {
+  const { entityFilter, defaultEntityId } = opts;
+  const match = (id: number | null | undefined) =>
+    entityMatchesFilter(id, entityFilter, defaultEntityId);
+
+  const apAging = opts.apAging.filter(ap => match(ap.entityId));
+  const arAging = opts.arAging.filter(ar => {
+    const entityId = opts.arCustomerEntityMap.get(normalizeKey(ar.customerName)) ?? null;
+    return match(entityId);
+  });
+  const manualOutflows = opts.manualOutflows.filter(
+    m => match(m.entityId) || (m.transferToEntityId != null && match(m.transferToEntityId)),
+  );
+  const monthlyForecasts = opts.monthlyForecasts.filter(f => match(f.entityId));
+  const creditCards = opts.creditCards.filter(c => match(c.entityId));
+  const cardIdSet = new Set(creditCards.map(c => c.id));
+  const creditCardPayments =
+    entityFilter === "all"
+      ? opts.creditCardPayments
+      : opts.creditCardPayments.filter(p => cardIdSet.has(p.creditCardId));
+  const startingBalance = opts.bankBalances
+    .filter(b => match(b.entityId))
+    .reduce((s, b) => s + (Number(b.amount) || 0), 0);
+
+  return { apAging, arAging, manualOutflows, monthlyForecasts, creditCards, creditCardPayments, startingBalance };
+}
