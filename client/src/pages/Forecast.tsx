@@ -18,7 +18,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate, Entity as EntityRow, ArCustomerEntity } from "@shared/schema";
+import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate, Entity as EntityRow, ArCustomerEntity, ArPubEntity } from "@shared/schema";
 import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY, billFirstSeenKey } from "@shared/schema";
 import { resolveEntityId as engineResolveEntityId, entityMatchesFilter, buildForecastEvents, computeForecastPeriods } from "@shared/forecast-engine";
 
@@ -338,6 +338,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     queryKey: ["/api/ar-customer-entities"],
   });
 
+  const { data: arPubEntitiesData = [] } = useQuery<ArPubEntity[]>({
+    queryKey: ["/api/ar-pub-entities"],
+  });
+
   const { data: bankBalancesData = [] } = useQuery<BankBalance[]>({
     queryKey: ["/api/bank-balances"],
   });
@@ -413,9 +417,20 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     arCustomerEntitiesData.forEach(r => m.set(normalizeVendorKey(r.customerName), r.entityId));
     return m;
   }, [arCustomerEntitiesData]);
+  // Publication mapping takes precedence over the customer mapping: an invoice
+  // whose "pubs" matches a mapped publication belongs to that pub's entity.
+  const arPubEntityMap = useMemo(() => {
+    const m = new Map<string, number>();
+    arPubEntitiesData.forEach(r => m.set(normalizeVendorKey(r.pubName), r.entityId));
+    return m;
+  }, [arPubEntitiesData]);
+  const arEntityFor = (ar: ArAging): number | null =>
+    (ar.pubs ? arPubEntityMap.get(normalizeVendorKey(ar.pubs)) : undefined)
+    ?? arCustomerEntityMap.get(normalizeVendorKey(ar.customerName))
+    ?? null;
   const arAgingData = useMemo(
-    () => arAgingAll.filter(ar => entityMatches(arCustomerEntityMap.get(normalizeVendorKey(ar.customerName)) ?? null)),
-    [arAgingAll, arCustomerEntityMap, entityFilter, defaultEntityId],
+    () => arAgingAll.filter(ar => entityMatches(arEntityFor(ar))),
+    [arAgingAll, arCustomerEntityMap, arPubEntityMap, entityFilter, defaultEntityId],
   );
 
   const { data: customerHistory = [] } = useQuery<ArCustomerHistory[]>({
@@ -1008,6 +1023,23 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     },
     onError: (error: any) => {
       toast({ title: "Failed to assign customer entity", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const saveArPubEntityMutation = useMutation({
+    mutationFn: async ({ pubName, entityId }: { pubName: string; entityId: number | null }) => {
+      if (entityId == null) {
+        const res = await apiRequest("DELETE", "/api/ar-pub-entities", { pubName });
+        return res.json();
+      }
+      const res = await apiRequest("PUT", "/api/ar-pub-entities", { pubName, entityId });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ar-pub-entities"] });
+    },
+    onError: (error: any) => {
+      toast({ title: "Failed to assign publication entity", description: error.message, variant: "destructive" });
     },
   });
 
@@ -5796,6 +5828,45 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               )}
             </div>
           </div>
+
+          {entitiesData.length > 1 && arAgingAll.length > 0 && (
+            <details className="mb-4 border rounded-lg p-3">
+              <summary className="text-sm font-medium cursor-pointer" data-testid="summary-ar-pub-entity-assign">
+                Assign publications to entities ({Array.from(new Set(arAgingAll.filter(a => a.pubs).map(a => (a.pubs as string).trim()))).length} publications — a publication assignment overrides the customer assignment)
+              </summary>
+              <div className="mt-3 max-h-64 overflow-y-auto space-y-1 pr-2">
+                {Array.from(new Map(arAgingAll.filter(a => a.pubs).map(a => [normalizeVendorKey(a.pubs as string), (a.pubs as string).trim()])).entries())
+                  .sort((a, b) => a[1].localeCompare(b[1]))
+                  .map(([key, displayName]) => {
+                    const assigned = arPubEntityMap.get(key);
+                    return (
+                      <div key={key} className="flex items-center justify-between gap-2 text-sm">
+                        <span className="truncate">{displayName}</span>
+                        <Select
+                          value={assigned != null ? String(assigned) : "none"}
+                          onValueChange={(v) =>
+                            saveArPubEntityMutation.mutate({
+                              pubName: displayName,
+                              entityId: v === "none" ? null : parseInt(v),
+                            })
+                          }
+                        >
+                          <SelectTrigger className="w-52 h-8" data-testid={`select-ar-pub-entity-${key}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none">No override (use customer)</SelectItem>
+                            {activeEntities.map((e) => (
+                              <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  })}
+              </div>
+            </details>
+          )}
 
           {entitiesData.length > 1 && arAgingAll.length > 0 && (
             <details className="mb-4 border rounded-lg p-3">

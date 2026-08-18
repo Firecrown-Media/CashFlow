@@ -37,6 +37,8 @@ import {
   type Entity,
   arCustomerEntities,
   type ArCustomerEntity,
+  arPubEntities,
+  type ArPubEntity,
   type Transaction,
   type InsertTransaction,
   type Category,
@@ -223,6 +225,9 @@ export interface IStorage {
   getArCustomerEntities(): Promise<ArCustomerEntity[]>;
   upsertArCustomerEntity(customerName: string, entityId: number): Promise<ArCustomerEntity>;
   deleteArCustomerEntity(customerName: string): Promise<boolean>;
+  getArPubEntities(): Promise<ArPubEntity[]>;
+  upsertArPubEntity(pubName: string, entityId: number): Promise<ArPubEntity>;
+  deleteArPubEntity(pubName: string): Promise<boolean>;
 
   // Bank Balance
   getBankBalance(): Promise<BankBalance | undefined>;
@@ -793,6 +798,37 @@ export class DatabaseStorage implements IStorage {
   async deleteArCustomerEntity(customerName: string): Promise<boolean> {
     const deleted = await db.delete(arCustomerEntities).where(eq(arCustomerEntities.customerName, customerName)).returning();
     return deleted.length > 0;
+  }
+
+  // AR publication -> entity mapping (takes precedence over customer mapping)
+  async getArPubEntities(): Promise<ArPubEntity[]> {
+    return await db.select().from(arPubEntities).orderBy(arPubEntities.pubName);
+  }
+
+  // Reads normalize the key (trim/collapse/lowercase), so writes must match on
+  // the same identity or case/whitespace variants would create duplicate rows
+  // and deletes would miss. We keep the display casing of the first-seen name.
+  async upsertArPubEntity(pubName: string, entityId: number): Promise<ArPubEntity> {
+    const key = normalizeVendorName(pubName);
+    const existing = (await db.select().from(arPubEntities)).find(r => normalizeVendorName(r.pubName) === key);
+    if (existing) {
+      const [row] = await db
+        .update(arPubEntities)
+        .set({ entityId, updatedAt: new Date() })
+        .where(eq(arPubEntities.id, existing.id))
+        .returning();
+      return row;
+    }
+    const [row] = await db.insert(arPubEntities).values({ pubName: pubName.trim(), entityId }).returning();
+    return row;
+  }
+
+  async deleteArPubEntity(pubName: string): Promise<boolean> {
+    const key = normalizeVendorName(pubName);
+    const matches = (await db.select().from(arPubEntities)).filter(r => normalizeVendorName(r.pubName) === key);
+    if (matches.length === 0) return false;
+    await db.delete(arPubEntities).where(inArray(arPubEntities.id, matches.map(m => m.id)));
+    return true;
   }
 
   // Bank Balance methods

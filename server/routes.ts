@@ -1044,6 +1044,36 @@ export async function registerRoutes(
     }
   });
 
+  // AR publication -> entity mapping (takes precedence over customer mapping)
+  app.get("/api/ar-pub-entities", async (_req, res) => {
+    res.json(await storage.getArPubEntities());
+  });
+
+  app.put("/api/ar-pub-entities", async (req, res) => {
+    try {
+      const pubName = String(req.body?.pubName || "").trim();
+      const entityId = parseInt(String(req.body?.entityId));
+      if (!pubName) return res.status(400).json({ message: "pubName is required" });
+      if (!Number.isInteger(entityId) || entityId <= 0 || !(await isValidEntityScope(entityId))) {
+        return res.status(400).json({ message: "Invalid entityId" });
+      }
+      res.json(await storage.upsertArPubEntity(pubName, entityId));
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to save publication entity" });
+    }
+  });
+
+  app.delete("/api/ar-pub-entities", async (req, res) => {
+    try {
+      const pubName = String(req.body?.pubName || "").trim();
+      if (!pubName) return res.status(400).json({ message: "pubName is required" });
+      const removed = await storage.deleteArPubEntity(pubName);
+      res.json({ removed });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to remove publication entity" });
+    }
+  });
+
   // Credit Card routes
   app.get("/api/credit-cards", async (req, res) => {
     const cards = await storage.getCreditCards();

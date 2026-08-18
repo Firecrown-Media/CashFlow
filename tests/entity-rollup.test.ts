@@ -23,6 +23,7 @@ import {
   apAging,
   arAging,
   arCustomerEntities,
+  arPubEntities,
   manualOutflows,
   monthlyForecasts,
   bankBalance,
@@ -85,6 +86,11 @@ const WEEK = "2026-10-04";    // a Sunday (valid week key)
 const CUST_A = eName("CustA");
 const CUST_B = eName("CustB");
 
+// Publication override: an invoice of CUST_B (entity B) whose publication is
+// mapped to entity A must land in entity A's totals.
+const PUB_X = eName("PubX");
+const AR_PUB_OVERRIDE = 1100;
+
 // ---------------------------------------------------------------------------
 // Empty lookup sets (no paid bills, no installments, no must-pay)
 // ---------------------------------------------------------------------------
@@ -109,7 +115,7 @@ const EMPTY_LOOKUPS = {
 type RawData = Awaited<ReturnType<typeof loadAllRaw>>;
 
 async function loadAllRaw() {
-  const [allAp, allAr, allManual, allForecasts, allBalances, allCards, allCardPayments, allMappings] =
+  const [allAp, allAr, allManual, allForecasts, allBalances, allCards, allCardPayments, allMappings, allPubMappings] =
     await Promise.all([
       storage.getApAging(),
       storage.getArAging(),
@@ -119,17 +125,21 @@ async function loadAllRaw() {
       storage.getCreditCards(),
       storage.getCreditCardPayments(),
       storage.getArCustomerEntities(),
+      storage.getArPubEntities(),
     ]);
 
   const arCustomerEntityMap = new Map<string, number>(
     allMappings.map((r) => [normalizeKey(r.customerName), r.entityId]),
+  );
+  const arPubEntityMap = new Map<string, number>(
+    allPubMappings.map((r) => [normalizeKey(r.pubName), r.entityId]),
   );
   const arWithDates = allAr.map((ar) => ({
     ...ar,
     projectedCollectionDate: addDays(new Date(ar.invoiceDate), 30),
   }));
 
-  return { allAp, allAr: arWithDates, allManual, allForecasts, allBalances, allCards, allCardPayments, arCustomerEntityMap };
+  return { allAp, allAr: arWithDates, allManual, allForecasts, allBalances, allCards, allCardPayments, arCustomerEntityMap, arPubEntityMap };
 }
 
 function computeTotalsFromRaw(
@@ -146,6 +156,7 @@ function computeTotalsFromRaw(
     apAging: r.allAp,
     arAging: r.allAr,
     arCustomerEntityMap: r.arCustomerEntityMap,
+    arPubEntityMap: r.arPubEntityMap,
     manualOutflows: r.allManual,
     monthlyForecasts: r.allForecasts,
     bankBalances: r.allBalances,
@@ -233,6 +244,15 @@ beforeAll(async () => {
   await storage.upsertArCustomerEntity(CUST_A, entA);
   await storage.upsertArCustomerEntity(CUST_B, entB);
 
+  // AR row whose CUSTOMER maps to B but whose PUBLICATION maps to A — the
+  // publication override must win, so this belongs to entity A.
+  const pubBatch = await storage.createArAgingBatch([
+    { customerName: CUST_B, invoiceNumber: "AR-PUB1", invoiceDate: now, dueDate: future, amount: String(AR_PUB_OVERRIDE), daysPastDue: 0, status: "open", pubs: PUB_X },
+  ]);
+  pubBatch.forEach((r) => created.arIds.push(r.id));
+  // Write with different case/whitespace than stored to prove key canonicalization.
+  await storage.upsertArPubEntity(`  ${PUB_X.toUpperCase()} `, entA);
+
   // Bank balances
   await storage.upsertBankBalance(String(BAL_A), entA);
   await storage.upsertBankBalance(String(BAL_B), entB);
@@ -300,6 +320,7 @@ afterAll(async () => {
     await db.delete(arAging).where(inArray(arAging.id, created.arIds));
   if (created.entityIds.length) {
     await db.delete(arCustomerEntities).where(inArray(arCustomerEntities.entityId, created.entityIds));
+    await db.delete(arPubEntities).where(inArray(arPubEntities.entityId, created.entityIds));
     await db.delete(monthlyForecasts).where(inArray(monthlyForecasts.entityId, created.entityIds));
     await db.delete(bankBalance).where(inArray(bankBalance.entityId, created.entityIds));
     await db.delete(entities).where(inArray(entities.id, created.entityIds));
@@ -377,20 +398,29 @@ describe("entity forecast roll-up invariant", () => {
   // 3. AR inflows (via customer→entity mapping)
   // ─────────────────────────────────────────────────────────────────────────
   describe("AR inflows", () => {
-    it("isolated: entity A AR = AR_A, entity B AR = AR_B", async () => {
+    it("isolated: entity A AR = AR_A + pub-override row, entity B AR = AR_B", async () => {
       const { forA, forB } = await allThreeViews(scopeToTestEntities);
-      expect(forA.arIn).toBe(AR_A);
+      // The AR-PUB1 invoice belongs to CUST_B (mapped to B) but its
+      // publication is mapped to A — the publication override must win.
+      expect(forA.arIn).toBe(AR_A + AR_PUB_OVERRIDE);
       expect(forB.arIn).toBe(AR_B);
     });
 
-    it("isolated: roll-up AR in = AR_A + AR_B", async () => {
+    it("isolated: roll-up AR in = AR_A + AR_B + AR_PUB_OVERRIDE", async () => {
       const { rollup } = await allThreeViews(scopeToTestEntities);
-      expect(rollup.arIn).toBe(AR_A + AR_B);
+      expect(rollup.arIn).toBe(AR_A + AR_B + AR_PUB_OVERRIDE);
     });
 
     it("entity A does not see entity B's AR invoice", async () => {
       const { forA } = await allThreeViews(scopeToTestEntities);
-      expect(forA.arIn).toBeLessThan(AR_A + AR_B);
+      expect(forA.arIn).toBeLessThan(AR_A + AR_B + AR_PUB_OVERRIDE);
+    });
+
+    it("pub mapping written with case/whitespace variants still resolves (canonicalized key)", async () => {
+      const pubs = await storage.getArPubEntities();
+      const matches = pubs.filter(p => normalizeKey(p.pubName) === normalizeKey(PUB_X));
+      expect(matches).toHaveLength(1);
+      expect(matches[0].entityId).toBe(entA);
     });
   });
 

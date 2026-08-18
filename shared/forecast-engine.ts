@@ -634,6 +634,8 @@ export function filterDataByEntity(opts: {
   apAging: ApAging[];
   arAging: Array<ArAging & { projectedCollectionDate: Date }>;
   arCustomerEntityMap: Map<string, number>;
+  /** Publication -> entity mapping. Takes precedence over the customer mapping. */
+  arPubEntityMap?: Map<string, number>;
   manualOutflows: ManualOutflow[];
   monthlyForecasts: MonthlyForecast[];
   bankBalances: BankBalance[];
@@ -646,7 +648,10 @@ export function filterDataByEntity(opts: {
 
   const apAging = opts.apAging.filter(ap => match(ap.entityId));
   const arAging = opts.arAging.filter(ar => {
-    const entityId = opts.arCustomerEntityMap.get(normalizeKey(ar.customerName)) ?? null;
+    const entityId =
+      (ar.pubs != null && opts.arPubEntityMap ? opts.arPubEntityMap.get(normalizeKey(ar.pubs)) : undefined)
+      ?? opts.arCustomerEntityMap.get(normalizeKey(ar.customerName))
+      ?? null;
     return match(entityId);
   });
   const manualOutflows = opts.manualOutflows.filter(

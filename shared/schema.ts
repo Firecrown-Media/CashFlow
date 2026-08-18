@@ -533,6 +533,17 @@ export const arCustomerEntities = pgTable("ar_customer_entities", {
 });
 export type ArCustomerEntity = typeof arCustomerEntities.$inferSelect;
 
+// Per-publication entity assignment for AR. Takes precedence over the
+// per-customer mapping: an invoice whose "pubs" matches a mapped publication
+// belongs to that entity regardless of who the customer is.
+export const arPubEntities = pgTable("ar_pub_entities", {
+  id: serial("id").primaryKey(),
+  pubName: text("pub_name").notNull().unique(),
+  entityId: integer("entity_id").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export type ArPubEntity = typeof arPubEntities.$inferSelect;
+
 export const arCustomerHistory = pgTable("ar_customer_history", {
   id: serial("id").primaryKey(),
   customerName: text("customer_name").notNull(),
