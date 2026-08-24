@@ -2814,6 +2814,11 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                 const allManualInCats = Array.from(
                   new Set(breakdownData.flatMap(p => Object.keys(p.manualInByCategory)))
                 ).sort();
+                // Typed forecast inflow lines get their own rows so users can
+                // see them (previously they were folded into AR Collections).
+                const allExcelInCats = Array.from(
+                  new Set(breakdownData.flatMap(p => Object.keys(p.excelInByCategory)))
+                ).sort();
                 // Row totals across all periods currently shown.
                 const sum = (fn: (p: typeof breakdownData[number]) => number) =>
                   breakdownData.reduce((acc, p) => acc + fn(p), 0);
@@ -2867,7 +2872,6 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                       <TableRow data-testid="row-ar-collections">
                         <TableCell className="sticky left-0 bg-background z-10 pl-8 text-foreground font-medium">AR Collections</TableCell>
                         {breakdownData.map((p, i) => {
-                          const arTotal = p.arIn + p.excelIn;
                           const clickable = p.arIds.length > 0 || p.excelIn > 0;
                           return (
                           <TableCell
@@ -2876,13 +2880,33 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                             onClick={() => { if (clickable) { setDrilldownType("ar"); setDrilldownCategory(null); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
                             data-testid={`cell-ar-${i}`}
                           >
-                            {arTotal > 0 ? fmt(arTotal) : "-"}
+                            {p.arIn > 0 ? fmt(p.arIn) : "-"}
                           </TableCell>
                           );
                         })}
-                        <TableCell className={`${totalCellCls} text-foreground`} data-testid="total-ar-collections">{fmt(sum(p => p.arIn + p.excelIn))}</TableCell>
+                        <TableCell className={`${totalCellCls} text-foreground`} data-testid="total-ar-collections">{fmt(sum(p => p.arIn))}</TableCell>
                       </TableRow>
                       )}
+
+                      {!breakdownVendor && allExcelInCats.map((cat) => (
+                        <TableRow key={`excel-in-${cat}`} data-testid={`row-excel-in-${cat}`}>
+                          <TableCell className="sticky left-0 bg-background z-10 pl-8 text-foreground font-medium">{cat}</TableCell>
+                          {breakdownData.map((p, i) => {
+                            const amt = p.excelInByCategory[cat] || 0;
+                            return (
+                              <TableCell
+                                key={i}
+                                className={`text-right font-mono text-foreground ${amt > 0 ? "cursor-pointer hover:bg-accent/50 transition-colors" : ""}`}
+                                onClick={() => { if (amt > 0) { setDrilldownType("ar"); setDrilldownCategory(null); setDrilldownPeriodIndex(i); setDrilldownEditId(null); } }}
+                                data-testid={`cell-excel-in-${cat}-${i}`}
+                              >
+                                {amt > 0 ? fmt(amt) : "-"}
+                              </TableCell>
+                            );
+                          })}
+                          <TableCell className={`${totalCellCls} text-foreground`}>{fmt(sum(p => p.excelInByCategory[cat] || 0))}</TableCell>
+                        </TableRow>
+                      ))}
 
                       {allManualInCats.length > 0 && (
                         <>
