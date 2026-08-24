@@ -76,14 +76,22 @@ export function resolveEntityId(
   return id == null || id === 0 ? defaultEntityId : id;
 }
 
+/**
+ * Entity view selector: "all", a single entity id, or a set of entity ids
+ * (partial roll-up — e.g. Firecrown + Anteater combined).
+ */
+export type EntityFilter = "all" | number | number[];
+
 /** True when storedId belongs to the current entity view. */
 export function entityMatchesFilter(
   storedId: number | null | undefined,
-  filter: "all" | number,
+  filter: EntityFilter,
   defaultEntityId: number,
 ): boolean {
   if (filter === "all") return true;
-  return resolveEntityId(storedId, defaultEntityId) === filter;
+  const resolved = resolveEntityId(storedId, defaultEntityId);
+  if (Array.isArray(filter)) return filter.includes(resolved);
+  return resolved === filter;
 }
 
 // ---------------------------------------------------------------------------
@@ -163,7 +171,7 @@ export interface BuildForecastEventsInput {
   /** Entity-filtered credit-card scheduled paydowns. */
   creditCardPayments: CreditCardPayment[];
   /** Current entity selector value — used to resolve transfer legs. */
-  entityFilter: "all" | number;
+  entityFilter: EntityFilter;
   defaultEntityId: number;
   paidSet: Set<string>;              // "vendor||invoice" keys of manually-paid bills
   partialMap: Map<string, number>;   // "vendor||invoice" → amount already paid
@@ -638,7 +646,7 @@ export interface FilteredForecastData {
 }
 
 export function filterDataByEntity(opts: {
-  entityFilter: "all" | number;
+  entityFilter: EntityFilter;
   defaultEntityId: number;
   apAging: ApAging[];
   arAging: Array<ArAging & { projectedCollectionDate: Date }>;

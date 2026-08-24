@@ -38,6 +38,7 @@ import {
   computeForecastPeriods,
   sumForecastPeriods,
   type ForecastTotals,
+  type EntityFilter,
 } from "@shared/forecast-engine";
 import type { ArAging } from "@shared/schema";
 
@@ -144,7 +145,7 @@ async function loadAllRaw() {
 
 function computeTotalsFromRaw(
   raw: RawData,
-  entityFilter: "all" | number,
+  entityFilter: EntityFilter,
   scope?: (raw: RawData) => RawData,
 ): ForecastTotals {
   const r = scope ? scope(raw) : raw;
@@ -602,6 +603,55 @@ describe("entity forecast roll-up invariant", () => {
       expect(rollup.totalIn).toBe(forA.totalIn + forB.totalIn);
       expect(rollup.totalOut).toBe(forA.totalOut + forB.totalOut);
       expect(rollup.startingBalance).toBe(forA.startingBalance + forB.startingBalance);
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // 9. Multi-select subset filters (EntityFilter = number[])
+  // ─────────────────────────────────────────────────────────────────────────
+  describe("multi-select entity subsets", () => {
+    it("subset [entA, entB] equals the all-entities roll-up (isolated fixture)", async () => {
+      const raw = await loadAllRaw();
+      const rollup = computeTotalsFromRaw(raw, "all", scopeToTestEntities);
+      const subset = computeTotalsFromRaw(raw, [entA, entB], scopeToTestEntities);
+      expect(subset.arIn).toBe(rollup.arIn);
+      expect(subset.apOut).toBe(rollup.apOut);
+      expect(subset.manualIn).toBe(rollup.manualIn);
+      expect(subset.manualOut).toBe(rollup.manualOut);
+      expect(subset.excelIn).toBe(rollup.excelIn);
+      expect(subset.excelOut).toBe(rollup.excelOut);
+      expect(subset.totalIn).toBe(rollup.totalIn);
+      expect(subset.totalOut).toBe(rollup.totalOut);
+      expect(subset.startingBalance).toBe(rollup.startingBalance);
+    });
+
+    it("single-element subset [entA] equals the entA view", async () => {
+      const raw = await loadAllRaw();
+      const single = computeTotalsFromRaw(raw, entA, scopeToTestEntities);
+      const subset = computeTotalsFromRaw(raw, [entA], scopeToTestEntities);
+      expect(subset).toEqual(single);
+    });
+
+    it("transfer: subset containing both entities retains both legs (nets to zero)", async () => {
+      const raw = await loadAllRaw();
+      const subset = computeTotalsFromRaw(raw, [entA, entB], scopeToTestEntities);
+      const forA = computeTotalsFromRaw(raw, entA, scopeToTestEntities);
+      const forB = computeTotalsFromRaw(raw, entB, scopeToTestEntities);
+      // Both legs present: subset manual flows are the sum of each side's view
+      expect(subset.manualIn).toBe(forA.manualIn + forB.manualIn);
+      expect(subset.manualOut).toBe(forA.manualOut + forB.manualOut);
+    });
+
+    it("transfer: subset [entA] shows only the outflow leg; [entB] only the inflow leg", async () => {
+      const raw = await loadAllRaw();
+      const onlyA = computeTotalsFromRaw(raw, [entA], scopeToTestEntities);
+      const onlyB = computeTotalsFromRaw(raw, [entB], scopeToTestEntities);
+      const forA = computeTotalsFromRaw(raw, entA, scopeToTestEntities);
+      const forB = computeTotalsFromRaw(raw, entB, scopeToTestEntities);
+      expect(onlyA.manualOut).toBe(forA.manualOut);
+      expect(onlyA.manualIn).toBe(forA.manualIn);
+      expect(onlyB.manualIn).toBe(forB.manualIn);
+      expect(onlyB.manualOut).toBe(forB.manualOut);
     });
   });
 });

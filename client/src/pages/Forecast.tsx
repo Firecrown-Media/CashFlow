@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +20,8 @@ import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
 import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate, Entity as EntityRow, ArCustomerEntity, ArPubEntity } from "@shared/schema";
 import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY, billFirstSeenKey } from "@shared/schema";
-import { resolveEntityId as engineResolveEntityId, entityMatchesFilter, buildForecastEvents, computeForecastPeriods } from "@shared/forecast-engine";
+import { resolveEntityId as engineResolveEntityId, entityMatchesFilter, buildForecastEvents, computeForecastPeriods, type EntityFilter } from "@shared/forecast-engine";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 const MONTH_NAMES: Record<string, number> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -328,7 +329,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const [newPaymentMustPay, setNewPaymentMustPay] = useState(false);
 
   // ----- Entities (per-entity cash tracking) -----
-  const [entityFilter, setEntityFilter] = useState<"all" | number>("all");
+  // "all" = every entity; otherwise the set of selected entity ids (never empty).
+  const [entitySelection, setEntitySelection] = useState<"all" | number[]>("all");
 
   const { data: entitiesData = [] } = useQuery<EntityRow[]>({
     queryKey: ["/api/entities"],
@@ -355,16 +357,36 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     [entitiesData],
   );
   const entityNameById = useMemo(() => new Map(entitiesData.map(e => [e.id, e.name])), [entitiesData]);
+  // Normalized filter passed to the shared engine: "all", a single id, or a
+  // sorted id array for a partial roll-up. A selection covering every active
+  // entity collapses to "all" so existing all-entities behavior is preserved.
+  const entityFilter: EntityFilter = useMemo(() => {
+    if (entitySelection === "all") return "all";
+    const activeIds = new Set(activeEntities.map(e => e.id));
+    const picked = Array.from(new Set(entitySelection)).filter(id => activeIds.has(id)).sort((a, b) => a - b);
+    if (picked.length === 0 || picked.length === activeIds.size) return "all";
+    if (picked.length === 1) return picked[0];
+    return picked;
+  }, [entitySelection, activeEntities]);
+  // Any view combining multiple entities (all or a subset) — entity-scoped
+  // writes are ambiguous there and stay locked, exactly like the "all" view.
+  const isAggregateView = entityFilter === "all" || Array.isArray(entityFilter);
   // Rows saved before entities existed carry null/0 — they belong to the default entity.
   // These delegate to shared/forecast-engine.ts so integration tests exercise the same logic.
   const resolveEntityId = (id: number | null | undefined) => engineResolveEntityId(id, defaultEntityId);
   const entityMatches = (id: number | null | undefined) => entityMatchesFilter(id, entityFilter, defaultEntityId);
   // Server stores "default scope" as entity 0 for typed forecasts / billings / balances.
-  const entityScopeForWrite = entityFilter === "all" || entityFilter === defaultEntityId ? 0 : entityFilter;
-  // With multiple entities, typed-forecast writes from the "All entities" view
-  // would silently land on the default entity — require picking one entity first.
-  const typedWritesLocked = entityFilter === "all" && entitiesData.length > 1;
-  const entityLabel = entityFilter === "all" ? "All entities" : (entityNameById.get(entityFilter) || "Entity");
+  const entityScopeForWrite = isAggregateView || entityFilter === defaultEntityId ? 0 : (entityFilter as number);
+  // In any multi-entity view (all or a subset), typed-forecast writes would
+  // silently land on the default entity — require picking one entity first.
+  const typedWritesLocked = isAggregateView && entitiesData.length > 1;
+  const entityLabel =
+    entityFilter === "all" ? "All entities"
+    : Array.isArray(entityFilter)
+      ? (entityFilter.length <= 2
+          ? entityFilter.map(id => entityNameById.get(id) || "Entity").join(" + ")
+          : `${entityFilter.length} entities`)
+      : (entityNameById.get(entityFilter) || "Entity");
 
   // Back-compat single balance object: sum of the balances in the current view.
   const bankBalanceData = useMemo<BankBalance | undefined>(() => {
@@ -554,10 +576,20 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   // Inline plug editing on the Plug vs. Actuals panel.
   const [plugEdit, setPlugEdit] = useState<{ week: string; label: string; value: string } | null>(null);
+  // Close typed-forecast editors if the entity scope becomes aggregate while open,
+  // so a stale editor can't write into the default entity (see typedWritesLocked).
+  useEffect(() => {
+    if (typedWritesLocked) {
+      setShowForecastImport(false);
+      setPlugEdit(null);
+    }
+  }, [typedWritesLocked]);
   // Drill-down into the actual bills behind a Plug vs. Actuals row.
   const [plugDrill, setPlugDrill] = useState<{ week: string; label: string; apIds: number[] } | null>(null);
   const savePlugMutation = useMutation({
     mutationFn: async ({ week, label, amount }: { week: string; label: string; amount: number }) => {
+      // Guard against scope changing to an aggregate view while the editor was open
+      if (typedWritesLocked) throw new Error("Select a single entity before editing typed forecasts.");
       await apiRequest("POST", "/api/monthly-forecasts/bulk", {
         forecasts: [{ month: week, label, amount: String(-Math.abs(amount)) }],
         mode: "merge",
@@ -575,6 +607,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   });
   const clearPlugMutation = useMutation({
     mutationFn: async ({ week, label }: { week: string; label: string }) => {
+      if (typedWritesLocked) throw new Error("Select a single entity before editing typed forecasts.");
       await apiRequest("DELETE", "/api/monthly-forecasts/by-label", { label, from: week, to: week, entityId: entityScopeForWrite });
     },
     onSuccess: () => {
@@ -797,6 +830,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
 
   const saveForecastMutation = useMutation({
     mutationFn: async (args: { forecasts: { month: string; label: string; amount: number }[]; mode: "replace" | "merge" }) => {
+      // Guard against scope changing to an aggregate view while the dialog was open
+      if (typedWritesLocked) throw new Error("Select a single entity before importing typed forecasts.");
       const res = await apiRequest("POST", "/api/monthly-forecasts/bulk", { forecasts: args.forecasts, mode: args.mode, entityId: entityScopeForWrite });
       return res.json();
     },
@@ -2405,20 +2440,82 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
           {entitiesData.length > 1 && (
             <div className="ml-auto flex items-center gap-2">
               <Label className="text-xs text-muted-foreground whitespace-nowrap">Entity</Label>
-              <Select
-                value={entityFilter === "all" ? "all" : String(entityFilter)}
-                onValueChange={(v) => setEntityFilter(v === "all" ? "all" : parseInt(v))}
-              >
-                <SelectTrigger className="w-56 h-9" data-testid="select-entity-filter">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All entities</SelectItem>
-                  {activeEntities.map((e) => (
-                    <SelectItem key={e.id} value={String(e.id)}>{e.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    className="w-64 h-9 justify-between font-normal"
+                    data-testid="select-entity-filter"
+                  >
+                    <span className="truncate">{entityLabel}</span>
+                    <ChevronDown className="w-4 h-4 opacity-50 shrink-0" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-64 p-2">
+                  <div className="space-y-1">
+                    <label
+                      className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent cursor-pointer"
+                      data-testid="entity-filter-option-all"
+                    >
+                      <Checkbox
+                        checked={entityFilter === "all"}
+                        onCheckedChange={() => setEntitySelection("all")}
+                      />
+                      <span className="font-medium">All entities</span>
+                    </label>
+                    <div className="h-px bg-border my-1" />
+                    {activeEntities.map((e) => {
+                      const checked =
+                        entityFilter === "all"
+                          ? true
+                          : Array.isArray(entityFilter)
+                            ? entityFilter.includes(e.id)
+                            : entityFilter === e.id;
+                      return (
+                        <label
+                          key={e.id}
+                          className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent cursor-pointer"
+                          data-testid={`entity-filter-option-${e.id}`}
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(next) => {
+                              setEntitySelection(() => {
+                                // Current selected set (resolve "all" to every active id)
+                                const cur = entityFilter === "all"
+                                  ? activeEntities.map(a => a.id)
+                                  : Array.isArray(entityFilter) ? [...entityFilter] : [entityFilter];
+                                const set = new Set(cur);
+                                if (next === true) set.add(e.id); else set.delete(e.id);
+                                // Never allow an empty selection — fall back to just this entity
+                                if (set.size === 0) return [e.id];
+                                return Array.from(set);
+                              });
+                            }}
+                          />
+                          <span className="truncate">{e.name}</span>
+                        </label>
+                      );
+                    })}
+                    <div className="h-px bg-border my-1" />
+                    <div className="flex items-center justify-between px-2 pt-1">
+                      <button
+                        type="button"
+                        className="text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setEntitySelection("all")}
+                        data-testid="button-entity-filter-reset"
+                      >
+                        Select all
+                      </button>
+                      <span className="text-xs text-muted-foreground">
+                        {Array.isArray(entityFilter)
+                          ? `${entityFilter.length} selected`
+                          : entityFilter === "all" ? `${activeEntities.length} selected` : "1 selected"}
+                      </span>
+                    </div>
+                  </div>
+                </PopoverContent>
+              </Popover>
             </div>
           )}
         </div>
@@ -2436,7 +2533,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               {/* In the all-entities view with multiple entities the number shown is a
                   SUM — editing it directly would corrupt one entity's balance, so the
                   aggregate editor is hidden and the per-entity editors below are used. */}
-              {!editingBalance && !(entityFilter === "all" && entitiesData.length > 1) && (
+              {!editingBalance && !(isAggregateView && entitiesData.length > 1) && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -2484,9 +2581,9 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                 )}
               </>
             )}
-            {entityFilter === "all" && entitiesData.length > 1 && (
+            {isAggregateView && entitiesData.length > 1 && (
               <div className="mt-3 space-y-1 border-t pt-2">
-                {activeEntities.map((e) => {
+                {(Array.isArray(entityFilter) ? activeEntities.filter(e => (entityFilter as number[]).includes(e.id)) : activeEntities).map((e) => {
                   const scopeId = e.id === defaultEntityId ? 0 : e.id;
                   const row = bankBalancesData.find((b) => b.entityId === scopeId);
                   const isEditing = editingEntityBalanceId === scopeId;
