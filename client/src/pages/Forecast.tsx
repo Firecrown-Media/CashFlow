@@ -2459,7 +2459,12 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                     >
                       <Checkbox
                         checked={entityFilter === "all"}
-                        onCheckedChange={() => setEntitySelection("all")}
+                        onCheckedChange={(next) => {
+                          // The selection cannot be empty. Toggling "All" off
+                          // therefore falls back to a single entity, from which
+                          // users can build any partial roll-up with checkboxes.
+                          setEntitySelection(next === true ? "all" : [activeEntities[0].id]);
+                        }}
                       />
                       <span className="font-medium">All entities</span>
                     </label>
