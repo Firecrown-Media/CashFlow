@@ -1609,7 +1609,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     const base = new Date();
     base.setHours(0, 0, 0, 0);
     base.setDate(base.getDate() - base.getDay());
-    for (let i = 0; i < 13; i++) {
+    for (let i = 0; i < 26; i++) {
       const d = new Date(base);
       d.setDate(base.getDate() + i * 7);
       weeks.add(weekStartKey(d));
