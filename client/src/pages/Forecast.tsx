@@ -2160,6 +2160,95 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     }
   };
 
+  // Shared entity multi-select control, rendered in both the Cash Forecast
+  // header and the 3-Week Must-Pay Forecast header.
+  const entitySelectorControl = entitiesData.length > 1 ? (
+    <div className="ml-auto flex items-center gap-2">
+      <Label className="text-xs text-muted-foreground whitespace-nowrap">Entity</Label>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            className="w-64 h-9 justify-between font-normal"
+            data-testid="select-entity-filter"
+          >
+            <span className="truncate">{entityLabel}</span>
+            <ChevronDown className="w-4 h-4 opacity-50 shrink-0" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-64 p-2">
+          <div className="space-y-1">
+            <label
+              className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent cursor-pointer"
+              data-testid="entity-filter-option-all"
+            >
+              <Checkbox
+                checked={entityFilter === "all"}
+                onCheckedChange={(next) => {
+                  // The selection cannot be empty. Toggling "All" off
+                  // therefore falls back to a single entity, from which
+                  // users can build any partial roll-up with checkboxes.
+                  setEntitySelection(next === true ? "all" : [activeEntities[0].id]);
+                }}
+              />
+              <span className="font-medium">All entities</span>
+            </label>
+            <div className="h-px bg-border my-1" />
+            {activeEntities.map((e) => {
+              const checked =
+                entityFilter === "all"
+                  ? true
+                  : Array.isArray(entityFilter)
+                    ? entityFilter.includes(e.id)
+                    : entityFilter === e.id;
+              return (
+                <label
+                  key={e.id}
+                  className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent cursor-pointer"
+                  data-testid={`entity-filter-option-${e.id}`}
+                >
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={(next) => {
+                      setEntitySelection(() => {
+                        // Current selected set (resolve "all" to every active id)
+                        const cur = entityFilter === "all"
+                          ? activeEntities.map(a => a.id)
+                          : Array.isArray(entityFilter) ? [...entityFilter] : [entityFilter];
+                        const set = new Set(cur);
+                        if (next === true) set.add(e.id); else set.delete(e.id);
+                        // Never allow an empty selection — fall back to just this entity
+                        if (set.size === 0) return [e.id];
+                        return Array.from(set);
+                      });
+                    }}
+                  />
+                  <span className="truncate">{e.name}</span>
+                </label>
+              );
+            })}
+            <div className="h-px bg-border my-1" />
+            <div className="flex items-center justify-between px-2 pt-1">
+              <button
+                type="button"
+                className="text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => setEntitySelection("all")}
+                data-testid="button-entity-filter-reset"
+              >
+                Select all
+              </button>
+              <span className="text-xs text-muted-foreground">
+                {Array.isArray(entityFilter)
+                  ? `${entityFilter.length} selected`
+                  : entityFilter === "all" ? `${activeEntities.length} selected` : "1 selected"}
+              </span>
+            </div>
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
+  ) : null;
+
   if (mustPayView) {
     const fmtMp = (n: number) => `$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}${n < 0 ? "" : ""}`;
     const fmtSigned = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
@@ -2190,6 +2279,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               <h1 className="text-2xl font-bold text-foreground">3-Week Must-Pay Forecast</h1>
               <p className="text-sm text-muted-foreground">Cash position covering only committed (must-pay) outflows for the next three weeks</p>
             </div>
+            {entitySelectorControl}
           </div>
         </header>
 
@@ -2437,92 +2527,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             <h1 className="text-2xl font-bold text-foreground">Cash Forecast</h1>
             <p className="text-sm text-muted-foreground">AP/AR-driven cash flow projection</p>
           </div>
-          {entitiesData.length > 1 && (
-            <div className="ml-auto flex items-center gap-2">
-              <Label className="text-xs text-muted-foreground whitespace-nowrap">Entity</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    className="w-64 h-9 justify-between font-normal"
-                    data-testid="select-entity-filter"
-                  >
-                    <span className="truncate">{entityLabel}</span>
-                    <ChevronDown className="w-4 h-4 opacity-50 shrink-0" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-64 p-2">
-                  <div className="space-y-1">
-                    <label
-                      className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent cursor-pointer"
-                      data-testid="entity-filter-option-all"
-                    >
-                      <Checkbox
-                        checked={entityFilter === "all"}
-                        onCheckedChange={(next) => {
-                          // The selection cannot be empty. Toggling "All" off
-                          // therefore falls back to a single entity, from which
-                          // users can build any partial roll-up with checkboxes.
-                          setEntitySelection(next === true ? "all" : [activeEntities[0].id]);
-                        }}
-                      />
-                      <span className="font-medium">All entities</span>
-                    </label>
-                    <div className="h-px bg-border my-1" />
-                    {activeEntities.map((e) => {
-                      const checked =
-                        entityFilter === "all"
-                          ? true
-                          : Array.isArray(entityFilter)
-                            ? entityFilter.includes(e.id)
-                            : entityFilter === e.id;
-                      return (
-                        <label
-                          key={e.id}
-                          className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent cursor-pointer"
-                          data-testid={`entity-filter-option-${e.id}`}
-                        >
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={(next) => {
-                              setEntitySelection(() => {
-                                // Current selected set (resolve "all" to every active id)
-                                const cur = entityFilter === "all"
-                                  ? activeEntities.map(a => a.id)
-                                  : Array.isArray(entityFilter) ? [...entityFilter] : [entityFilter];
-                                const set = new Set(cur);
-                                if (next === true) set.add(e.id); else set.delete(e.id);
-                                // Never allow an empty selection — fall back to just this entity
-                                if (set.size === 0) return [e.id];
-                                return Array.from(set);
-                              });
-                            }}
-                          />
-                          <span className="truncate">{e.name}</span>
-                        </label>
-                      );
-                    })}
-                    <div className="h-px bg-border my-1" />
-                    <div className="flex items-center justify-between px-2 pt-1">
-                      <button
-                        type="button"
-                        className="text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => setEntitySelection("all")}
-                        data-testid="button-entity-filter-reset"
-                      >
-                        Select all
-                      </button>
-                      <span className="text-xs text-muted-foreground">
-                        {Array.isArray(entityFilter)
-                          ? `${entityFilter.length} selected`
-                          : entityFilter === "all" ? `${activeEntities.length} selected` : "1 selected"}
-                      </span>
-                    </div>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            </div>
-          )}
+          {entitySelectorControl}
         </div>
       </header>
 
