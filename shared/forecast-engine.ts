@@ -303,10 +303,40 @@ export function buildForecastEvents(input: BuildForecastEventsInput): CashEvent[
       const d = new Date(start);
       if (d < today) d.setTime(today.getTime());
       pushLegs(d);
-    } else if (["weekly", "biweekly", "bimonthly", "monthly"].includes(outflow.frequency)) {
+    } else if (["weekly", "biweekly", "twice_monthly", "bimonthly", "monthly"].includes(outflow.frequency)) {
       const end = outflow.endDate
         ? parseLocalDate(outflow.endDate)
         : new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000);
+      if (outflow.frequency === "twice_monthly") {
+        // Derive two calendar-day anchors from the start date and a date
+        // 15 days later, then repeat those two days every calendar month.
+        // Example: Aug 26 start → Aug 26, then Sep 10 & 26, Oct 10 & 26.
+        // This guarantees no more than two occurrences in a calendar month,
+        // unlike a rolling "every 15 days" schedule.
+        const secondAnchor = new Date(start);
+        secondAnchor.setDate(secondAnchor.getDate() + 15);
+        const anchorDays = [start.getDate(), secondAnchor.getDate()].sort((a, b) => a - b);
+        let monthCursor = new Date(start.getFullYear(), start.getMonth(), 1);
+        let safetyCounter = 0;
+        while (monthCursor <= end && safetyCounter < 1000) {
+          const year = monthCursor.getFullYear();
+          const month = monthCursor.getMonth();
+          const lastDay = new Date(year, month + 1, 0).getDate();
+          const usedDates = new Set<number>();
+          for (const anchorDay of anchorDays) {
+            const day = Math.min(anchorDay, lastDay);
+            if (usedDates.has(day)) continue;
+            usedDates.add(day);
+            const occurrence = new Date(year, month, day);
+            if (occurrence >= start && occurrence >= today && occurrence <= end) {
+              pushLegs(occurrence);
+            }
+          }
+          monthCursor = new Date(year, month + 1, 1);
+          safetyCounter++;
+        }
+        return;
+      }
       // Month-based frequencies must anchor to the START date's day-of-month
       // and clamp to month end (e.g. a bimonthly item starting 07/31 recurs on
       // 09/30, 11/30, 01/31 — NOT "September 31" which rolls over to Oct 1).

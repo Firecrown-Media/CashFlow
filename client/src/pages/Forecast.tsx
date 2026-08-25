@@ -29,6 +29,19 @@ const MONTH_NAMES: Record<string, number> = {
   sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
 };
 
+const FREQUENCY_LABELS: Record<string, string> = {
+  once: "One-time",
+  weekly: "Weekly",
+  biweekly: "Bi-weekly",
+  twice_monthly: "Twice monthly",
+  bimonthly: "Every 2 months",
+  monthly: "Monthly",
+};
+
+function formatFrequency(frequency: string): string {
+  return FREQUENCY_LABELS[frequency] || frequency;
+}
+
 // Parse a stored date (e.g. "2026-06-21T00:00:00.000Z") as a plain LOCAL
 // calendar date at midnight. Timestamps come back as midnight UTC, which in
 // timezones behind UTC is the previous evening — shifting a Sunday item onto
@@ -5154,7 +5167,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                       <TableCell className={`text-right font-mono ${isInflow ? "text-foreground" : "text-destructive"}`}>
                         {isInflow ? "+" : "-"}${Number(outflow.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </TableCell>
-                      <TableCell className="capitalize">{outflow.frequency}</TableCell>
+                      <TableCell>{formatFrequency(outflow.frequency)}</TableCell>
                       <TableCell className="font-mono text-muted-foreground">
                         {format(new Date(outflow.startDate), "MM/dd/yyyy")}
                       </TableCell>
@@ -5557,7 +5570,8 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                     <SelectItem value="once">One-time</SelectItem>
                     <SelectItem value="weekly">Weekly</SelectItem>
                     <SelectItem value="biweekly">Bi-weekly</SelectItem>
-                    <SelectItem value="bimonthly">Bi-monthly</SelectItem>
+                    <SelectItem value="twice_monthly">Twice monthly</SelectItem>
+                    <SelectItem value="bimonthly">Every 2 months</SelectItem>
                     <SelectItem value="monthly">Monthly</SelectItem>
                   </SelectContent>
                 </Select>
@@ -5581,6 +5595,11 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                     data-testid="input-outflow-end-date"
                   />
                 </div>
+              )}
+              {outflowFrequency === "twice_monthly" && (
+                <p className="text-xs text-muted-foreground">
+                  Uses the start date and a second date 15 days later, then repeats those two calendar days each month.
+                </p>
               )}
               {entitiesData.length > 1 && (
                 <div className="grid grid-cols-2 gap-3">

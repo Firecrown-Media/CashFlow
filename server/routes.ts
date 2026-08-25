@@ -2606,7 +2606,7 @@ export async function registerRoutes(
       if (!name || !amount || !startDate) {
         return res.status(400).json({ message: "Name, amount, and start date are required" });
       }
-      const validFrequencies = ["once", "weekly", "biweekly", "bimonthly", "monthly"];
+      const validFrequencies = ["once", "weekly", "biweekly", "twice_monthly", "bimonthly", "monthly"];
       const freq = frequency || "once";
       if (!validFrequencies.includes(freq)) {
         return res.status(400).json({ message: `Invalid frequency. Must be one of: ${validFrequencies.join(", ")}` });
@@ -2696,7 +2696,7 @@ export async function registerRoutes(
       if (direction !== undefined) updates.direction = direction === "inflow" ? "inflow" : "outflow";
       if (category !== undefined) updates.category = category && String(category).trim() ? String(category).trim() : null;
       if (frequency !== undefined) {
-        const validFrequencies = ["once", "weekly", "biweekly", "bimonthly", "monthly"];
+        const validFrequencies = ["once", "weekly", "biweekly", "twice_monthly", "bimonthly", "monthly"];
         if (!validFrequencies.includes(frequency)) {
           return res.status(400).json({ message: `Invalid frequency. Must be one of: ${validFrequencies.join(", ")}` });
         }
