@@ -7,4 +7,5 @@
 - [monthly_forecasts is WEEKLY](monthly-forecasts-is-weekly.md) — monthly_forecasts table / `month` field / /api/monthly-forecasts now store Sunday week-start "YYYY-MM-DD", not months; don't confuse with weekly_forecasts.
 - [API authz page map](api-authz-page-map.md) — new /api/* route families must be added to PATH_PAGE_MAP in server/auth.ts; unmapped prefixes silently fall through as open-to-any-authenticated-user.
 - [CSV upload encoding](csv-upload-encoding.md) — never decode uploaded CSVs as utf-8 only; Excel exports UTF-16/Latin-1 → 0 rows imported. Use decodeCsvBuffer() in server/routes.ts.
+- [Live forecast parity](live-forecast-parity.md) — Analytics Cash vs Forecast recomputes the Cash Forecast live via shared engine helpers; match showBeyond2026=false, Sunday/UTC week bucketing, name-based category matching.
 - [Entity scope 0 = default](entity-scope-zero.md) — unique-indexed tables store default entity as entity_id 0 (NULLs break upserts); nullable tables use null; normalize on read AND write.

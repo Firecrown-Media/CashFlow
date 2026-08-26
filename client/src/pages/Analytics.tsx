@@ -18,7 +18,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { Subsidiary, Transaction, MonthlyCashBalance, WeeklyForecast, PnlEntry, Category } from "@shared/schema";
+import type { Subsidiary, Transaction, MonthlyCashBalance, PnlEntry, Category } from "@shared/schema";
+import { useLiveWeeklyForecast } from "@/hooks/use-live-forecast";
+import { normalizeKey } from "@shared/forecast-engine";
 
 type MonthlyCashPoint = {
   month: string;
@@ -118,12 +120,12 @@ export default function Analytics() {
   );
 
   // --- Forecast vs Actual (weekly) ---
+  // Sunday week-start, matching the Cash Forecast tab's weekly buckets.
   const [fvaWeekStart, setFvaWeekStart] = useState<string>(
-    format(startOfWeek(new Date(), { weekStartsOn: 1 }), "yyyy-MM-dd"),
+    format(startOfWeek(new Date(), { weekStartsOn: 0 }), "yyyy-MM-dd"),
   );
   const [fvaCategoryFilter, setFvaCategoryFilter] = useState<string>("all");
   const [fvaSearch, setFvaSearch] = useState<string>("");
-  const [fvaForecastDrafts, setFvaForecastDrafts] = useState<Record<number, string>>({});
   const [fvaSortField, setFvaSortField] = useState<"category" | "forecast" | "actual" | "variance">("category");
   const [fvaSortDir, setFvaSortDir] = useState<"asc" | "desc">("asc");
 
@@ -165,9 +167,6 @@ export default function Analytics() {
     return excluded;
   }, [categories]);
 
-  const { data: allWeeklyForecasts = [] } = useQuery<WeeklyForecast[]>({
-    queryKey: ["/api/weekly-forecasts"],
-  });
 
   const { data: allPnlEntries = [] } = useQuery<PnlEntry[]>({
     queryKey: ["/api/pnl-entries"],
@@ -208,48 +207,47 @@ export default function Analytics() {
     );
   };
 
-  const fvaForecastsForWeek = useMemo(
-    () => allWeeklyForecasts.filter((f) => f.weekStart === fvaWeekStart),
-    [allWeeklyForecasts, fvaWeekStart],
-  );
-
-  const saveForecastMutation = useMutation({
-    mutationFn: async (payload: { weekStart: string; categoryId: number; amount: string }) => {
-      const res = await apiRequest("POST", "/api/weekly-forecasts", payload);
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/weekly-forecasts"] });
-    },
-    onError: (err: any) => {
-      toast({ title: "Failed to save forecast", description: err.message, variant: "destructive" });
-    },
-  });
+  // Live weekly Cash Forecast (all entities), computed by the same shared
+  // engine the Cash Forecast tab uses. Replaces the old manual weekly entry.
+  const liveForecast = useLiveWeeklyForecast("all");
+  const fvaPeriod = liveForecast.periodByWeek.get(fvaWeekStart);
 
   const fvaWeekRange = useMemo(() => {
     const [y, m, d] = fvaWeekStart.split("-").map(Number);
     const start = new Date(y, (m ?? 1) - 1, d ?? 1);
-    const end = endOfWeek(start, { weekStartsOn: 1 });
+    const end = endOfWeek(start, { weekStartsOn: 0 });
     return { start, end };
   }, [fvaWeekStart]);
 
+  // A transaction belongs to the selected week when its UTC calendar date
+  // falls in the Sunday–Saturday range. Analytics reads transaction dates via
+  // UTC parts everywhere else, so use the same convention here to avoid
+  // timezone drift at week boundaries.
+  const txnInFvaWeek = (dateValue: string | Date) => {
+    const d = new Date(dateValue);
+    const local = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    const wk = new Date(local);
+    wk.setDate(wk.getDate() - wk.getDay());
+    return format(wk, "yyyy-MM-dd") === fvaWeekStart;
+  };
+
+  // Actual inflow/outflow per category id (-1 = uncategorized) for the week.
   const fvaActualsByCategory = useMemo(() => {
-    const result = new Map<number, number>();
+    const result = new Map<number, { inflow: number; outflow: number }>();
     const uncategorizedKey = -1;
     if (!transactions) return result;
-    const { start, end } = fvaWeekRange;
-    const startMs = start.getTime();
-    const endMs = end.getTime();
     for (const t of transactions) {
-      const dt = new Date(t.date).getTime();
-      if (dt < startMs || dt > endMs) continue;
+      if (!txnInFvaWeek(t.date)) continue;
       if (t.categoryId != null && fvaExcludedCategoryIds.has(t.categoryId)) continue;
       const key = t.categoryId ?? uncategorizedKey;
-      const prev = result.get(key) ?? 0;
-      result.set(key, prev + Math.abs(Number(t.amount)));
+      const entry = result.get(key) ?? { inflow: 0, outflow: 0 };
+      const amt = Number(t.amount);
+      if (t.type === "inflow" || amt > 0) entry.inflow += Math.abs(amt);
+      else entry.outflow += Math.abs(amt);
+      result.set(key, entry);
     }
     return result;
-  }, [transactions, fvaWeekRange, fvaExcludedCategoryIds]);
+  }, [transactions, fvaWeekStart, fvaExcludedCategoryIds]);
 
   // Classify each category as income (inflow) or expense (outflow) based on
   // the sign / type of its historical transactions. Used to flip variance
@@ -270,42 +268,78 @@ export default function Analytics() {
     return map;
   }, [transactions]);
 
+  // Rows are keyed by category NAME + direction: the live forecast reports
+  // named categories (AP bill categories, recurring-item labels, typed
+  // forecast lines) that are matched to transaction categories by normalized
+  // name so forecast and actual line up like-for-like.
   const fvaRows = useMemo(() => {
-    const cats = categories ?? [];
-    const catMap = new Map<number, Category>(cats.map((c) => [c.id, c]));
-    const forecastMap = new Map<number, WeeklyForecast>();
-    fvaForecastsForWeek.forEach((f) => forecastMap.set(f.categoryId, f));
+    type Row = {
+      key: string;
+      categoryName: string;
+      forecast: number;
+      actual: number;
+      variance: number;
+      isIncome: boolean;
+    };
+    const rowMap = new Map<string, Row>();
+    const upsert = (name: string, isIncome: boolean) => {
+      const key = `${isIncome ? "in" : "out"}||${normalizeKey(name)}`;
+      let row = rowMap.get(key);
+      if (!row) {
+        row = { key, categoryName: name, forecast: 0, actual: 0, variance: 0, isIncome };
+        rowMap.set(key, row);
+      }
+      return row;
+    };
 
-    const ids = new Set<number>();
-    cats.forEach((c) => {
-      if (!fvaExcludedCategoryIds.has(c.id)) ids.add(c.id);
+    // Excluded categories are matched by normalized name on the forecast side too.
+    const excludedNames = new Set<string>();
+    (categories ?? []).forEach((c) => {
+      if (fvaExcludedCategoryIds.has(c.id)) excludedNames.add(normalizeKey(c.name));
     });
-    fvaForecastsForWeek.forEach((f) => {
-      if (!fvaExcludedCategoryIds.has(f.categoryId)) ids.add(f.categoryId);
-    });
+    const isExcluded = (name: string) => excludedNames.has(normalizeKey(name));
 
-    const rows = Array.from(ids).map((id) => {
-      const forecast = Number(forecastMap.get(id)?.amount ?? 0);
-      const actual = fvaActualsByCategory.get(id) ?? 0;
-      const isIncome = fvaCategoryIsIncome.get(id) ?? false;
-      return {
-        categoryId: id,
-        categoryName: catMap.get(id)?.name ?? `Category ${id}`,
-        forecast,
-        actual,
-        variance: actual - forecast,
-        isIncome,
-      };
-    });
+    // ── Forecast side (live Cash Forecast for this Sunday week) ──
+    if (fvaPeriod) {
+      if (fvaPeriod.arIn > 0) upsert("AR Collections", true).forecast += fvaPeriod.arIn;
+      for (const [name, amt] of Object.entries(fvaPeriod.manualInByCategory)) {
+        if (amt > 0 && !isExcluded(name)) upsert(name, true).forecast += amt;
+      }
+      for (const [name, amt] of Object.entries(fvaPeriod.excelInByCategory)) {
+        if (amt > 0 && !isExcluded(name)) upsert(name, true).forecast += amt;
+      }
+      for (const [name, amt] of Object.entries(fvaPeriod.apByCategory)) {
+        if (amt > 0 && !isExcluded(name)) upsert(name, false).forecast += amt;
+      }
+      for (const [name, amt] of Object.entries(fvaPeriod.manualByCategory)) {
+        if (amt > 0 && !isExcluded(name)) upsert(name, false).forecast += amt;
+      }
+      for (const [name, amt] of Object.entries(fvaPeriod.excelOutByCategory)) {
+        if (amt > 0 && !isExcluded(name)) upsert(name, false).forecast += amt;
+      }
+    }
 
+    // ── Actual side (transactions in the same Sunday–Saturday week) ──
+    const catMap = new Map<number, Category>((categories ?? []).map((c) => [c.id, c]));
+    for (const [id, { inflow, outflow }] of Array.from(fvaActualsByCategory.entries())) {
+      const name = id === -1 ? "Uncategorized" : catMap.get(id)?.name ?? `Category ${id}`;
+      if (inflow > 0) upsert(name, true).actual += inflow;
+      if (outflow > 0) upsert(name, false).actual += outflow;
+    }
+
+    const rows = Array.from(rowMap.values());
+    rows.forEach((r) => {
+      r.variance = r.actual - r.forecast;
+    });
     return rows.sort((a, b) => a.categoryName.localeCompare(b.categoryName));
-  }, [categories, fvaForecastsForWeek, fvaActualsByCategory, fvaCategoryIsIncome, fvaExcludedCategoryIds]);
+  }, [categories, fvaPeriod, fvaActualsByCategory, fvaExcludedCategoryIds]);
 
   // Net cash for the week: add up all inflows and all outflows, then net the
   // two — for both forecast and actuals.
   const fvaNetCash = useMemo(() => {
-    // Forecasts are stored as positive magnitudes per category, so use each
-    // category's income/expense classification to decide inflow vs outflow.
+    // Forecast totals are summed from the displayed rows so the table always
+    // reconciles to the net — rows are engine-derived per category, with the
+    // same excluded-category policy applied on both forecast and actual sides.
     let forecastIn = 0, forecastOut = 0;
     for (const r of fvaRows) {
       if (r.isIncome) forecastIn += r.forecast;
@@ -315,11 +349,8 @@ export default function Analytics() {
     // this includes uncategorized transactions and ignores classification.
     let actualIn = 0, actualOut = 0;
     if (transactions) {
-      const startMs = fvaWeekRange.start.getTime();
-      const endMs = fvaWeekRange.end.getTime();
       for (const t of transactions) {
-        const dt = new Date(t.date).getTime();
-        if (dt < startMs || dt > endMs) continue;
+        if (!txnInFvaWeek(t.date)) continue;
         if (t.categoryId != null && fvaExcludedCategoryIds.has(t.categoryId)) continue;
         const amt = Number(t.amount);
         if (t.type === "inflow" || amt > 0) actualIn += Math.abs(amt);
@@ -334,13 +365,12 @@ export default function Analytics() {
       netForecast: forecastIn - forecastOut,
       netActual: actualIn - actualOut,
     };
-  }, [fvaRows, transactions, fvaWeekRange, fvaExcludedCategoryIds]);
+  }, [fvaRows, transactions, fvaWeekStart, fvaExcludedCategoryIds]);
 
   const fvaFilteredRows = useMemo(() => {
     let rows = fvaRows;
     if (fvaCategoryFilter !== "all") {
-      const id = Number(fvaCategoryFilter);
-      rows = rows.filter((r) => r.categoryId === id);
+      rows = rows.filter((r) => r.key === fvaCategoryFilter);
     }
     const q = fvaSearch.trim().toLowerCase();
     if (q) {
@@ -372,34 +402,11 @@ export default function Analytics() {
 
   const fvaHasChartData = fvaChartData.some((d) => d.Forecast !== 0 || d.Actual !== 0);
 
-  const handleSaveForecast = (categoryId: number) => {
-    const raw = fvaForecastDrafts[categoryId];
-    if (raw === undefined) return;
-    const parsed = parseFloat(raw.replace(/[,$]/g, ""));
-    if (isNaN(parsed)) {
-      toast({ title: "Invalid amount", variant: "destructive" });
-      return;
-    }
-    saveForecastMutation.mutate(
-      { weekStart: fvaWeekStart, categoryId, amount: String(parsed) },
-      {
-        onSuccess: () => {
-          setFvaForecastDrafts((prev) => {
-            const next = { ...prev };
-            delete next[categoryId];
-            return next;
-          });
-          toast({ title: "Forecast saved" });
-        },
-      },
-    );
-  };
-
   const shiftFvaWeek = (deltaWeeks: number) => {
     const [y, m, d] = fvaWeekStart.split("-").map(Number);
     const start = new Date(y, (m ?? 1) - 1, d ?? 1);
     start.setDate(start.getDate() + deltaWeeks * 7);
-    setFvaWeekStart(format(startOfWeek(start, { weekStartsOn: 1 }), "yyyy-MM-dd"));
+    setFvaWeekStart(format(startOfWeek(start, { weekStartsOn: 0 }), "yyyy-MM-dd"));
   };
 
   const openDrilldown = (
@@ -2790,6 +2797,9 @@ export default function Analytics() {
                   <p className="text-sm text-muted-foreground">
                     Net cash for the week of {format(fvaWeekRange.start, "MMM d, yyyy")} – {format(fvaWeekRange.end, "MMM d, yyyy")}
                   </p>
+                  <p className="text-xs text-muted-foreground mt-1" data-testid="text-fva-provenance">
+                    Forecast values come live from the Cash Forecast tab (all entities). Past weeks show the latest current forecast, not a frozen historical snapshot.
+                  </p>
                 </div>
                 {renderCardPdfButton("Forecast vs Actual (Weekly)", "forecast-vs-actual")}
               </div>
@@ -2810,7 +2820,7 @@ export default function Analytics() {
                     if (!v) return;
                     const [y, m, d] = v.split("-").map(Number);
                     const picked = new Date(y, (m ?? 1) - 1, d ?? 1);
-                    setFvaWeekStart(format(startOfWeek(picked, { weekStartsOn: 1 }), "yyyy-MM-dd"));
+                    setFvaWeekStart(format(startOfWeek(picked, { weekStartsOn: 0 }), "yyyy-MM-dd"));
                   }}
                   className="w-[160px]"
                   data-testid="input-fva-week"
@@ -2830,8 +2840,8 @@ export default function Analytics() {
                   <SelectContent>
                     <SelectItem value="all">All categories</SelectItem>
                     {fvaRows.map((r) => (
-                      <SelectItem key={r.categoryId} value={String(r.categoryId)}>
-                        {r.categoryName}
+                      <SelectItem key={r.key} value={r.key}>
+                        {r.categoryName} ({r.isIncome ? "in" : "out"})
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -2839,9 +2849,13 @@ export default function Analytics() {
               </div>
             </div>
 
-            {!fvaHasChartData ? (
+            {liveForecast.isLoading ? (
               <p className="text-sm text-muted-foreground py-8 text-center">
-                No forecast or actual data for this week. Enter forecast amounts below to get started.
+                Loading live Cash Forecast…
+              </p>
+            ) : !fvaHasChartData ? (
+              <p className="text-sm text-muted-foreground py-8 text-center">
+                No forecast or actual data for this week. Forecast values come from the Cash Forecast tab — add AP, AR, recurring, or typed forecast data there.
               </p>
             ) : (
               <ResponsiveContainer width="100%" height={320}>
@@ -2867,10 +2881,10 @@ export default function Analytics() {
 
             <div className="mt-6">
               <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
-                <h4 className="text-sm font-semibold text-foreground">Edit forecasts for this week</h4>
+                <h4 className="text-sm font-semibold text-foreground">Forecast detail for this week</h4>
                 <Input
                   type="search"
-                  placeholder="Search categories to add..."
+                  placeholder="Search categories..."
                   value={fvaSearch}
                   onChange={(e) => setFvaSearch(e.target.value)}
                   className="w-[260px]"
@@ -2927,45 +2941,16 @@ export default function Analytics() {
                     {fvaFilteredRows.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
-                          No categories to show. Pick a category from the dropdown or add a forecast below.
+                          No categories to show for this week. Forecast lines come from the Cash Forecast tab.
                         </TableCell>
                       </TableRow>
                     ) : (
                       fvaFilteredRows.map((r) => {
-                        const draft = fvaForecastDrafts[r.categoryId];
-                        const currentValue = draft !== undefined ? draft : r.forecast ? String(r.forecast) : "";
                         return (
-                          <TableRow key={r.categoryId} data-testid={`fva-row-${r.categoryId}`}>
+                          <TableRow key={r.key} data-testid={`fva-row-${r.key}`}>
                             <TableCell className="font-medium">{r.categoryName}</TableCell>
-                            <TableCell className="text-right">
-                              <div className="flex items-center justify-end gap-2">
-                                <Input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={currentValue}
-                                  placeholder="0.00"
-                                  onChange={(e) =>
-                                    setFvaForecastDrafts((prev) => ({
-                                      ...prev,
-                                      [r.categoryId]: e.target.value,
-                                    }))
-                                  }
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter") handleSaveForecast(r.categoryId);
-                                  }}
-                                  className="w-[120px] text-right font-mono"
-                                  data-testid={`input-fva-forecast-${r.categoryId}`}
-                                />
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={draft === undefined || saveForecastMutation.isPending}
-                                  onClick={() => handleSaveForecast(r.categoryId)}
-                                  data-testid={`button-fva-save-${r.categoryId}`}
-                                >
-                                  Save
-                                </Button>
-                              </div>
+                            <TableCell className="text-right font-mono" data-testid={`text-fva-forecast-${r.key}`}>
+                              ${r.forecast.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                             </TableCell>
                             <TableCell className="text-right font-mono">
                               ${r.actual.toLocaleString(undefined, { minimumFractionDigits: 2 })}

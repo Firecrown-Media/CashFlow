@@ -12,7 +12,7 @@
  * cover the updated logic.
  */
 
-import { format, startOfMonth } from "date-fns";
+import { addDays, format, startOfMonth } from "date-fns";
 import { isExcludedArPub, isMotionMuseumCategory } from "./schema";
 import type {
   ApAging,
@@ -716,4 +716,122 @@ export function filterDataByEntity(opts: {
     .reduce((s, b) => s + (Number(b.amount) || 0), 0);
 
   return { apAging, arAging, manualOutflows, monthlyForecasts, creditCards, creditCardPayments, startingBalance };
+}
+
+// ---------------------------------------------------------------------------
+// Forecast input preprocessing helpers
+//
+// Pure mirrors of the Forecast.tsx useMemo preprocessing so other consumers
+// (e.g. the Analytics live forecast hook) derive the exact same engine inputs.
+// ---------------------------------------------------------------------------
+
+export interface CustomerHistoryLike {
+  customerName: string;
+  companyId: string | null;
+  avgDaysToPay: number;
+}
+
+/**
+ * Project each AR invoice's expected collection date from the customer's
+ * uploaded average days-to-pay (matched by company id first, then name;
+ * missing customers default to net 30).
+ */
+export function projectArCollectionDates<T extends ArAging>(
+  arRows: T[],
+  customerHistory: CustomerHistoryLike[],
+): Array<T & { projectedCollectionDate: Date; avgDaysToPay: number }> {
+  const byCompanyId = new Map<string, number>();
+  const byName = new Map<string, number>();
+  for (const ch of customerHistory) {
+    const cid = ch.companyId?.trim().toLowerCase();
+    if (cid) byCompanyId.set(cid, ch.avgDaysToPay);
+    byName.set(normalizeKey(ch.customerName), ch.avgDaysToPay);
+  }
+  return arRows.map(ar => {
+    const cid = ar.companyId?.trim().toLowerCase();
+    const avgDaysToPay =
+      (cid ? byCompanyId.get(cid) : undefined) ??
+      byName.get(normalizeKey(ar.customerName)) ??
+      30;
+    const projectedCollectionDate = addDays(parseLocalDate(ar.invoiceDate), avgDaysToPay);
+    return { ...ar, projectedCollectionDate, avgDaysToPay };
+  });
+}
+
+/**
+ * Dollar-weighted profile of WHERE in a month customers' payments land
+ * (avg days-to-pay mod 30), each customer weighted by their open AR.
+ * Used to spread Expected AR Collections across a month's weeks.
+ */
+export function buildPayDayWeights(
+  customerHistory: CustomerHistoryLike[],
+  arRows: Pick<ArAging, "companyId" | "customerName" | "amount">[],
+): Array<{ day: number; weight: number }> {
+  if (customerHistory.length === 0) return [];
+  const arByCompanyId = new Map<string, number>();
+  const arByName = new Map<string, number>();
+  for (const ar of arRows) {
+    const amt = Number(ar.amount) || 0;
+    if (amt <= 0) continue;
+    const cid = ar.companyId?.trim().toLowerCase();
+    if (cid) arByCompanyId.set(cid, (arByCompanyId.get(cid) || 0) + amt);
+    const nk = normalizeKey(ar.customerName);
+    arByName.set(nk, (arByName.get(nk) || 0) + amt);
+  }
+  return customerHistory.map(ch => {
+    const raw = ((ch.avgDaysToPay % 30) + 30) % 30;
+    const day = raw === 0 ? 30 : raw;
+    const cid = ch.companyId?.trim().toLowerCase();
+    const weight =
+      (cid ? arByCompanyId.get(cid) : undefined) ??
+      arByName.get(normalizeKey(ch.customerName)) ??
+      1; // customers without current open AR still count, just lightly
+    return { day, weight };
+  });
+}
+
+/**
+ * Expected AR collections by "YYYY-MM" month: each billing month's amount is
+ * spread across future months by the saved collection percentages (offset 0 =
+ * the billing month itself); past collection months fold into the current one.
+ */
+export function buildBillingCollectionsByMonth(
+  expectedBillings: Array<{ month: string; amount: string | number }>,
+  collectionRates: Array<{ monthOffset: number; percent: string | number }>,
+  now: Date = new Date(),
+): Map<string, number> {
+  const map = new Map<string, number>();
+  if (expectedBillings.length === 0 || collectionRates.length === 0) return map;
+  const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  for (const b of expectedBillings) {
+    const m = (b.month || "").match(/^(\d{4})-(\d{2})$/);
+    if (!m) continue;
+    const amount = Number(b.amount);
+    if (!(amount > 0)) continue;
+    for (const r of collectionRates) {
+      const pct = Number(r.percent);
+      if (!(pct > 0)) continue;
+      const d = new Date(+m[1], +m[2] - 1 + r.monthOffset, 1);
+      let key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      if (key < currentKey) key = currentKey;
+      map.set(key, (map.get(key) || 0) + (amount * pct) / 100);
+    }
+  }
+  return map;
+}
+
+/**
+ * Group typed forecast rows by Sunday week-start key (stored in `month`),
+ * ignoring stale legacy "YYYY-MM" rows.
+ */
+export function groupTypedForecastsByWeek<T extends Pick<MonthlyForecast, "month">>(
+  rows: T[],
+): Map<string, T[]> {
+  const m = new Map<string, T[]>();
+  for (const f of rows) {
+    if (!isWeekKey(f.month)) continue;
+    if (!m.has(f.month)) m.set(f.month, []);
+    m.get(f.month)!.push(f);
+  }
+  return m;
 }
