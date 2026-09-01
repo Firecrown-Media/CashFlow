@@ -200,7 +200,8 @@ export default function Dashboard() {
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "this-year" | "last-year" | "last-30" | "last-90">("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "this-year" | "last-year" | "last-30" | "last-90" | "custom">("all");
+  const [customDate, setCustomDate] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 500;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -284,6 +285,18 @@ export default function Dashboard() {
       let startDate: Date;
       
       switch (dateFilter) {
+        case "custom":
+          if (customDate) {
+            filtered = filtered.filter(t => {
+              const transactionDate = new Date(t.date);
+              const year = transactionDate.getFullYear();
+              const month = String(transactionDate.getMonth() + 1).padStart(2, "0");
+              const day = String(transactionDate.getDate()).padStart(2, "0");
+              return `${year}-${month}-${day}` === customDate;
+            });
+          }
+          startDate = new Date(0);
+          break;
         case "this-week":
           startDate = new Date(now);
           startDate.setDate(now.getDate() - now.getDay());
@@ -336,7 +349,7 @@ export default function Dashboard() {
           startDate = new Date(0);
       }
       
-      if (dateFilter !== "last-month" && dateFilter !== "last-week" && dateFilter !== "last-year") {
+      if (dateFilter !== "last-month" && dateFilter !== "last-week" && dateFilter !== "last-year" && dateFilter !== "custom") {
         filtered = filtered.filter(t => new Date(t.date) >= startDate);
       }
     }
@@ -394,12 +407,12 @@ export default function Dashboard() {
       if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
       return 0;
     });
-  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, categoryFilter, dateFilter, suggestedCategories]);
+  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, categoryFilter, dateFilter, customDate, suggestedCategories]);
 
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, categoryFilter, dateFilter, sortField, sortDirection]);
+  }, [searchTerm, statusFilter, categoryFilter, dateFilter, customDate, sortField, sortDirection]);
 
   // Paginated transactions
   const totalPages = Math.ceil(filteredTransactions.length / ITEMS_PER_PAGE);
@@ -933,8 +946,19 @@ export default function Dashboard() {
                 <SelectItem value="last-year">Last Year</SelectItem>
                 <SelectItem value="last-30">Last 30 Days</SelectItem>
                 <SelectItem value="last-90">Last 90 Days</SelectItem>
+                <SelectItem value="custom">Custom Date</SelectItem>
               </SelectContent>
             </Select>
+            {dateFilter === "custom" && (
+              <Input
+                type="date"
+                value={customDate}
+                onChange={(event) => setCustomDate(event.target.value)}
+                className="w-[160px]"
+                aria-label="Custom transaction date"
+                data-testid="input-filter-custom-date"
+              />
+            )}
           </div>
           
           <Table>
