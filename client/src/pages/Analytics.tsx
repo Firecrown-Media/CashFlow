@@ -9,7 +9,7 @@ import { useCategories } from "@/hooks/use-categories";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown, Download, Plus, Trash2, Pencil, Upload } from "lucide-react";
+import { Loader2, AlertCircle, X, ArrowUp, ArrowDown, ArrowUpDown, Download, Plus, Trash2, Pencil, Upload, ChevronDown } from "lucide-react";
 import { PnlImportDialog } from "@/components/PnlImportDialog";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -18,9 +18,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { Subsidiary, Transaction, MonthlyCashBalance, PnlEntry, Category } from "@shared/schema";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { Subsidiary, Transaction, MonthlyCashBalance, PnlEntry, Category, Entity } from "@shared/schema";
 import { useLiveWeeklyForecast } from "@/hooks/use-live-forecast";
 import { normalizeKey } from "@shared/forecast-engine";
+import { matchesSubsidiaryFilter, resolveEntityFilterForSubsidiary, computeCvpYtdNetCash, computeMonthlyCashFlows } from "@shared/analytics-scope";
 
 type MonthlyCashPoint = {
   month: string;
@@ -48,6 +51,7 @@ export default function Analytics() {
   const { data: transactions, isLoading, error } = useTransactions();
   const { data: categories } = useCategories();
   const { data: subsidiaries } = useQuery<Subsidiary[]>({ queryKey: ["/api/subsidiaries"] });
+  const { data: forecastEntities } = useQuery<Entity[]>({ queryKey: ["/api/entities"] });
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [datePreset, setDatePreset] = useState<string>("all");
@@ -207,9 +211,30 @@ export default function Analytics() {
     );
   };
 
-  // Live weekly Cash Forecast (all entities), computed by the same shared
-  // engine the Cash Forecast tab uses. Replaces the old manual weekly entry.
-  const liveForecast = useLiveWeeklyForecast("all");
+  // Live weekly Cash Forecast, computed by the same shared engine the Cash
+  // Forecast tab uses. Scoped to the entity that matches the selected
+  // subsidiary (by normalized name); falls back to all entities when no
+  // unambiguous match exists (indicated in the card copy).
+  const fvaEntityScope = useMemo(
+    () => resolveEntityFilterForSubsidiary(subsidiaryFilter, subsidiaries ?? [], forecastEntities ?? []),
+    [subsidiaryFilter, subsidiaries, forecastEntities],
+  );
+  const liveForecast = useLiveWeeklyForecast(fvaEntityScope ?? "all");
+
+  // Label describing the active subsidiary scope, used by card copy.
+  const selectedSubsidiaryName = useMemo(() => {
+    if (subsidiaryFilter === "all") return null;
+    if (subsidiaryFilter === "none") return "No Subsidiary";
+    const ids = subsidiaryFilter.split(",").map(Number);
+    const names = subsidiaries?.filter((s) => ids.includes(s.id)).map((s) => s.name) ?? [];
+    return names.length > 2 ? `${names.length} subsidiaries` : names.join(" and ") || null;
+  }, [subsidiaryFilter, subsidiaries]);
+  const fvaForecastEntityName = useMemo(() => {
+    if (fvaEntityScope === "all" || fvaEntityScope == null) return null;
+    const ids = Array.isArray(fvaEntityScope) ? fvaEntityScope : [fvaEntityScope];
+    const names = forecastEntities?.filter((e) => ids.includes(e.id)).map((e) => e.name) ?? [];
+    return names.length > 2 ? `${names.length} entities` : names.join(" and ") || null;
+  }, [fvaEntityScope, forecastEntities]);
   const fvaPeriod = liveForecast.periodByWeek.get(fvaWeekStart);
 
   const fvaWeekRange = useMemo(() => {
@@ -238,6 +263,7 @@ export default function Analytics() {
     if (!transactions) return result;
     for (const t of transactions) {
       if (!txnInFvaWeek(t.date)) continue;
+      if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) continue;
       if (t.categoryId != null && fvaExcludedCategoryIds.has(t.categoryId)) continue;
       const key = t.categoryId ?? uncategorizedKey;
       const entry = result.get(key) ?? { inflow: 0, outflow: 0 };
@@ -247,7 +273,7 @@ export default function Analytics() {
       result.set(key, entry);
     }
     return result;
-  }, [transactions, fvaWeekStart, fvaExcludedCategoryIds]);
+  }, [transactions, fvaWeekStart, fvaExcludedCategoryIds, subsidiaryFilter]);
 
   // Classify each category as income (inflow) or expense (outflow) based on
   // the sign / type of its historical transactions. Used to flip variance
@@ -351,6 +377,7 @@ export default function Analytics() {
     if (transactions) {
       for (const t of transactions) {
         if (!txnInFvaWeek(t.date)) continue;
+        if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) continue;
         if (t.categoryId != null && fvaExcludedCategoryIds.has(t.categoryId)) continue;
         const amt = Number(t.amount);
         if (t.type === "inflow" || amt > 0) actualIn += Math.abs(amt);
@@ -365,7 +392,7 @@ export default function Analytics() {
       netForecast: forecastIn - forecastOut,
       netActual: actualIn - actualOut,
     };
-  }, [fvaRows, transactions, fvaWeekStart, fvaExcludedCategoryIds]);
+  }, [fvaRows, transactions, fvaWeekStart, fvaExcludedCategoryIds, subsidiaryFilter]);
 
   const fvaFilteredRows = useMemo(() => {
     let rows = fvaRows;
@@ -710,13 +737,7 @@ export default function Analytics() {
       // Exclude inflows (positive amounts) from the line of credit category
       if (isLineOfCreditInflow(t)) return false;
       // Filter by subsidiary
-      if (subsidiaryFilter !== "all") {
-        if (subsidiaryFilter === "none") {
-          if (t.subsidiaryId !== null) return false;
-        } else {
-          if (t.subsidiaryId !== parseInt(subsidiaryFilter)) return false;
-        }
-      }
+      if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) return false;
       return true;
     });
   }, [transactions, startDate, endDate, categories, subsidiaryFilter, lineOfCreditCategoryIds]);
@@ -902,6 +923,7 @@ export default function Analytics() {
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName === "internal" || categoryName === "owners loan" || categoryName === "motion museum") return false;
       if (isLineOfCreditInflow(t)) return false;
+      if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) return false;
       return true;
     });
     
@@ -932,13 +954,14 @@ export default function Analytics() {
       trailing4WeeksAvgDailyInflow: parseFloat((trailing4WeeksInflow / 28).toFixed(2)),
       trailing4WeeksAvgDailyOutflow: parseFloat((trailing4WeeksOutflow / 28).toFixed(2)),
     };
-  }, [filteredTransactions, categories, transactions]);
+  }, [filteredTransactions, categories, transactions, subsidiaryFilter]);
 
   const allTimeMonthlyData = useMemo(() => {
     const excludedCategories = ["internal", "owners loan", "motion museum"];
     const monthMap = new Map<string, { inflow: number; outflow: number; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
 
     (transactions ?? []).forEach((t) => {
+      if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) return;
       const categoryName = categories?.find(c => c.id === t.categoryId)?.name?.toLowerCase();
       if (categoryName && excludedCategories.includes(categoryName)) return;
       if (isLineOfCreditInflow(t)) return;
@@ -993,7 +1016,7 @@ export default function Analytics() {
     }
 
     return filled;
-  }, [transactions, categories, balancesByMonth]);
+  }, [transactions, categories, balancesByMonth, subsidiaryFilter]);
 
   // Years present in the transaction history, plus the two selected years, so the
   // dropdowns always offer valid options even before any data is loaded.
@@ -1018,6 +1041,7 @@ export default function Analytics() {
     ]);
 
     (transactions ?? []).forEach((t) => {
+      if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) return;
       const d = new Date(t.date);
       const year = d.getUTCFullYear();
       const bucket = perYear.get(year);
@@ -1056,13 +1080,14 @@ export default function Analytics() {
         currTxns: curr.outflowTxns,
       },
     ];
-  }, [transactions, categories, yoyThroughMonth, yoyCurrentYear, yoyPriorYear]);
+  }, [transactions, categories, yoyThroughMonth, yoyCurrentYear, yoyPriorYear, subsidiaryFilter]);
 
   const locMonthlyData = useMemo(() => {
     if (!transactions || transactions.length === 0) return [];
 
     const monthMap = new Map<string, { proceeds: number; paydowns: number; date: Date; proceedsTxns: Transaction[]; paydownTxns: Transaction[] }>();
     transactions.forEach((t) => {
+      if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) return;
       const inflow = isLineOfCreditInflow(t);
       const outflow = isLineOfCreditOutflow(t);
       if (!inflow && !outflow) return;
@@ -1104,7 +1129,7 @@ export default function Analytics() {
     }
 
     return filled;
-  }, [transactions, lineOfCreditCategoryIds]);
+  }, [transactions, lineOfCreditCategoryIds, subsidiaryFilter]);
 
   const locTotalProceeds = useMemo(
     () => locMonthlyData.reduce((sum, m) => sum + m.proceeds, 0),
@@ -1122,6 +1147,7 @@ export default function Analytics() {
     const monthMap = new Map<string, { inflow: number; outflow: number; date: Date; inflowTxns: Transaction[]; outflowTxns: Transaction[] }>();
     transactions.forEach((t) => {
       if (!isMotionMuseum(t)) return;
+      if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) return;
       const monthStart = startOfMonth(new Date(t.date));
       const key = format(monthStart, "yyyy-MM");
       if (!monthMap.has(key)) {
@@ -1164,7 +1190,7 @@ export default function Analytics() {
     }
 
     return filled;
-  }, [transactions, motionMuseumCategoryIds]);
+  }, [transactions, motionMuseumCategoryIds, subsidiaryFilter]);
 
   const cvpRows = useMemo(() => {
     const cashByCategory = new Map<number, number>();
@@ -1173,6 +1199,7 @@ export default function Analytics() {
         const d = new Date(t.date);
         const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
         if (key !== cvpMonth) continue;
+        if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) continue;
         if (t.categoryId == null) continue;
         if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
         if (isLineOfCreditInflow(t)) continue;
@@ -1206,7 +1233,7 @@ export default function Analytics() {
         };
       })
       .sort((a, b) => a.categoryName.localeCompare(b.categoryName));
-  }, [transactions, categories, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
+  }, [transactions, categories, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds, subsidiaryFilter]);
 
   const cvpVisibleRows = useMemo(() => {
     const q = cvpSearch.trim().toLowerCase();
@@ -1225,6 +1252,7 @@ export default function Analytics() {
         if (d.getUTCFullYear() !== year) continue;
         const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
         if (key > cvpMonth) continue;
+        if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) continue;
         if (t.categoryId == null) continue;
         if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
         if (isLineOfCreditInflow(t)) continue;
@@ -1239,7 +1267,7 @@ export default function Analytics() {
       pnlMap.set(p.categoryId, (pnlMap.get(p.categoryId) ?? 0) + Math.abs(Number(p.amount)));
     });
     return { cashMap, pnlMap, year };
-  }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
+  }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, lineOfCreditCategoryIds, subsidiaryFilter]);
 
   const CVP_YTD_VARIANCE_THRESHOLD = 100_000;
 
@@ -1302,6 +1330,7 @@ export default function Analytics() {
         const d = new Date(t.date);
         const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
         if (key !== cvpMonth) continue;
+        if (!matchesSubsidiaryFilter(t.subsidiaryId, subsidiaryFilter)) continue;
         if (t.categoryId == null) continue;
         if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
         if (isLineOfCreditInflow(t)) continue;
@@ -1314,7 +1343,7 @@ export default function Analytics() {
       pnl += sign * r.pnl;
     }
     return { cash, pnl, variance: cash - pnl };
-  }, [transactions, cvpMonth, cvpVisibleRows, fvaCategoryIsIncome, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
+  }, [transactions, cvpMonth, cvpVisibleRows, fvaCategoryIsIncome, fvaExcludedCategoryIds, lineOfCreditCategoryIds, subsidiaryFilter]);
 
   const shiftCvpMonth = (delta: number) => {
     const [y, m] = cvpMonth.split("-").map(Number);
@@ -1349,45 +1378,28 @@ export default function Analytics() {
   const cvpYtdTotals = useMemo(() => {
     // Cash uses actual transaction sign (matches Period Summary). P&L uses
     // category-type sign because P&L entries are stored as magnitudes.
-    let cash = 0;
-    if (transactions) {
-      for (const t of transactions) {
-        const d = new Date(t.date);
-        if (d.getUTCFullYear() !== cvpYtdByCategory.year) continue;
-        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-        if (key > cvpMonth) continue;
-        if (t.categoryId == null) continue;
-        if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
-        if (isLineOfCreditInflow(t)) continue;
-        cash += Number(t.amount);
-      }
-    }
+    const cash = computeCvpYtdNetCash(transactions ?? [], cvpMonth, {
+      subsidiaryFilter,
+      excludedCategoryIds: fvaExcludedCategoryIds,
+      isExcludedTxn: (t) => isLineOfCreditInflow(t as Transaction),
+    });
     let pnl = 0;
     cvpYtdByCategory.pnlMap.forEach((v, id) => {
       const sign = fvaCategoryIsIncome.get(id) ? 1 : -1;
       pnl += sign * v;
     });
     return { cash, pnl, variance: cash - pnl, year: cvpYtdByCategory.year };
-  }, [transactions, cvpMonth, cvpYtdByCategory, fvaCategoryIsIncome, fvaExcludedCategoryIds, lineOfCreditCategoryIds]);
+  }, [transactions, cvpMonth, cvpYtdByCategory, fvaCategoryIsIncome, fvaExcludedCategoryIds, lineOfCreditCategoryIds, subsidiaryFilter]);
 
   // Month-over-month Cash vs P&L variance: for every month that has P&L
   // entries or cash activity, compute inflow/outflow/net variance
   // (Cash − P&L) using the same exclusion rules as the CVP card.
   const cvpMonthlyVariance = useMemo(() => {
-    const cashIn = new Map<string, number>();
-    const cashOut = new Map<string, number>();
-    if (transactions) {
-      for (const t of transactions) {
-        if (t.categoryId == null) continue;
-        if (fvaExcludedCategoryIds.has(t.categoryId)) continue;
-        if (isLineOfCreditInflow(t)) continue;
-        const d = new Date(t.date);
-        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-        const amt = Number(t.amount);
-        if (amt >= 0) cashIn.set(key, (cashIn.get(key) ?? 0) + amt);
-        else cashOut.set(key, (cashOut.get(key) ?? 0) + Math.abs(amt));
-      }
-    }
+    const { cashIn, cashOut } = computeMonthlyCashFlows(transactions ?? [], {
+      subsidiaryFilter,
+      excludedCategoryIds: fvaExcludedCategoryIds,
+      isExcludedTxn: (t) => isLineOfCreditInflow(t as Transaction),
+    });
     const pnlIn = new Map<string, number>();
     const pnlOut = new Map<string, number>();
     for (const p of allPnlEntries) {
@@ -1424,7 +1436,7 @@ export default function Analytics() {
         netVariance: parseFloat((ci - co - (pi - po)).toFixed(2)),
       };
     });
-  }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, fvaCategoryIsIncome, lineOfCreditCategoryIds]);
+  }, [transactions, allPnlEntries, cvpMonth, fvaExcludedCategoryIds, fvaCategoryIsIncome, lineOfCreditCategoryIds, subsidiaryFilter]);
 
   type CvpRollupDetailRow = {
     categoryId: number;
@@ -1708,20 +1720,54 @@ export default function Analytics() {
             </div>
             <div className="flex flex-col gap-2">
               <label className="text-sm font-medium text-foreground">Subsidiary</label>
-              <Select value={subsidiaryFilter} onValueChange={setSubsidiaryFilter}>
-                <SelectTrigger className="w-[160px]" data-testid="select-subsidiary-filter">
-                  <SelectValue placeholder="All subsidiaries" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Subsidiaries</SelectItem>
-                  <SelectItem value="none">No Subsidiary</SelectItem>
-                  {subsidiaries?.map((s) => (
-                    <SelectItem key={s.id} value={String(s.id)}>
-                      {s.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" className="w-[190px] justify-between font-normal" data-testid="select-subsidiary-filter">
+                    <span className="truncate">{selectedSubsidiaryName ?? "All Subsidiaries"}</span>
+                    <ChevronDown className="h-4 w-4 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-[240px] p-2">
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
+                    onClick={() => setSubsidiaryFilter("all")}
+                  >
+                    <Checkbox checked={subsidiaryFilter === "all"} />
+                    All Subsidiaries
+                  </button>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
+                    onClick={() => setSubsidiaryFilter("none")}
+                  >
+                    <Checkbox checked={subsidiaryFilter === "none"} />
+                    No Subsidiary
+                  </button>
+                  {subsidiaries?.map((s) => {
+                    const selected = subsidiaryFilter !== "all" && subsidiaryFilter !== "none"
+                      && subsidiaryFilter.split(",").includes(String(s.id));
+                    return (
+                      <button
+                        type="button"
+                        key={s.id}
+                        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent"
+                        onClick={() => {
+                          const current = subsidiaryFilter === "all" || subsidiaryFilter === "none"
+                            ? [] : subsidiaryFilter.split(",");
+                          const next = selected
+                            ? current.filter((id) => id !== String(s.id))
+                            : [...current, String(s.id)];
+                          setSubsidiaryFilter(next.length ? next.join(",") : "all");
+                        }}
+                      >
+                        <Checkbox checked={selected} />
+                        <span className="truncate">{s.name}</span>
+                      </button>
+                    );
+                  })}
+                </PopoverContent>
+              </Popover>
             </div>
             <div className="flex flex-col gap-2">
               <label className="text-sm font-medium text-foreground">Start Date</label>
@@ -1776,7 +1822,7 @@ export default function Analytics() {
             <div className="mb-6 flex items-start justify-between gap-4">
               <div>
                 <h3 className="text-lg font-semibold text-foreground mb-2">Trailing 4 Weeks Report</h3>
-                <p className="text-sm text-muted-foreground">Inflows and outflows for the past 4 weeks (always current)</p>
+                <p className="text-sm text-muted-foreground">Inflows and outflows for the past 4 weeks (always current, follows the subsidiary filter)</p>
               </div>
               {renderCardPdfButton("Trailing 4 Weeks Report", "trailing-4-weeks")}
             </div>
@@ -1910,7 +1956,7 @@ export default function Analytics() {
             <div className="mb-6 flex items-start justify-between gap-4">
               <div>
                 <h3 className="text-lg font-semibold text-foreground mb-2">All-Time Cash Activity</h3>
-                <p className="text-sm text-muted-foreground">Monthly inflows and outflows across the entire transaction history (click a dot to view transactions, ignores filters above)</p>
+                <p className="text-sm text-muted-foreground">Monthly inflows and outflows across the entire transaction history (click a dot to view transactions, ignores the date filter but follows the subsidiary filter)</p>
               </div>
               {renderCardPdfButton("All-Time Cash Activity", "all-time-cash")}
             </div>
@@ -1982,6 +2028,11 @@ export default function Analytics() {
                 <div>
                   <h4 className="text-sm font-semibold text-foreground">Month-End Cash Balances</h4>
                   <p className="text-xs text-muted-foreground">Enter the cash balance at the end of each month to plot it on the chart above.</p>
+                  {selectedSubsidiaryName && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400" data-testid="text-balances-all-subs-note">
+                      Month-end balances are company-wide (all subsidiaries) — they are not filtered to {selectedSubsidiaryName}.
+                    </p>
+                  )}
                 </div>
               </div>
               <div className="flex flex-wrap items-end gap-2 mb-3">
@@ -2076,7 +2127,7 @@ export default function Analytics() {
               <div>
                 <h3 className="text-lg font-semibold text-foreground mb-2">Year-over-Year YTD Comparison</h3>
                 <p className="text-sm text-muted-foreground">
-                  Compare year-to-date inflows and outflows between two years through a chosen month (click a bar to view transactions, ignores filters above)
+                  Compare year-to-date inflows and outflows between two years through a chosen month (click a bar to view transactions, ignores the date filter but follows the subsidiary filter)
                 </p>
               </div>
               {renderCardPdfButton("Year-over-Year YTD Comparison", "yoy-comparison")}
@@ -2342,6 +2393,11 @@ export default function Analytics() {
                     Cash received (or paid out) per category in {cvpMonthLabel}, side-by-side with the P&L amount you booked for that category.
                     Enter the P&L numbers in the table below. Excludes internal transfers, owner's loan, Motion Museum, and line-of-credit draws.
                   </p>
+                  {selectedSubsidiaryName && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-1" data-testid="text-cvp-all-subs-note">
+                      Cash figures are filtered to {selectedSubsidiaryName}, but P&L amounts are company-wide (all subsidiaries) — they have no subsidiary assignment, so variances compare different scopes.
+                    </p>
+                  )}
                 </div>
                 {renderCardPdfButton("Actual Cash vs P&L by Category", "cash-vs-pnl")}
               </div>
@@ -2798,8 +2854,13 @@ export default function Analytics() {
                     Net cash for the week of {format(fvaWeekRange.start, "MMM d, yyyy")} – {format(fvaWeekRange.end, "MMM d, yyyy")}
                   </p>
                   <p className="text-xs text-muted-foreground mt-1" data-testid="text-fva-provenance">
-                    Forecast values come live from the Cash Forecast tab (all entities). Past weeks show the latest current forecast, not a frozen historical snapshot.
+                    Forecast values come live from the Cash Forecast tab ({fvaForecastEntityName ?? "all entities"}). Past weeks show the latest current forecast, not a frozen historical snapshot.
                   </p>
+                  {selectedSubsidiaryName && !fvaForecastEntityName && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-1" data-testid="text-fva-scope-note">
+                      No forecast entity matches {selectedSubsidiaryName}, so the forecast side shows all entities while actuals are filtered to {selectedSubsidiaryName}.
+                    </p>
+                  )}
                 </div>
                 {renderCardPdfButton("Forecast vs Actual (Weekly)", "forecast-vs-actual")}
               </div>
