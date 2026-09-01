@@ -199,6 +199,7 @@ export default function Dashboard() {
   const [sortField, setSortField] = useState<"date" | "description" | "amount" | "category" | "subsidiary" | "status">("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "this-year" | "last-year" | "last-30" | "last-90">("all");
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 500;
@@ -348,6 +349,13 @@ export default function Dashboard() {
         t.status === "uncategorized" && suggestedCategories.get(t.id) !== null
       );
     }
+
+    // Apply category filter after the status filter so it composes with date,
+    // search, and status rather than replacing those selections.
+    if (categoryFilter !== "all") {
+      const categoryId = Number(categoryFilter);
+      filtered = filtered.filter(t => t.categoryId === categoryId);
+    }
     
     return filtered.sort((a, b) => {
       let aVal: any;
@@ -386,12 +394,12 @@ export default function Dashboard() {
       if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
       return 0;
     });
-  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, dateFilter, suggestedCategories]);
+  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, categoryFilter, dateFilter, suggestedCategories]);
 
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, dateFilter, sortField, sortDirection]);
+  }, [searchTerm, statusFilter, categoryFilter, dateFilter, sortField, sortDirection]);
 
   // Paginated transactions
   const totalPages = Math.ceil(filteredTransactions.length / ITEMS_PER_PAGE);
@@ -896,6 +904,19 @@ export default function Dashboard() {
                 <SelectItem value="all">All Statuses</SelectItem>
                 <SelectItem value="uncategorized">Uncategorized Only</SelectItem>
                 <SelectItem value="with-suggestions">With Suggestions</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger className="w-[200px]" data-testid="select-filter-category">
+                <SelectValue placeholder="Filter by category..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Categories</SelectItem>
+                {categories?.map((category) => (
+                  <SelectItem key={category.id} value={String(category.id)}>
+                    {category.name}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
             <Select value={dateFilter} onValueChange={(val) => setDateFilter(val as typeof dateFilter)}>

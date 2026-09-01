@@ -2970,10 +2970,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   )}
 
                   {!breakdownVendor && (
-                  <TableRow aria-hidden="true" className="h-3 border-0 hover:bg-transparent">
+                  <TableRow aria-hidden="true" className="h-6 border-0 bg-white hover:bg-white">
                     <TableCell
                       colSpan={breakdownData.length + 2}
-                      className="h-3 border-0 bg-background p-0"
+                      className="h-6 border-0 bg-white p-0"
                     />
                   </TableRow>
                   )}
