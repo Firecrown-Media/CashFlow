@@ -2969,6 +2969,59 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   </TableRow>
                   )}
 
+                  {!breakdownVendor && (
+                  <TableRow className="bg-blue-50/60 dark:bg-blue-950/20 font-semibold" data-testid="row-available-credit">
+                    <TableCell className="sticky left-0 bg-blue-50 dark:bg-blue-950 z-10">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Available Credit</span>
+                        <Link href="/available-credit" className="text-xs font-normal text-primary hover:underline">
+                          Manage
+                        </Link>
+                      </div>
+                    </TableCell>
+                    {breakdownData.map((_, i) => {
+                      const available = availableCreditData[i]?.totalAvailable ?? 0;
+                      return (
+                        <TableCell key={i} className={`text-right font-mono font-bold ${available < 0 ? "text-destructive" : "text-blue-700 dark:text-blue-300"}`}>
+                          {fmt(available)}
+                        </TableCell>
+                      );
+                    })}
+                    <TableCell
+                      className={`${totalCellCls} font-bold text-blue-700 dark:text-blue-300`}
+                      data-testid="total-available-credit"
+                    >
+                      {fmt(availableCreditData[availableCreditData.length - 1]?.totalAvailable ?? 0)}
+                    </TableCell>
+                  </TableRow>
+                  )}
+
+                  {!breakdownVendor && (
+                  <TableRow className="border-b-2 bg-blue-100/70 dark:bg-blue-950/35 font-semibold" data-testid="row-ending-balance-including-credit">
+                    <TableCell className="sticky left-0 bg-blue-100 dark:bg-blue-950 z-10">Ending Balance Incl. Credit</TableCell>
+                    {breakdownData.map((p, i) => {
+                      const combined = p.endingBalance + (availableCreditData[i]?.totalAvailable ?? 0);
+                      return (
+                        <TableCell key={i} className={`text-right font-mono font-bold ${combined >= 0 ? "text-foreground" : "text-destructive"}`}>
+                          {fmt(combined)}
+                        </TableCell>
+                      );
+                    })}
+                    {(() => {
+                      const lastPeriod = breakdownData[breakdownData.length - 1];
+                      const finalCombined = lastPeriod.endingBalance + (availableCreditData[availableCreditData.length - 1]?.totalAvailable ?? 0);
+                      return (
+                        <TableCell
+                          className={`${totalCellCls} font-bold ${finalCombined >= 0 ? "text-foreground" : "text-destructive"}`}
+                          data-testid="total-ending-balance-including-credit"
+                        >
+                          {fmt(finalCombined)}
+                        </TableCell>
+                      );
+                    })()}
+                  </TableRow>
+                  )}
+
                 </TableBody>
               </table>
               </div>
@@ -2976,50 +3029,6 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               })()}
             </div>
             )}
-          </Card>
-        )}
-
-        {forecastData.length > 0 && (
-          <Card className="p-4" data-testid="card-available-credit-forecast">
-            <div className="flex items-start justify-between gap-4 mb-3">
-              <div>
-                <h3 className="font-semibold">Available Credit</h3>
-                <p className="text-xs text-muted-foreground">
-                  Unused credit is borrowing capacity, not cash, and is not included in the cash forecast above.
-                </p>
-              </div>
-              <Link href="/available-credit">
-                <Button variant="outline" size="sm">Manage available credit</Button>
-              </Link>
-            </div>
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Period</TableHead>
-                    <TableHead className="text-right">Total Available Credit</TableHead>
-                    <TableHead className="text-right">Ending Balance Incl. Credit</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {availableCreditData.map((credit, index) => {
-                    const period = forecastData[index];
-                    const combined = period.endingBalance + credit.totalAvailable;
-                    return (
-                      <TableRow key={credit.key} data-testid={`row-available-credit-${credit.key}`}>
-                        <TableCell className="font-medium">{period.periodLabel}</TableCell>
-                        <TableCell className={`text-right font-mono ${credit.totalAvailable < 0 ? "text-destructive" : "text-green-600 dark:text-green-400"}`}>
-                          ${credit.totalAvailable.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </TableCell>
-                        <TableCell className={`text-right font-mono font-semibold ${combined < 0 ? "text-destructive" : "text-foreground"}`}>
-                          ${combined.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
           </Card>
         )}
 
