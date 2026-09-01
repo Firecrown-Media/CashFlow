@@ -116,6 +116,7 @@ export const APP_PAGES = [
   { key: "ar-aging", label: "AR Aging" },
   { key: "ap-aging", label: "AP Aging" },
   { key: "ap-priority", label: "AP Priority" },
+  { key: "available-credit", label: "Available Credit" },
   { key: "motion-museum", label: "Motion Museum" },
   { key: "categories", label: "Categories" },
   { key: "rules", label: "Rules engine" },
@@ -486,6 +487,54 @@ export const mmLocDraws = pgTable("mm_loc_draws", {
   type: text("type").notNull().default("draw"), // "draw" | "repayment"
   note: text("note"),
 });
+
+// Lines of credit (general, entity-scoped). The legacy Motion Museum LOC
+// (mm_loc_settings + mm_loc_draws) is migrated into these tables on startup —
+// see server/routes.ts migrateMotionMuseumLoc(). Drawn = sum(draws) −
+// sum(repayments); available = limit − drawn.
+export const linesOfCredit = pgTable("lines_of_credit", {
+  id: serial("id").primaryKey(),
+  // Owning entity (null = default entity).
+  entityId: integer("entity_id"),
+  name: text("name").notNull(),
+  creditLimit: numeric("credit_limit").notNull().default("0"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const locEntries = pgTable("loc_entries", {
+  id: serial("id").primaryKey(),
+  locId: integer("loc_id").notNull(),
+  date: text("date").notNull(), // YYYY-MM-DD
+  amount: numeric("amount").notNull(),
+  type: text("type").notNull().default("draw"), // "draw" | "repayment"
+  note: text("note"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// One-row-per-completed-migration markers (key = migration id). Keeps startup
+// data migrations idempotent even if the migrated rows are later renamed or
+// deleted by the user.
+export const migrationFlags = pgTable("migration_flags", {
+  key: text("key").primaryKey(),
+  completedAt: timestamp("completed_at").defaultNow(),
+});
+
+export const insertLineOfCreditSchema = createInsertSchema(linesOfCredit).omit({ id: true, createdAt: true }).extend({
+  name: z.string().min(1, "Name is required"),
+  creditLimit: z.string().or(z.number()).transform(val => val.toString()),
+  entityId: z.number().int().nullable().optional(),
+});
+export const insertLocEntrySchema = createInsertSchema(locEntries).omit({ id: true, createdAt: true }).extend({
+  locId: z.number().int(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
+  amount: z.string().or(z.number()).transform(val => val.toString()).refine(val => Number(val) > 0, "Amount must be greater than 0"),
+  type: z.enum(["draw", "repayment"]).default("draw"),
+  note: z.string().optional().nullable(),
+});
+export type LineOfCredit = typeof linesOfCredit.$inferSelect;
+export type InsertLineOfCredit = z.infer<typeof insertLineOfCreditSchema>;
+export type LocEntry = typeof locEntries.$inferSelect;
+export type InsertLocEntry = z.infer<typeof insertLocEntrySchema>;
 
 // Month-end cash balances (one row per month)
 export const monthlyCashBalances = pgTable("monthly_cash_balances", {

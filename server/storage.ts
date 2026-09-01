@@ -22,6 +22,9 @@ import {
   mustPaySettings,
   mmLocSettings,
   mmLocDraws,
+  linesOfCredit,
+  locEntries,
+  migrationFlags,
   loginEvents,
   billFirstSeen,
   apReviewSettings,
@@ -66,6 +69,10 @@ import {
   type MustPaySettings,
   type MmLocSettings,
   type MmLocDraw,
+  type LineOfCredit,
+  type InsertLineOfCredit,
+  type LocEntry,
+  type InsertLocEntry,
   type LoginEvent,
   type BillFirstSeen,
   type ApReviewSettings,
@@ -240,6 +247,23 @@ export interface IStorage {
   getMmLocSettings(): Promise<MmLocSettings | undefined>;
   upsertMmLocCreditLimit(creditLimit: string): Promise<MmLocSettings>;
   getMmLocDraws(): Promise<MmLocDraw[]>;
+  // Lines of credit (general, entity-scoped)
+  getLinesOfCredit(): Promise<LineOfCredit[]>;
+  createLineOfCredit(loc: InsertLineOfCredit): Promise<LineOfCredit>;
+  updateLineOfCredit(id: number, fields: Partial<InsertLineOfCredit>): Promise<LineOfCredit | undefined>;
+  deleteLineOfCredit(id: number): Promise<boolean>;
+  getLocEntries(): Promise<LocEntry[]>;
+  createLocEntry(entry: InsertLocEntry): Promise<LocEntry>;
+  deleteLocEntry(id: number): Promise<boolean>;
+  isMigrationComplete(key: string): Promise<boolean>;
+  markMigrationComplete(key: string): Promise<void>;
+  migrateMmLocTransactionally(migrationKey: string, name: string): Promise<"migrated" | "already-done" | "existing" | "empty">;
+  // Legacy MM LOC writes, serialized against the migration by the same
+  // advisory lock. Each returns null when the migration has completed (the
+  // legacy tables are frozen history).
+  upsertMmLocCreditLimitLocked(migrationKey: string, creditLimit: string): Promise<MmLocSettings | null>;
+  addMmLocDrawLocked(migrationKey: string, draw: { date: string; amount: string; type: string; note?: string | null }): Promise<MmLocDraw | null>;
+  deleteMmLocDrawLocked(migrationKey: string, id: number): Promise<boolean | null>;
   getBillFirstSeen(): Promise<BillFirstSeen[]>;
   recordBillsFirstSeen(billKeys: string[]): Promise<void>;
   getApReviewSettings(): Promise<ApReviewSettings | undefined>;
@@ -890,6 +914,149 @@ export class DatabaseStorage implements IStorage {
 
   async deleteMmLocDraw(id: number): Promise<void> {
     await db.delete(mmLocDraws).where(eq(mmLocDraws.id, id));
+  }
+
+  // Lines of credit (general, entity-scoped)
+  async getLinesOfCredit(): Promise<LineOfCredit[]> {
+    return db.select().from(linesOfCredit);
+  }
+
+  async createLineOfCredit(loc: InsertLineOfCredit): Promise<LineOfCredit> {
+    const [created] = await db.insert(linesOfCredit).values(loc).returning();
+    return created;
+  }
+
+  async updateLineOfCredit(id: number, fields: Partial<InsertLineOfCredit>): Promise<LineOfCredit | undefined> {
+    const [updated] = await db.update(linesOfCredit).set(fields).where(eq(linesOfCredit.id, id)).returning();
+    return updated;
+  }
+
+  async deleteLineOfCredit(id: number): Promise<boolean> {
+    // Remove ledger entries first, then the facility.
+    await db.delete(locEntries).where(eq(locEntries.locId, id));
+    const result = await db.delete(linesOfCredit).where(eq(linesOfCredit.id, id)).returning();
+    return result.length > 0;
+  }
+
+  async getLocEntries(): Promise<LocEntry[]> {
+    return db.select().from(locEntries);
+  }
+
+  async createLocEntry(entry: InsertLocEntry): Promise<LocEntry> {
+    const [created] = await db.insert(locEntries).values(entry).returning();
+    return created;
+  }
+
+  async deleteLocEntry(id: number): Promise<boolean> {
+    const result = await db.delete(locEntries).where(eq(locEntries.id, id)).returning();
+    return result.length > 0;
+  }
+
+  async isMigrationComplete(key: string): Promise<boolean> {
+    const [row] = await db.select().from(migrationFlags).where(eq(migrationFlags.key, key)).limit(1);
+    return !!row;
+  }
+
+  async markMigrationComplete(key: string): Promise<void> {
+    await db.insert(migrationFlags).values({ key }).onConflictDoNothing();
+  }
+
+  // Migrates the legacy Motion Museum LOC (mm_loc_settings + mm_loc_draws)
+  // into linesOfCredit/locEntries. The legacy snapshot, facility/entry
+  // inserts, and completion flag all happen inside ONE transaction holding a
+  // transaction-scoped advisory lock keyed by the migration key: concurrent
+  // app instances serialize, the flag is re-checked under the lock, and no
+  // legacy write between snapshot and marker can be lost.
+  async migrateMmLocTransactionally(
+    migrationKey: string,
+    name: string,
+  ): Promise<"migrated" | "already-done" | "existing" | "empty"> {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${migrationKey}))`);
+      const [flag] = await tx.select().from(migrationFlags).where(eq(migrationFlags.key, migrationKey)).limit(1);
+      if (flag) return "already-done";
+      const markDone = () => tx.insert(migrationFlags).values({ key: migrationKey });
+      const existing = await tx.select().from(linesOfCredit).where(eq(linesOfCredit.name, name));
+      if (existing.length > 0) {
+        await markDone(); // migrated before markers existed
+        return "existing";
+      }
+      const [settings] = await tx.select().from(mmLocSettings).limit(1);
+      const draws = await tx.select().from(mmLocDraws);
+      const limit = Number(settings?.creditLimit ?? 0);
+      if ((limit <= 0 && draws.length === 0) || (!settings && draws.length === 0)) {
+        await markDone();
+        return "empty"; // nothing to migrate
+      }
+      // Motion Museum is an AP category, not an entity; scope to default entity.
+      const [loc] = await tx
+        .insert(linesOfCredit)
+        .values({ name, creditLimit: String(limit), entityId: null })
+        .returning();
+      if (draws.length > 0) {
+        await tx.insert(locEntries).values(
+          draws.map(d => ({
+            locId: loc.id,
+            date: d.date,
+            amount: String(d.amount),
+            type: d.type === "repayment" ? "repayment" : "draw",
+            note: d.note ?? null,
+          })),
+        );
+      }
+      await markDone();
+      return "migrated";
+    });
+  }
+
+  // Runs a legacy MM LOC write under the SAME advisory lock as the migration
+  // and re-checks the completion flag inside the locked transaction. This
+  // makes migration-vs-legacy-write interleavings safe: a write either lands
+  // before the migration snapshots (and is therefore included), or observes
+  // the completed flag and is rejected (returns null).
+  private async withMmLocWriteLock<T>(
+    migrationKey: string,
+    fn: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<T>,
+  ): Promise<T | null> {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${migrationKey}))`);
+      const [flag] = await tx.select().from(migrationFlags).where(eq(migrationFlags.key, migrationKey)).limit(1);
+      if (flag) return null; // frozen: migration completed
+      return fn(tx);
+    });
+  }
+
+  async upsertMmLocCreditLimitLocked(migrationKey: string, creditLimit: string): Promise<MmLocSettings | null> {
+    return this.withMmLocWriteLock(migrationKey, async (tx) => {
+      const [existing] = await tx.select().from(mmLocSettings).limit(1);
+      if (existing) {
+        const [updated] = await tx
+          .update(mmLocSettings)
+          .set({ creditLimit })
+          .where(eq(mmLocSettings.id, existing.id))
+          .returning();
+        return updated;
+      }
+      const [created] = await tx.insert(mmLocSettings).values({ creditLimit }).returning();
+      return created;
+    });
+  }
+
+  async addMmLocDrawLocked(
+    migrationKey: string,
+    draw: { date: string; amount: string; type: string; note?: string | null },
+  ): Promise<MmLocDraw | null> {
+    return this.withMmLocWriteLock(migrationKey, async (tx) => {
+      const [created] = await tx.insert(mmLocDraws).values(draw).returning();
+      return created;
+    });
+  }
+
+  async deleteMmLocDrawLocked(migrationKey: string, id: number): Promise<boolean | null> {
+    return this.withMmLocWriteLock(migrationKey, async (tx) => {
+      await tx.delete(mmLocDraws).where(eq(mmLocDraws.id, id));
+      return true;
+    });
   }
 
   async getBillFirstSeen(): Promise<BillFirstSeen[]> {

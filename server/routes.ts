@@ -49,6 +49,24 @@ async function syncEntitiesFromRamp(rampEntities: RampEntity[]): Promise<{ creat
   return { created, updated, total };
 }
 
+// One-time, idempotent migration of the legacy Motion Museum LOC
+// (mm_loc_settings + mm_loc_draws) into the general lines_of_credit /
+// loc_entries tables. Legacy tables are left in place (read-only history);
+// the migrated facility is keyed by name so restarts never duplicate it.
+export const MM_LOC_NAME = "Motion Museum Line of Credit";
+const MM_LOC_MIGRATION_KEY = "mm-loc-to-lines-of-credit";
+export async function migrateMotionMuseumLoc(): Promise<void> {
+  try {
+    // The legacy snapshot, inserts, and durable completion marker all happen
+    // atomically under an advisory lock inside storage — safe across
+    // concurrent instances, restarts, renames, and deletions.
+    const outcome = await storage.migrateMmLocTransactionally(MM_LOC_MIGRATION_KEY, MM_LOC_NAME);
+    if (outcome === "migrated") console.log("[migrate] Motion Museum LOC migrated into lines_of_credit");
+  } catch (err: any) {
+    console.error(`[migrate] Motion Museum LOC migration failed: ${err?.message || err}`);
+  }
+}
+
 // An entity scope of 0 means "default entity"; any other value must reference
 // an existing entity row so financial data can't be written to a phantom entity.
 async function isValidEntityScope(id: number): Promise<boolean> {
@@ -56,7 +74,7 @@ async function isValidEntityScope(id: number): Promise<boolean> {
   return (await storage.getEntities()).some((e) => e.id === id);
 }
 import { setupGoogleAuth, requireAuth, requireAdmin, requirePageAccess } from "./auth";
-import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema, insertCreditCardSchema, insertCreditCardPaymentSchema, billFirstSeenKey } from "@shared/schema";
+import { insertAllowedUserSchema, insertApInstallmentSchema, insertApVendorPrioritySchema, insertRoleSchema, insertCreditCardSchema, insertCreditCardPaymentSchema, insertLineOfCreditSchema, insertLocEntrySchema, billFirstSeenKey } from "@shared/schema";
 
 // Extend express-session types
 declare module "express-session" {
@@ -194,6 +212,7 @@ export async function registerRoutes(
 
   // Roles (admin only) — seed built-in roles, then expose CRUD.
   await storage.ensureSystemRoles();
+  await migrateMotionMuseumLoc();
   app.get("/api/roles", requireAdmin, async (_req, res) => {
     const list = await storage.getRoles();
     res.json(list);
@@ -843,6 +862,13 @@ export async function registerRoutes(
     res.json(settings || { id: 0, creditLimit: "0" });
   });
 
+  // Once the legacy LOC is migrated into lines_of_credit, the legacy tables
+  // are frozen history. Each write runs under the migration's advisory lock
+  // (see storage.withMmLocWriteLock) so a write either lands before the
+  // migration snapshots — and is included — or is rejected with 410.
+  const mmLocFrozen = (res: any) =>
+    res.status(410).json({ message: "The Motion Museum line of credit is now managed on the Available Credit page" });
+
   app.put("/api/mm-loc-settings", async (req, res) => {
     try {
       const { creditLimit } = req.body;
@@ -850,7 +876,9 @@ export async function registerRoutes(
       if (creditLimit === undefined || creditLimit === null || String(creditLimit).trim() === "" || !isFinite(num) || num < 0) {
         return res.status(400).json({ message: "creditLimit must be a non-negative number" });
       }
-      res.json(await storage.upsertMmLocCreditLimit(String(num)));
+      const updated = await storage.upsertMmLocCreditLimitLocked(MM_LOC_MIGRATION_KEY, String(num));
+      if (updated === null) return mmLocFrozen(res);
+      res.json(updated);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to update credit limit" });
     }
@@ -874,12 +902,13 @@ export async function registerRoutes(
         return res.status(400).json({ message: 'type must be "draw" or "repayment"' });
       }
       const kind = type;
-      const created = await storage.addMmLocDraw({
+      const created = await storage.addMmLocDrawLocked(MM_LOC_MIGRATION_KEY, {
         date: String(date),
         amount: String(num),
         type: kind,
         note: note ? String(note).trim() || null : null,
       });
+      if (created === null) return mmLocFrozen(res);
       res.json(created);
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to add line of credit entry" });
@@ -890,10 +919,94 @@ export async function registerRoutes(
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
-      await storage.deleteMmLocDraw(id);
+      const removed = await storage.deleteMmLocDrawLocked(MM_LOC_MIGRATION_KEY, id);
+      if (removed === null) return mmLocFrozen(res);
       res.json({ removed: true });
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to delete line of credit entry" });
+    }
+  });
+
+  // Lines of credit (general, entity-scoped)
+  app.get("/api/lines-of-credit", async (req, res) => {
+    res.json(await storage.getLinesOfCredit());
+  });
+
+  app.post("/api/lines-of-credit", async (req, res) => {
+    try {
+      const parsed = insertLineOfCreditSchema.parse(req.body);
+      if (parsed.entityId != null && !(await isValidEntityScope(parsed.entityId))) {
+        return res.status(400).json({ message: "Unknown entity" });
+      }
+      res.json(await storage.createLineOfCredit(parsed));
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: error.errors[0]?.message || "Invalid line of credit" });
+      }
+      res.status(500).json({ message: error.message || "Failed to create line of credit" });
+    }
+  });
+
+  app.patch("/api/lines-of-credit/:id", async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+      const parsed = insertLineOfCreditSchema.partial().parse(req.body);
+      if (parsed.entityId != null && !(await isValidEntityScope(parsed.entityId))) {
+        return res.status(400).json({ message: "Unknown entity" });
+      }
+      const updated = await storage.updateLineOfCredit(id, parsed);
+      if (!updated) return res.status(404).json({ message: "Line of credit not found" });
+      res.json(updated);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: error.errors[0]?.message || "Invalid line of credit" });
+      }
+      res.status(500).json({ message: error.message || "Failed to update line of credit" });
+    }
+  });
+
+  app.delete("/api/lines-of-credit/:id", async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+      const removed = await storage.deleteLineOfCredit(id);
+      if (!removed) return res.status(404).json({ message: "Line of credit not found" });
+      res.json({ removed: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to delete line of credit" });
+    }
+  });
+
+  app.get("/api/loc-entries", async (req, res) => {
+    res.json(await storage.getLocEntries());
+  });
+
+  app.post("/api/loc-entries", async (req, res) => {
+    try {
+      const parsed = insertLocEntrySchema.parse(req.body);
+      const locs = await storage.getLinesOfCredit();
+      if (!locs.some(l => l.id === parsed.locId)) {
+        return res.status(400).json({ message: "Line of credit not found" });
+      }
+      res.json(await storage.createLocEntry(parsed));
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: error.errors[0]?.message || "Invalid entry" });
+      }
+      res.status(500).json({ message: error.message || "Failed to add entry" });
+    }
+  });
+
+  app.delete("/api/loc-entries/:id", async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid id" });
+      const removed = await storage.deleteLocEntry(id);
+      if (!removed) return res.status(404).json({ message: "Entry not found" });
+      res.json({ removed: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to delete entry" });
     }
   });
 

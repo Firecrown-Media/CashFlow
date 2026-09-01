@@ -820,6 +820,125 @@ export function buildBillingCollectionsByMonth(
   return map;
 }
 
+// ---------------------------------------------------------------------------
+// Available credit (credit cards + lines of credit)
+//
+// Unused credit is borrowing capacity only — it never changes canonical cash
+// or forecast inflows. These helpers produce a per-period availability
+// timeline shared by the Available Credit page and the Cash Forecast's
+// read-only subsection so both always agree.
+// ---------------------------------------------------------------------------
+
+/** "YYYY-MM" month key or Sunday week-start "YYYY-MM-DD" key for a date. */
+export function periodKeyForDate(d: Date, mode: "weekly" | "monthly"): string {
+  if (mode === "weekly") return weekStartKey(d);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export interface ComputeAvailableCreditInput {
+  mode: "weekly" | "monthly";
+  /** Ordered ascending period keys ("YYYY-MM-DD" Sunday weeks or "YYYY-MM" months). */
+  periodKeys: string[];
+  /** Entity-filtered credit cards. */
+  cards: Array<{ id: number; creditLimit: string | number; currentBalance: string | number }>;
+  /**
+   * Unpaid AP bills assigned to a card, with their effective pay date
+   * (overridePayDate || dueDate). Bills already paid must be excluded by the
+   * caller (their charge is reflected in the card's current balance).
+   */
+  charges: Array<{ creditCardId: number | null; amount: string | number; date: string }>;
+  /** Scheduled card paydowns; paid ones are skipped (already in currentBalance). */
+  payments: Array<{ creditCardId: number; amount: string | number; payDate: string; paid?: boolean | null }>;
+  /** Entity-filtered lines of credit. */
+  locs: Array<{ id: number; creditLimit: string | number }>;
+  /** All draw/repayment entries for those LOCs. */
+  locEntries: Array<{ locId: number; amount: string | number; date: string; type: string }>;
+  now?: Date;
+}
+
+export interface AvailableCreditPeriod {
+  key: string;
+  /** Sum over cards of (limit − projected balance); balance clamped at ≥ 0. */
+  cardAvailable: number;
+  /** Sum over LOCs of (limit − drawn to date); drawn clamped at ≥ 0. */
+  locAvailable: number;
+  totalAvailable: number;
+}
+
+/**
+ * Per-period available credit. Activity dated before the first period folds
+ * into the first period (mirroring the card limit timeline); activity after
+ * the last period is ignored. Card projected balances are clamped at ≥ 0 per
+ * period and carried forward, matching creditCardSummary / timelineData in
+ * Forecast.tsx.
+ */
+export function computeAvailableCreditPeriods(
+  input: ComputeAvailableCreditInput,
+): AvailableCreditPeriod[] {
+  const { mode, periodKeys, cards, charges, payments, locs, locEntries } = input;
+  if (periodKeys.length === 0) return [];
+  const firstKey = periodKeys[0];
+  const lastKey = periodKeys[periodKeys.length - 1];
+  const clampKey = (k: string) => (k < firstKey ? firstKey : k);
+  const keyFor = (dateStr: string) => clampKey(periodKeyForDate(parseLocalDate(dateStr), mode));
+
+  // Per card: key -> net change (charges − unpaid paydowns).
+  const cardDeltas = new Map<number, Map<string, { charges: number; payments: number }>>();
+  const bucket = (cardId: number, key: string) => {
+    if (!cardDeltas.has(cardId)) cardDeltas.set(cardId, new Map());
+    const m = cardDeltas.get(cardId)!;
+    if (!m.has(key)) m.set(key, { charges: 0, payments: 0 });
+    return m.get(key)!;
+  };
+  for (const c of charges) {
+    if (c.creditCardId == null) continue;
+    const key = keyFor(c.date);
+    if (key > lastKey) continue;
+    bucket(c.creditCardId, key).charges += Number(c.amount) || 0;
+  }
+  for (const p of payments) {
+    if (p.paid) continue;
+    const key = keyFor(p.payDate);
+    if (key > lastKey) continue;
+    bucket(p.creditCardId, key).payments += Number(p.amount) || 0;
+  }
+
+  // Per LOC: key -> net drawn change (draws − repayments).
+  const locDeltas = new Map<number, Map<string, number>>();
+  for (const e of locEntries) {
+    const key = keyFor(e.date);
+    if (key > lastKey) continue;
+    if (!locDeltas.has(e.locId)) locDeltas.set(e.locId, new Map());
+    const m = locDeltas.get(e.locId)!;
+    const signed = (Number(e.amount) || 0) * (e.type === "repayment" ? -1 : 1);
+    m.set(key, (m.get(key) || 0) + signed);
+  }
+
+  const cardBalances = new Map<number, number>(
+    cards.map(c => [c.id, Number(c.currentBalance) || 0]),
+  );
+  const locDrawn = new Map<number, number>(locs.map(l => [l.id, 0]));
+
+  return periodKeys.map(key => {
+    let cardAvailable = 0;
+    for (const card of cards) {
+      const d = cardDeltas.get(card.id)?.get(key);
+      const prev = cardBalances.get(card.id) || 0;
+      const ending = Math.max(0, prev + (d?.charges || 0) - (d?.payments || 0));
+      cardBalances.set(card.id, ending);
+      cardAvailable += (Number(card.creditLimit) || 0) - ending;
+    }
+    let locAvailable = 0;
+    for (const loc of locs) {
+      const delta = locDeltas.get(loc.id)?.get(key) || 0;
+      const drawn = Math.max(0, (locDrawn.get(loc.id) || 0) + delta);
+      locDrawn.set(loc.id, drawn);
+      locAvailable += (Number(loc.creditLimit) || 0) - drawn;
+    }
+    return { key, cardAvailable, locAvailable, totalAvailable: cardAvailable + locAvailable };
+  });
+}
+
 /**
  * Group typed forecast rows by Sunday week-start key (stored in `month`),
  * ignoring stale legacy "YYYY-MM" rows.

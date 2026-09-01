@@ -211,16 +211,16 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   { prefix: "/bank-balance", pages: ["dashboard", "forecast"] },
   // Entities (per-entity cash tracking): readable wherever cash data shows,
   // manageable from the Cash Forecast page.
-  { prefix: "/entities", method: "GET", pages: ["dashboard", "forecast", "must-pay-forecast", "ap-aging", "ar-aging", "ap-priority"] },
+  { prefix: "/entities", method: "GET", pages: ["dashboard", "forecast", "must-pay-forecast", "ap-aging", "ar-aging", "ap-priority", "available-credit"] },
   { prefix: "/entities", pages: ["forecast"] },
   { prefix: "/ar-customer-entities", method: "GET", pages: ["forecast", "ar-aging", "must-pay-forecast"] },
   { prefix: "/ar-customer-entities", pages: ["forecast"] },
   { prefix: "/ar-pub-entities", method: "GET", pages: ["forecast", "ar-aging", "must-pay-forecast"] },
   { prefix: "/ar-pub-entities", pages: ["forecast"] },
-  { prefix: "/credit-cards", method: "GET", pages: ["forecast", "must-pay-forecast"] },
-  { prefix: "/credit-cards", pages: ["forecast"] },
-  { prefix: "/credit-card-payments", method: "GET", pages: ["forecast", "must-pay-forecast"] },
-  { prefix: "/credit-card-payments", pages: ["forecast"] },
+  { prefix: "/credit-cards", method: "GET", pages: ["forecast", "must-pay-forecast", "available-credit"] },
+  { prefix: "/credit-cards", pages: ["forecast", "available-credit"] },
+  { prefix: "/credit-card-payments", method: "GET", pages: ["forecast", "must-pay-forecast", "available-credit"] },
+  { prefix: "/credit-card-payments", pages: ["forecast", "available-credit"] },
   { prefix: "/categories", pages: ["categories"] },
   { prefix: "/rules", pages: ["rules"] },
   { prefix: "/subsidiaries", pages: ["subsidiaries"] },
@@ -228,13 +228,13 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   // AP Aging is a read-only page: the dedicated reader role (ap-aging) may GET the
   // list, but importing/editing AP data stays restricted to the Cash Forecast page.
   // More specific entries must come first since the first matching entry wins.
-  { prefix: "/ap-aging", method: "GET", pages: ["forecast", "ap-priority", "ap-aging", "motion-museum", "must-pay-forecast"] },
+  { prefix: "/ap-aging", method: "GET", pages: ["forecast", "ap-priority", "ap-aging", "motion-museum", "must-pay-forecast", "available-credit"] },
   { prefix: "/ap-aging", pages: ["forecast", "ap-priority"] },
   { prefix: "/ap-installments", method: "GET", pages: ["forecast", "motion-museum", "must-pay-forecast"] },
   { prefix: "/ap-installments", pages: ["forecast"] },
-  { prefix: "/ap-paid", method: "GET", pages: ["forecast", "motion-museum", "must-pay-forecast"] },
+  { prefix: "/ap-paid", method: "GET", pages: ["forecast", "motion-museum", "must-pay-forecast", "available-credit"] },
   { prefix: "/ap-paid", pages: ["forecast"] },
-  { prefix: "/ap-partial", method: "GET", pages: ["forecast", "ap-aging", "motion-museum", "must-pay-forecast"] },
+  { prefix: "/ap-partial", method: "GET", pages: ["forecast", "ap-aging", "motion-museum", "must-pay-forecast", "available-credit"] },
   { prefix: "/ap-partial", pages: ["forecast"] },
   { prefix: "/ap-must-pay", method: "GET", pages: ["forecast", "must-pay-forecast"] },
   { prefix: "/ap-must-pay", pages: ["forecast"] },
@@ -250,6 +250,14 @@ const PATH_PAGE_MAP: { prefix: string; pages: string[]; method?: string }[] = [
   // so that role may read AND write; Cash Forecast users may too.
   { prefix: "/mm-loc-settings", pages: ["motion-museum", "forecast"] },
   { prefix: "/mm-loc-draws", pages: ["motion-museum", "forecast"] },
+  // General lines of credit are managed on the Available Credit page; the Cash
+  // Forecast page needs read access to compute liquidity including credit.
+  // motion-museum keeps read access: its page shows a read-only summary of the
+  // migrated Motion Museum facility.
+  { prefix: "/lines-of-credit", method: "GET", pages: ["available-credit", "forecast", "must-pay-forecast", "motion-museum"] },
+  { prefix: "/lines-of-credit", pages: ["available-credit", "forecast"] },
+  { prefix: "/loc-entries", method: "GET", pages: ["available-credit", "forecast", "must-pay-forecast", "motion-museum"] },
+  { prefix: "/loc-entries", pages: ["available-credit", "forecast"] },
   { prefix: "/ap-vendor-priorities", pages: ["ap-priority"] },
   // AR Aging is a read-only page: the dedicated reader role (ar-aging) may GET the
   // list, but importing/clearing AR data stays restricted to the Cash Forecast page.

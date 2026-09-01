@@ -18,9 +18,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { useCategories } from "@/hooks/use-categories";
-import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, ExpectedBilling, BillingCollectionRate, Entity as EntityRow, ArCustomerEntity, ArPubEntity } from "@shared/schema";
+import type { ApAging, ArAging, ArUncollectableCustomer, ApPaidBill, ApPartialPayment, ApMustPayBill, MustPayLabel, MustPayCategory, BankBalance, ArCustomerHistory, ManualOutflow, MonthlyForecast, ApInstallment, CreditCard, CreditCardPayment, LineOfCredit, LocEntry, ExpectedBilling, BillingCollectionRate, Entity as EntityRow, ArCustomerEntity, ArPubEntity } from "@shared/schema";
 import { isExcludedArPub, isMotionMuseumCategory, MOTION_MUSEUM_CATEGORY, billFirstSeenKey } from "@shared/schema";
-import { resolveEntityId as engineResolveEntityId, entityMatchesFilter, buildForecastEvents, computeForecastPeriods, type EntityFilter } from "@shared/forecast-engine";
+import { resolveEntityId as engineResolveEntityId, entityMatchesFilter, buildForecastEvents, computeForecastPeriods, computeAvailableCreditPeriods, periodKeyForDate, type EntityFilter } from "@shared/forecast-engine";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 const MONTH_NAMES: Record<string, number> = {
@@ -326,21 +326,6 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   const [forecastPasteText, setForecastPasteText] = useState("");
   const [forecastImportMode, setForecastImportMode] = useState<"sign" | "outflows" | "inflows">("sign");
   const [forecastImportMerge, setForecastImportMerge] = useState(false);
-  // Credit card management
-  const [newCardName, setNewCardName] = useState("");
-  const [newCardLimit, setNewCardLimit] = useState("");
-  const [newCardBalance, setNewCardBalance] = useState("");
-  const [editingCardId, setEditingCardId] = useState<number | null>(null);
-  const [editCardName, setEditCardName] = useState("");
-  const [editCardLimit, setEditCardLimit] = useState("");
-  const [editCardBalance, setEditCardBalance] = useState("");
-  const [editCardEntityId, setEditCardEntityId] = useState<string>("");
-  const [timelineCardId, setTimelineCardId] = useState<number | null>(null);
-  const [newPaymentDate, setNewPaymentDate] = useState("");
-  const [newPaymentAmount, setNewPaymentAmount] = useState("");
-  const [newPaymentNote, setNewPaymentNote] = useState("");
-  const [newPaymentMustPay, setNewPaymentMustPay] = useState(false);
-
   // ----- Entities (per-entity cash tracking) -----
   // "all" = every entity; otherwise the set of selected entity ids (never empty).
   const [entitySelection, setEntitySelection] = useState<"all" | number[]>("all");
@@ -427,6 +412,14 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     queryKey: ["/api/credit-cards"],
   });
 
+  const { data: linesOfCreditAll = [] } = useQuery<LineOfCredit[]>({
+    queryKey: ["/api/lines-of-credit"],
+  });
+
+  const { data: locEntriesAll = [] } = useQuery<LocEntry[]>({
+    queryKey: ["/api/loc-entries"],
+  });
+
   const { data: apAgingAll = [] } = useQuery<ApAging[]>({
     queryKey: ["/api/ap-aging"],
   });
@@ -441,6 +434,14 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     () => creditCardsAll.filter(c => entityMatches(c.entityId)),
     [creditCardsAll, entityFilter, defaultEntityId],
   );
+  const linesOfCreditData = useMemo(
+    () => linesOfCreditAll.filter(loc => entityMatchesFilter(loc.entityId, entityFilter, defaultEntityId)),
+    [linesOfCreditAll, entityFilter, defaultEntityId],
+  );
+  const locEntriesData = useMemo(() => {
+    const locIds = new Set(linesOfCreditData.map(loc => loc.id));
+    return locEntriesAll.filter(entry => locIds.has(entry.locId));
+  }, [locEntriesAll, linesOfCreditData]);
   const apAgingData = useMemo(
     () => apAgingAll.filter(ap => entityMatches(ap.entityId)),
     [apAgingAll, entityFilter, defaultEntityId],
@@ -1118,96 +1119,6 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     },
     onError: (error: any) => {
       toast({ title: "Failed to update", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const createCardMutation = useMutation({
-    mutationFn: async (data: { name: string; creditLimit: string; currentBalance: string }) => {
-      const res = await apiRequest("POST", "/api/credit-cards", data);
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/credit-cards"] });
-      setNewCardName("");
-      setNewCardLimit("");
-      setNewCardBalance("");
-      toast({ title: "Credit card added" });
-    },
-    onError: (error: any) => {
-      toast({ title: "Failed to add card", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const updateCardMutation = useMutation({
-    mutationFn: async ({ id, ...data }: { id: number; name?: string; creditLimit?: string; currentBalance?: string; entityId?: number | null }) => {
-      const res = await apiRequest("PATCH", `/api/credit-cards/${id}`, data);
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/credit-cards"] });
-      setEditingCardId(null);
-      toast({ title: "Credit card updated" });
-    },
-    onError: (error: any) => {
-      toast({ title: "Failed to update card", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const deleteCardMutation = useMutation({
-    mutationFn: async (id: number) => {
-      await apiRequest("DELETE", `/api/credit-cards/${id}`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/credit-cards"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/ap-aging"] });
-      toast({ title: "Credit card removed" });
-    },
-    onError: (error: any) => {
-      toast({ title: "Failed to remove card", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const createCardPaymentMutation = useMutation({
-    mutationFn: async (data: { creditCardId: number; payDate: string; amount: string; note?: string; mustPay?: boolean }) => {
-      const res = await apiRequest("POST", "/api/credit-card-payments", data);
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/credit-card-payments"] });
-      setNewPaymentDate("");
-      setNewPaymentAmount("");
-      setNewPaymentNote("");
-      setNewPaymentMustPay(false);
-      toast({ title: "Scheduled payment added" });
-    },
-    onError: (error: any) => {
-      toast({ title: "Failed to add payment", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const markCardPaymentPaidMutation = useMutation({
-    mutationFn: async ({ id, paid }: { id: number; paid: boolean }) => {
-      await apiRequest("PATCH", `/api/credit-card-payments/${id}/paid`, { paid });
-    },
-    onSuccess: (_data, vars) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/credit-card-payments"] });
-      toast({ title: vars.paid ? "Payment marked as paid" : "Payment marked as unpaid" });
-    },
-    onError: (error: any) => {
-      toast({ title: "Failed to update payment", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const deleteCardPaymentMutation = useMutation({
-    mutationFn: async (id: number) => {
-      await apiRequest("DELETE", `/api/credit-card-payments/${id}`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/credit-card-payments"] });
-      toast({ title: "Scheduled payment removed" });
-    },
-    onError: (error: any) => {
-      toast({ title: "Failed to remove payment", description: error.message, variant: "destructive" });
     },
   });
 
@@ -1934,8 +1845,11 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   // (clamped at 0, mirroring the limit timeline); available = limit - that.
   const creditCardSummary = useMemo(() => {
     const byCard = creditCardsData.map(card => {
-      const charged = apAgingData.filter(ap => ap.creditCardId === card.id);
-      const chargedTotal = charged.reduce((sum, ap) => sum + Number(ap.amount), 0);
+      const charged = apAgingData.filter(ap =>
+        ap.creditCardId === card.id &&
+        !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`),
+      );
+      const chargedTotal = charged.reduce((sum, ap) => sum + remainingFor(ap), 0);
       const scheduledPayments = (paymentsByCard.get(card.id) || [])
         .filter(p => !p.paid) // paid paydowns are already reflected in the card's current balance
         .reduce((sum, p) => sum + Number(p.amount), 0);
@@ -1949,74 +1863,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     const totalAvailable = byCard.reduce((s, c) => s + c.available, 0);
     const totalCharged = byCard.reduce((s, c) => s + c.chargedTotal, 0);
     return { byCard, totalLimit, totalAvailable, totalCharged };
-  }, [creditCardsData, apAgingData, paymentsByCard]);
-
-  // Month-by-month limit timeline for the card open in the schedule dialog.
-  // Beginning balance starts at the card's current balance. Each month adds AP
-  // bills charged to the card (by effective pay date) and subtracts scheduled
-  // paydowns; ending balance is clamped at >= 0 and carried forward.
-  const timelineCard = creditCardsData.find(c => c.id === timelineCardId) || null;
-  const timelineData = useMemo(() => {
-    if (!timelineCard) return [];
-    const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    const now = new Date();
-    const currentKey = monthKey(startOfMonth(now));
-
-    // Bucket charges (AP bills on this card) by effective pay-date month; past-due
-    // bills fold into the current month so nothing is dropped before the horizon.
-    const chargesByMonth = new Map<string, number>();
-    apAgingData
-      .filter(ap => ap.creditCardId === timelineCard.id)
-      .forEach(ap => {
-        const payDate = startOfMonth(new Date(ap.overridePayDate || ap.dueDate));
-        let key = monthKey(payDate);
-        if (key < currentKey) key = currentKey;
-        chargesByMonth.set(key, (chargesByMonth.get(key) || 0) + Number(ap.amount));
-      });
-
-    // Bucket scheduled paydowns by pay-date month (past dates fold into current).
-    const paymentsByMonth = new Map<string, number>();
-    (paymentsByCard.get(timelineCard.id) || []).forEach(p => {
-      if (p.paid) return; // already reflected in the card's current balance
-      const payDate = startOfMonth(parseLocalDate(p.payDate));
-      let key = monthKey(payDate);
-      if (key < currentKey) key = currentKey;
-      paymentsByMonth.set(key, (paymentsByMonth.get(key) || 0) + Number(p.amount));
-    });
-
-    // Horizon: current month through latest activity, min 6 months, cap 36.
-    const allKeys = [...Array.from(chargesByMonth.keys()), ...Array.from(paymentsByMonth.keys())];
-    let monthsNeeded = 6;
-    allKeys.forEach(k => {
-      const [y, m] = k.split("-").map(Number);
-      const diff = (y - now.getFullYear()) * 12 + (m - 1 - now.getMonth()) + 1;
-      if (diff > monthsNeeded) monthsNeeded = diff;
-    });
-    monthsNeeded = Math.min(monthsNeeded, 36);
-
-    const limit = Number(timelineCard.creditLimit) || 0;
-    let beginning = Number(timelineCard.currentBalance) || 0;
-    const rows: { key: string; label: string; beginning: number; charges: number; payments: number; ending: number; available: number }[] = [];
-    const base = startOfMonth(now);
-    for (let i = 0; i < monthsNeeded; i++) {
-      const d = new Date(base.getFullYear(), base.getMonth() + i, 1);
-      const key = monthKey(d);
-      const charges = chargesByMonth.get(key) || 0;
-      const payments = paymentsByMonth.get(key) || 0;
-      const ending = Math.max(0, beginning + charges - payments);
-      rows.push({
-        key,
-        label: format(d, "MMM yyyy"),
-        beginning,
-        charges,
-        payments,
-        ending,
-        available: limit - ending,
-      });
-      beginning = ending;
-    }
-    return rows;
-  }, [timelineCard, apAgingData, paymentsByCard]);
+  }, [creditCardsData, apAgingData, paymentsByCard, paidSet, partialMap]);
 
   // Expected AR collections from entered billings + collection curve:
   // each billing month's amount is spread across future months using the
@@ -2068,6 +1915,35 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
     () => computeForecast(""),
     [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, payDayWeights, mustPayLabelSet, mustPayCategorySet],
   );
+
+  const availableCreditData = useMemo(() => {
+    const periodKeys = forecastData.map(period => periodKeyForDate(period.periodStart, viewMode));
+    const charges = apAgingData
+      .filter(ap =>
+        ap.creditCardId != null &&
+        !paidSet.has(`${normalizeVendorKey(ap.vendorName)}||${ap.invoiceNumber.trim()}`),
+      )
+      .map(ap => ({
+        creditCardId: ap.creditCardId,
+        amount: remainingFor(ap),
+        date: format(parseLocalDate(ap.overridePayDate || ap.dueDate), "yyyy-MM-dd"),
+      }))
+      .filter(charge => charge.amount > 0);
+    return computeAvailableCreditPeriods({
+      mode: viewMode,
+      periodKeys,
+      cards: creditCardsData,
+      charges,
+      payments: creditCardPaymentsData.map(payment => ({
+        creditCardId: payment.creditCardId,
+        amount: payment.amount,
+        payDate: format(parseLocalDate(payment.payDate), "yyyy-MM-dd"),
+        paid: payment.paid,
+      })),
+      locs: linesOfCreditData,
+      locEntries: locEntriesData,
+    });
+  }, [forecastData, viewMode, apAgingData, paidSet, partialMap, creditCardsData, creditCardPaymentsData, linesOfCreditData, locEntriesData]);
 
   // Chart-only series: when the 12-week toggle is on, the projection graph
   // shows the next 12 weeks (always weekly, regardless of the table view).
@@ -3103,6 +2979,50 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
           </Card>
         )}
 
+        {forecastData.length > 0 && (
+          <Card className="p-4" data-testid="card-available-credit-forecast">
+            <div className="flex items-start justify-between gap-4 mb-3">
+              <div>
+                <h3 className="font-semibold">Available Credit</h3>
+                <p className="text-xs text-muted-foreground">
+                  Unused credit is borrowing capacity, not cash, and is not included in the cash forecast above.
+                </p>
+              </div>
+              <Link href="/available-credit">
+                <Button variant="outline" size="sm">Manage available credit</Button>
+              </Link>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Period</TableHead>
+                    <TableHead className="text-right">Total Available Credit</TableHead>
+                    <TableHead className="text-right">Ending Balance Incl. Credit</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {availableCreditData.map((credit, index) => {
+                    const period = forecastData[index];
+                    const combined = period.endingBalance + credit.totalAvailable;
+                    return (
+                      <TableRow key={credit.key} data-testid={`row-available-credit-${credit.key}`}>
+                        <TableCell className="font-medium">{period.periodLabel}</TableCell>
+                        <TableCell className={`text-right font-mono ${credit.totalAvailable < 0 ? "text-destructive" : "text-green-600 dark:text-green-400"}`}>
+                          ${credit.totalAvailable.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono font-semibold ${combined < 0 ? "text-destructive" : "text-foreground"}`}>
+                          ${combined.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </Card>
+        )}
+
         {/* Expected Billings & Collection Curve */}
         <div className="flex justify-end">
           <Button
@@ -3848,7 +3768,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
           </DialogContent>
         </Dialog>
 
-        {/* Credit Cards Section */}
+        {/* Legacy credit-card management moved to /available-credit.
         <Card className={sectionCardCls("cards")}>
           <div className="flex items-center justify-between mb-4">
             <div>
@@ -4090,7 +4010,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
           </div>
         </Card>
 
-        {/* Credit Card payment schedule + limit timeline dialog */}
+        Credit Card payment schedule + limit timeline dialog
         <Dialog open={timelineCardId !== null} onOpenChange={(open) => { if (!open) setTimelineCardId(null); }}>
           <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto" data-testid="dialog-card-timeline">
             <DialogHeader>
@@ -4105,7 +4025,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   Schedule when you'll pay this card down. Each payment lowers the balance in its month, freeing up available credit. Bills charged to this card add to the balance on their pay date.
                 </p>
 
-                {/* Add a scheduled payment */}
+                Add a scheduled payment
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="w-40">
                     <Label htmlFor="new-payment-date" className="text-xs text-muted-foreground">Payment date</Label>
@@ -4170,7 +4090,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   </Button>
                 </div>
 
-                {/* Scheduled payments list */}
+                Scheduled payments list
                 <div>
                   <h4 className="text-sm font-semibold mb-2">Scheduled payments</h4>
                   {(paymentsByCard.get(timelineCard.id) || []).length === 0 ? (
@@ -4236,7 +4156,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                   )}
                 </div>
 
-                {/* Month-by-month limit timeline */}
+                Month-by-month limit timeline
                 <div>
                   <h4 className="text-sm font-semibold mb-2">Limit timeline</h4>
                   <div className="overflow-x-auto">
@@ -4283,6 +4203,25 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
             )}
           </DialogContent>
         </Dialog>
+
+        */}
+
+        <Card className="p-4" data-testid="card-credit-management-link">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm text-muted-foreground">Total available card credit</p>
+              <p
+                className={`text-xl font-bold ${creditCardSummary.totalAvailable < 0 ? "text-destructive" : "text-green-600"}`}
+                data-testid="text-total-available-credit"
+              >
+                ${creditCardSummary.totalAvailable.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              </p>
+            </div>
+            <Link href="/available-credit">
+              <Button variant="outline" size="sm">Manage credit cards &amp; lines of credit</Button>
+            </Link>
+          </div>
+        </Card>
 
         {/* AP Aging Section */}
         <Card className={sectionCardCls("new-bills")} data-testid="card-new-bills">
@@ -4641,10 +4580,10 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                         checked={filteredApData.length > 0 && filteredApData.every(ap => selectedApIds.has(ap.id))}
                         onCheckedChange={(checked) => {
                           if (checked) {
-                            setSelectedApIds(new Set([...selectedApIds, ...filteredApData.map(ap => ap.id)]));
+                            setSelectedApIds(new Set([...Array.from(selectedApIds), ...filteredApData.map(ap => ap.id)]));
                           } else {
                             const filtered = new Set(filteredApData.map(ap => ap.id));
-                            setSelectedApIds(new Set([...selectedApIds].filter(id => !filtered.has(id))));
+                            setSelectedApIds(new Set(Array.from(selectedApIds).filter(id => !filtered.has(id))));
                           }
                         }}
                         data-testid="checkbox-select-all"
