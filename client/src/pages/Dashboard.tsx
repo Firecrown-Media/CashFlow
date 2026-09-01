@@ -200,6 +200,7 @@ export default function Dashboard() {
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [statusFilter, setStatusFilter] = useState<"all" | "uncategorized" | "with-suggestions">("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [subsidiaryFilter, setSubsidiaryFilter] = useState<string>("all");
   const [dateFilter, setDateFilter] = useState<"all" | "this-week" | "last-week" | "this-month" | "last-month" | "this-year" | "last-year" | "last-30" | "last-90" | "custom">("all");
   const [customDate, setCustomDate] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -369,6 +370,13 @@ export default function Dashboard() {
       const categoryId = Number(categoryFilter);
       filtered = filtered.filter(t => t.categoryId === categoryId);
     }
+
+    if (subsidiaryFilter === "unassigned") {
+      filtered = filtered.filter(t => t.subsidiaryId == null);
+    } else if (subsidiaryFilter !== "all") {
+      const subsidiaryId = Number(subsidiaryFilter);
+      filtered = filtered.filter(t => t.subsidiaryId === subsidiaryId);
+    }
     
     return filtered.sort((a, b) => {
       let aVal: any;
@@ -407,12 +415,12 @@ export default function Dashboard() {
       if (aVal > bVal) return sortDirection === "asc" ? 1 : -1;
       return 0;
     });
-  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, categoryFilter, dateFilter, customDate, suggestedCategories]);
+  }, [transactions, searchTerm, sortField, sortDirection, statusFilter, categoryFilter, subsidiaryFilter, dateFilter, customDate, suggestedCategories]);
 
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, categoryFilter, dateFilter, customDate, sortField, sortDirection]);
+  }, [searchTerm, statusFilter, categoryFilter, subsidiaryFilter, dateFilter, customDate, sortField, sortDirection]);
 
   // Paginated transactions
   const totalPages = Math.ceil(filteredTransactions.length / ITEMS_PER_PAGE);
@@ -928,6 +936,20 @@ export default function Dashboard() {
                 {categories?.map((category) => (
                   <SelectItem key={category.id} value={String(category.id)}>
                     {category.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={subsidiaryFilter} onValueChange={setSubsidiaryFilter}>
+              <SelectTrigger className="w-[200px]" data-testid="select-filter-subsidiary">
+                <SelectValue placeholder="Filter by subsidiary..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Subsidiaries</SelectItem>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+                {subsidiaries?.map((subsidiary) => (
+                  <SelectItem key={subsidiary.id} value={String(subsidiary.id)}>
+                    {subsidiary.name}
                   </SelectItem>
                 ))}
               </SelectContent>
