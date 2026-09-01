@@ -1955,8 +1955,11 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
   // Forecast scoped to the selected vendor (if any) — powers only the breakdown
   // table. Falls back to the full forecast when no vendor is selected.
   const breakdownData = useMemo(
-    () => (breakdownVendor ? computeForecast(normalizeVendorKey(breakdownVendor)) : forecastData),
-    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, payDayWeights, breakdownVendor, forecastData, mustPayLabelSet, mustPayCategorySet],
+    () => {
+      const periods = breakdownVendor ? computeForecast(normalizeVendorKey(breakdownVendor)) : forecastData;
+      return chart12Weeks ? periods.slice(0, 12) : periods;
+    },
+    [bankBalanceData, forecastEvents, viewMode, excelByWeek, showBeyond2026, billingCollectionsByMonth, payDayWeights, breakdownVendor, forecastData, chart12Weeks, mustPayLabelSet, mustPayCategorySet],
   );
 
   // Three-week must-pay view for management: always weekly, first 3 periods.
@@ -2591,7 +2594,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
                 <Button
                   variant={chart12Weeks ? "default" : "ghost"}
                   size="sm"
-                  onClick={() => setChart12Weeks((v) => !v)}
+                  onClick={() => { setViewMode("weekly"); setChart12Weeks(true); }}
                   className="rounded-none"
                   data-testid="button-view-12-weeks"
                 >
@@ -2657,7 +2660,7 @@ export default function Forecast({ mustPayView = false }: { mustPayView?: boolea
               >
                 {collapsedSections.size >= BREAKDOWN_SECTIONS.length ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </Button>
-              <h3 className="text-lg font-semibold" data-testid="text-breakdown-title">{viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
+              <h3 className="text-lg font-semibold" data-testid="text-breakdown-title">{chart12Weeks ? "12-Week" : viewMode === "monthly" ? "Monthly" : "Weekly"} Forecast Breakdown</h3>
               <div className="ml-auto flex items-center gap-2">
                 <Filter className="w-4 h-4 text-muted-foreground" />
                 <Select value={breakdownVendor || "__all__"} onValueChange={(val) => setBreakdownVendor(val === "__all__" ? "" : val)}>
