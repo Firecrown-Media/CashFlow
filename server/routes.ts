@@ -1826,29 +1826,38 @@ export async function registerRoutes(
 
   app.get("/api/weekly-forecasts", async (req, res) => {
     const weekStart = typeof req.query.weekStart === "string" ? req.query.weekStart : undefined;
+    const entityIdRaw = typeof req.query.entityId === "string" ? req.query.entityId : undefined;
     if (weekStart && !/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
       return res.status(400).json({ message: "weekStart must be YYYY-MM-DD" });
     }
-    const items = await storage.getWeeklyForecasts(weekStart);
+    const entityId = entityIdRaw === undefined ? undefined : Number(entityIdRaw);
+    if (entityId !== undefined && (!Number.isInteger(entityId) || entityId < 0 || !(await isValidEntityScope(entityId)))) {
+      return res.status(400).json({ message: "entityId must reference a valid entity" });
+    }
+    const items = await storage.getWeeklyForecasts(weekStart, entityId);
     res.json(items);
   });
 
   app.post("/api/weekly-forecasts", async (req, res) => {
     try {
       const weekStart = String(req.body?.weekStart ?? "");
+      const entityId = Number(req.body?.entityId ?? 0);
       const categoryId = Number(req.body?.categoryId);
       const amountRaw = req.body?.amount;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) {
         return res.status(400).json({ message: "weekStart must be YYYY-MM-DD" });
       }
-      if (!Number.isFinite(categoryId)) {
-        return res.status(400).json({ message: "categoryId must be a number" });
+      if (!Number.isInteger(categoryId) || !(await storage.getCategories()).some((category) => category.id === categoryId)) {
+        return res.status(400).json({ message: "categoryId must reference a valid category" });
+      }
+      if (!Number.isInteger(entityId) || entityId < 0 || !(await isValidEntityScope(entityId))) {
+        return res.status(400).json({ message: "entityId must reference a valid entity" });
       }
       const amount = parseFloat(String(amountRaw).replace(/[,$]/g, ""));
       if (isNaN(amount)) {
         return res.status(400).json({ message: "Amount must be a number" });
       }
-      const saved = await storage.upsertWeeklyForecast(weekStart, categoryId, String(amount));
+      const saved = await storage.upsertWeeklyForecast(weekStart, entityId, categoryId, String(amount));
       res.json(saved);
     } catch (err: any) {
       res.status(500).json({ message: err?.message || "Failed to save weekly forecast" });

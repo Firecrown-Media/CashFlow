@@ -602,18 +602,25 @@ export const arCustomerHistory = pgTable("ar_customer_history", {
   lastUpdated: timestamp("last_updated").defaultNow(),
 });
 
-// Weekly per-category forecast values for Forecast vs Actual comparison
+// Weekly per-category forecast values for Forecast vs Actual comparison.
+// Legacy rows belong to the default entity (0); non-default entities keep
+// independent manual snapshots for subsidiary-scoped reporting.
 export const weeklyForecasts = pgTable(
   "weekly_forecasts",
   {
     id: serial("id").primaryKey(),
     weekStart: text("week_start").notNull(), // YYYY-MM-DD (Monday)
+    entityId: integer("entity_id").notNull().default(0),
     categoryId: integer("category_id").references(() => categories.id).notNull(),
     amount: numeric("amount").notNull(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },
   (table) => ({
-    weekCategoryUnique: uniqueIndex("weekly_forecasts_week_category_uniq").on(table.weekStart, table.categoryId),
+    weekCategoryEntityUnique: uniqueIndex("weekly_forecasts_week_category_entity_uniq").on(
+      table.weekStart,
+      table.categoryId,
+      table.entityId,
+    ),
   }),
 );
 
@@ -816,6 +823,7 @@ export type InsertManualOutflow = z.infer<typeof insertManualOutflowSchema>;
 
 export const insertWeeklyForecastSchema = createInsertSchema(weeklyForecasts).omit({ id: true, updatedAt: true }).extend({
   weekStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "weekStart must be YYYY-MM-DD"),
+  entityId: z.number().int().optional(),
   categoryId: z.number().int(),
   amount: z.string().or(z.number()).transform(val => val.toString()),
 });

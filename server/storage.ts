@@ -290,8 +290,8 @@ export interface IStorage {
   upsertMonthlyCashBalance(month: string, amount: string): Promise<MonthlyCashBalance>;
   deleteMonthlyCashBalance(id: number): Promise<boolean>;
 
-  getWeeklyForecasts(weekStart?: string): Promise<WeeklyForecast[]>;
-  upsertWeeklyForecast(weekStart: string, categoryId: number, amount: string): Promise<WeeklyForecast>;
+  getWeeklyForecasts(weekStart?: string, entityId?: number): Promise<WeeklyForecast[]>;
+  upsertWeeklyForecast(weekStart: string, entityId: number, categoryId: number, amount: string): Promise<WeeklyForecast>;
   deleteWeeklyForecast(id: number): Promise<boolean>;
   getPnlEntries(month?: string): Promise<PnlEntry[]>;
   upsertPnlEntry(month: string, categoryId: number, amount: string): Promise<PnlEntry>;
@@ -1212,19 +1212,23 @@ export class DatabaseStorage implements IStorage {
     return (result.rowCount ?? 0) > 0;
   }
 
-  async getWeeklyForecasts(weekStart?: string): Promise<WeeklyForecast[]> {
-    if (weekStart) {
-      return await db.select().from(weeklyForecasts).where(eq(weeklyForecasts.weekStart, weekStart));
-    }
-    return await db.select().from(weeklyForecasts).orderBy(weeklyForecasts.weekStart);
+  async getWeeklyForecasts(weekStart?: string, entityId?: number): Promise<WeeklyForecast[]> {
+    const conditions = [];
+    if (weekStart) conditions.push(eq(weeklyForecasts.weekStart, weekStart));
+    if (entityId !== undefined) conditions.push(eq(weeklyForecasts.entityId, entityId));
+    return await db
+      .select()
+      .from(weeklyForecasts)
+      .where(conditions.length ? and(...conditions) : undefined)
+      .orderBy(weeklyForecasts.weekStart);
   }
 
-  async upsertWeeklyForecast(weekStart: string, categoryId: number, amount: string): Promise<WeeklyForecast> {
+  async upsertWeeklyForecast(weekStart: string, entityId: number, categoryId: number, amount: string): Promise<WeeklyForecast> {
     const [saved] = await db
       .insert(weeklyForecasts)
-      .values({ weekStart, categoryId, amount })
+      .values({ weekStart, entityId, categoryId, amount })
       .onConflictDoUpdate({
-        target: [weeklyForecasts.weekStart, weeklyForecasts.categoryId],
+        target: [weeklyForecasts.weekStart, weeklyForecasts.categoryId, weeklyForecasts.entityId],
         set: { amount, updatedAt: new Date() },
       })
       .returning();
