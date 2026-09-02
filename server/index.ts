@@ -2,7 +2,6 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
-import { runDatabaseMigrations } from "./db";
 
 const app = express();
 // Replit Deployments terminate TLS at a proxy in front of the app.
@@ -65,7 +64,6 @@ app.use((req, res, next) => {
 });
 
 (async () => {
-  await runDatabaseMigrations();
   await registerRoutes(httpServer, app);
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
